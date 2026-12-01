@@ -70,6 +70,7 @@ taskRoutes.get("/", requirePermission(...VIEW), async (c) => {
   else if (q.due === "today") where.push(`t.due_date = ${arg(today)}`);
   else if (q.due === "friday") where.push(`t.due_date between ${arg(today)} and ${arg(fridayOf(today))} and t.status <> 'done'`);
   else if (q.due === "week") where.push(`t.due_date between ${arg(mondayOf(today))} and ${arg(addDays(mondayOf(today), 6))}`);
+  else if (q.due === "month") { const first = `${today.slice(0, 7)}-01`; where.push(`t.due_date between ${arg(first)} and (${arg(first)}::date + interval '1 month' - interval '1 day')::date`); } // the calendar month
   if (q.q?.trim()) where.push(`(t.title ilike '%' || ${arg(q.q.trim())} || '%' or t.description ilike '%' || ${arg(q.q.trim())} || '%')`);
 
   // Time logged per task, one aggregated join (no N+1); same visibility rule as the task detail's time list:

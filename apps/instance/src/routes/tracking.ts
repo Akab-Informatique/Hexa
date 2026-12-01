@@ -16,7 +16,7 @@ const EDIT = requirePermission("clients.tracking.edit");
 const Settings = z.object({
   resourceId: z.string().uuid().nullable().optional(), fiscalMonth: z.number().int().min(1).max(12).nullable().optional(),
   booksThrough: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable().optional(),
-  checkFrequency: z.enum(["", "monthly", "quarterly", "semiannual", "annual"]).optional(), resourceLabel: z.string().trim().max(100).optional(), dasFiler: z.string().trim().max(60).optional(),
+  checkFrequency: z.enum(["", "monthly", "quarterly", "semiannual", "annual"]).optional(), resourceLabel: z.literal("").optional() /* free-text resource names are gone: a resource person is a portal user (resourceId) */, dasFiler: z.string().trim().max(60).optional(),
   payrollPeriod: z.enum(["", "weekly", "biweekly", "semimonthly", "monthly"]).optional(),
   t4On: z.boolean().optional(), rl1On: z.boolean().optional(), t4aOn: z.boolean().optional(),
   payrollSystem: z.string().trim().max(100).optional(), payrollNote: z.string().trim().max(1000).optional(),

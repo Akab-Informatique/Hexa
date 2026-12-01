@@ -1,5 +1,8 @@
 import { z } from "zod";
 
+/** A timer stretch shorter than this many seconds is not recorded and never asks to be logged (one place to change it). */
+export const MIN_TIMER_SECONDS = 300;
+
 // ---------- Branding (white label) ----------
 /** A browser-tab icon address: an https URL or a same-origin path. Nothing else (no javascript:, data:, http:, //host). */
 export function isSafeIconUrl(v: string): boolean {

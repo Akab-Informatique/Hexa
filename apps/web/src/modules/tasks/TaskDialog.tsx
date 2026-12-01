@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Clock, Pencil, Plus, Square, Trash2 } from "lucide-react";
+import { MIN_TIMER_SECONDS } from "@hexa/shared";
 import { api } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { fmtDate, useL, useLocale } from "../../lib/l";
 import { Chip, errMsg, FormFields, useUsers, type FieldDef } from "../../components/kit";
 import { Modal } from "../../components/ui";
 import type { TaskRow } from "./TasksPage";
-import { autoStartPref, clock, EditTimeDialog, LogTimeDialog, minLabel, setAutoStartPref, useElapsed, useTimerActions, useTimerState, type Stopped, type TaskTimeEntry } from "./timer";
+import { autoStartPref, clock, EditTimeDialog, LogTimeDialog, minLabel, setAutoStartPref, useElapsed, useTimerActions, useTimerState, SHORT_NOTICE, type Stopped, type TaskTimeEntry } from "./timer";
 
 interface Full extends TaskRow {
   description: string; startDate: string | null; estimateMinutes: number | null; visibility: string; waitsForId: string | null; waitsForTitle: string | null;
@@ -51,6 +52,7 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
   const [log, setLog] = useState<Stopped | null>(null);
   const [editEntry, setEditEntry] = useState<TaskTimeEntry | null>(null);
   const [closing, setClosing] = useState(false);
+  const [short, setShort] = useState(false); // last stop was under 5 min: nothing recorded
   const closeOk = useRef(false);
   const tried = useRef(false);
   const segs = useQuery({ queryKey: ["task-segments", taskId], queryFn: () => api<{ id: string; minutes: number; startedAt: string }[]>(`/api/tasks/${taskId}/segments`), enabled: Boolean(taskId) && timer.enabled });
@@ -108,7 +110,7 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
   const save = async () => {
     const v = form as Record<string, unknown>;
     // Completing a task with time not yet entered: ask what to do with it.
-    if (taskId && t && v.status === "done" && t.status !== "done" && timer.enabled && (runHere || pendingHere.length > 0) && !closeOk.current) { setClosing(true); return; }
+    if (taskId && t && v.status === "done" && t.status !== "done" && timer.enabled && ((runHere && elapsed >= MIN_TIMER_SECONDS) || pendingHere.length > 0) && !closeOk.current) { setClosing(true); return; }
     setBusy(true); setError("");
     const body = {
       title: v.title, description: v.description ?? "", status: v.status, priority: v.priority, visibility: v.visibility,
@@ -151,7 +153,7 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
               <span className="text-xs text-muted">{l("Le chrono continue si vous réduisez ou fermez la fenêtre.", "The timer keeps running if you minimize or close this window.")}</span>
               <span className="flex-1" />
               <button className="btn" onClick={onClose}>{l("Réduire", "Minimize")}</button>
-              <button className="btn btn-danger" onClick={() => void act(async () => { setLog(await acts.stop()); })}><Square size={13} fill="currentColor" />{l("Arrêter", "Stop")}</button>
+              <button className="btn btn-danger" onClick={() => void act(async () => { const r = await acts.stop(); setLog(r); setShort(r === null); })}><Square size={13} fill="currentColor" />{l("Arrêter", "Stop")}</button>
             </>
           ) : runElsewhere ? (
             <>
@@ -160,7 +162,7 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
             </>
           ) : (
             <>
-              <span className="text-muted">{l("Chrono arrêté", "Timer stopped")}</span><span className="flex-1" />
+              <span className="text-muted">{l("Chrono arrêté", "Timer stopped")}</span>{short && <span className="text-xs text-muted"> · {l(...SHORT_NOTICE)}</span>}<span className="flex-1" />
               {editable && t.status !== "done" && <button className="btn btn-primary" onClick={() => void act(async () => { await acts.start(taskId!); })}>{l("Démarrer le chrono", "Start the timer")}</button>}
             </>
           )}

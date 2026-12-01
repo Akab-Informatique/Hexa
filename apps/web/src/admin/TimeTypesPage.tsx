@@ -14,12 +14,12 @@ const KIND: Record<string, [string, string]> = { work: ["Travail client", "Clien
 /** Administration of the time types and expense types (labels and on/off; the rules of a type are fixed by its kind). */
 export default function TimeTypesPage() {
   const l = useL();
-  const [tab, setTab] = useState<"time" | "exp">("time");
+  const [tab, setTab] = useState<"time" | "exp" | "rate">("time");
   return (
     <>
       <PageHeader title={l("Temps et dépenses", "Time and expenses")} subtitle={l("Types offerts dans la feuille de temps et les rapports de dépenses", "Types offered in the timesheet and the expense reports")} />
-      <Tabs tabs={[{ key: "time", label: l("Types de temps", "Time types") }, { key: "exp", label: l("Types de dépenses", "Expense types") }]} value={tab} onChange={setTab} />
-      {tab === "time" ? <TimeTypes /> : <ExpenseTypes />}
+      <Tabs tabs={[{ key: "time", label: l("Types de temps", "Time types") }, { key: "exp", label: l("Types de dépenses", "Expense types") }, { key: "rate", label: l("Taux horaire", "Hourly rate") }]} value={tab} onChange={setTab} />
+      {tab === "time" ? <TimeTypes /> : tab === "exp" ? <ExpenseTypes /> : <HourlyRate />}
     </>
   );
 }
@@ -82,6 +82,36 @@ function ExpenseTypes() {
       </div>
       <p className="px-3 pb-3 text-xs text-muted">{l("Le taux au kilomètre sert à la comptabilité : l'employé ne voit que les kilomètres.", "The per-km rate is for accounting: the employee only sees the kilometres.")}</p>
       {error && <p role="alert" className="px-3 pb-3 text-sm text-danger">{error}</p>}
+    </div>
+  );
+}
+
+/** Firm default hourly rate for billable time. A client can have its own rate; an active hourly contract wins over both. */
+function HourlyRate() {
+  const l = useL();
+  const qc = useQueryClient();
+  const q = useQuery({ queryKey: ["admin-hourly-rate"], queryFn: () => api<{ rate: number }>("/api/admin/time/hourly-rate") });
+  const [val, setVal] = useState<string | null>(null);
+  const [msg, setMsg] = useState(""), [error, setError] = useState("");
+  const shown = val ?? (q.data ? String(q.data.rate) : "");
+  const n = Number(shown.replace(",", "."));
+  const valid = shown.trim() !== "" && Number.isFinite(n) && n >= 0 && n <= 1000 && Math.abs(Math.round(n * 100) - n * 100) < 1e-6;
+  const save = async () => {
+    setError(""); setMsg("");
+    try {
+      const r = await api<{ repriced: number }>("/api/admin/time/hourly-rate", { method: "PUT", body: { rate: n } });
+      setMsg(l(`Enregistré. ${r.repriced} ligne(s) de temps en attente mises à jour.`, `Saved. ${r.repriced} pending time line(s) updated.`));
+      setVal(null); await qc.invalidateQueries({ queryKey: ["admin-hourly-rate"] }); await qc.invalidateQueries({ queryKey: ["billing-items"] });
+    } catch (e) { setError(errMsg(e, "Error")); }
+  };
+  return (
+    <div className="glass max-w-xl p-5">
+      <label className="block"><span className="label">{l("Taux horaire par défaut ($/h)", "Default hourly rate ($/h)")}</span>
+        <input className="input" type="number" step="0.01" min="0" max="1000" value={shown} onChange={(e) => setVal(e.target.value)} /></label>
+      <p className="mt-2 text-xs text-muted">{l("Appliqué au temps facturable des clients sans taux propre. Un client peut avoir son taux dans sa fiche; un contrat à taux horaire actif a priorité. Changer le taux met à jour le temps encore en attente d'approbation (jamais l'approuvé ni le facturé).", "Applied to billable time for clients without their own rate. A client can have a rate on its record; an active hourly contract takes priority. Changing the rate updates time still waiting for approval (never approved or invoiced).")}</p>
+      <button className="btn btn-primary mt-3" disabled={!valid || val === null} onClick={() => void save()}>{l("Enregistrer", "Save")}</button>
+      {msg && <p className="mt-2 text-sm">{msg}</p>}
+      {error && <p role="alert" className="mt-2 text-sm text-danger">{error}</p>}
     </div>
   );
 }

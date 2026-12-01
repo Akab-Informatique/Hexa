@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { pool } from "../db.ts";
+import { pool, getSetting } from "../db.ts";
+import { DEFAULT_HOURLY_RATE, DEFAULT_RATE_KEY, repriceTimeItems, validRate } from "../lib/hourlyRate.ts";
 import { audit } from "../auth/access.ts";
 import { requirePermission, type Env } from "../auth/session.ts";
 import { auth, body, camelRows } from "./util.ts";
@@ -71,4 +72,22 @@ timeAdminRoutes.delete("/expense-types/:key", async (c) => {
   if ((await pool.query("select 1 from expense_items where type_key = $1 limit 1", [c.req.param("key")])).rowCount) return c.json({ error: "type_in_use" }, 409);
   await pool.query("delete from expense_types where key = $1", [c.req.param("key")]);
   return c.json({ ok: true });
+});
+
+// Firm default hourly rate for billable time (a client can have its own; an active hourly contract wins over both).
+timeAdminRoutes.get("/hourly-rate", async (c) => c.json({ rate: (await getSetting<number>(DEFAULT_RATE_KEY)) ?? DEFAULT_HOURLY_RATE, builtIn: DEFAULT_HOURLY_RATE }));
+
+timeAdminRoutes.put("/hourly-rate", async (c) => {
+  const d = await body(c, z.object({ rate: z.number().min(0).max(1000).refine(validRate) }));
+  const db = await pool.connect();
+  let repriced = 0;
+  try {
+    await db.query("begin");
+    await db.query("insert into settings (key, value) values ($1, $2::jsonb) on conflict (key) do update set value = excluded.value, updated_at = now()", [DEFAULT_RATE_KEY, JSON.stringify(d.rate)]);
+    // Pending time items priced from the default (clients without their own rate) follow it.
+    repriced = await repriceTimeItems(db, null);
+    await db.query("commit");
+  } catch (e) { await db.query("rollback"); throw e; } finally { db.release(); }
+  await audit("billing.default_hourly_rate", { userId: auth(c).user.id, target: DEFAULT_RATE_KEY, detail: { rate: d.rate, repriced } });
+  return c.json({ ok: true, rate: d.rate, repriced });
 });

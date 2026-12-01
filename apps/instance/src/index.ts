@@ -9,6 +9,7 @@ import { loadModules } from "./modules.ts";
 import { buildApp } from "./app.ts";
 import { bootstrap } from "./bootstrap.ts";
 import { reminderTick } from "./routes/mailing.ts";
+import { dueSoonTick } from "./lib/dueSoon.ts";
 import { autoTaskTick } from "./lib/autoTasks.ts";
 import { refreshContractBilling } from "./lib/contractBilling.ts";
 import { quickbooksTick } from "./routes/quickbooks.ts";
@@ -49,6 +50,10 @@ async function main() {
   // Tasks the tax follow-up creates by itself (taxes, DAS, payroll, year-end, T4/RL-1): checked at start and every hour.
   void autoTaskTick().catch((err) => console.error("[auto-tasks]", err));
   setInterval(() => void autoTaskTick().catch((err) => console.error("[auto-tasks]", err)), 60 * 60_000).unref();
+
+  // Tasks 48 h from their due date notify the resource person (or the assignees): checked at start and every hour.
+  void dueSoonTick().catch((err) => console.error("[due-soon]", err));
+  setInterval(() => void dueSoonTick().catch((err) => console.error("[due-soon]", err)), 60 * 60_000).unref();
 
   // Contract and fixed-fee charges that have come due become to-bill lines (pending approval), once each: checked hourly.
   setInterval(() => void refreshContractBilling().catch((err) => console.error("[contract-billing]", err)), 60 * 60_000).unref();

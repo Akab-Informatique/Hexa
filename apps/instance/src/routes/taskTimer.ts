@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { addDays, mondayOf } from "@hexa/shared/billing";
+import { MIN_TIMER_SECONDS } from "@hexa/shared";
 import { pool } from "../db.ts";
 import { audit } from "../auth/access.ts";
 import { requirePermission, type Env } from "../auth/session.ts";
@@ -8,13 +9,15 @@ import { splitByQuebecDay } from "../lib/timesheetPayroll.ts";
 import { entryBillingLock, resyncEntryBilling } from "../lib/timeBilling.ts";
 import { isAssigneeSql } from "../lib/taskAssignees.ts";
 import { quebecToday } from "../lib/quebecDate.ts";
-import { assertDayCap, Fail, recordEntry, snap } from "./time.ts";
+import { assertDayCap, Fail, recordEntry, removeEntry, snap } from "./time.ts";
 import { auth, body, camel, camelRows, isUuid } from "./util.ts";
 
 // The task timer: it starts when a task is opened (the screen decides), keeps running when the task is closed or the
 // page is left. When it stops, the stretch of time BECOMES A DRAFT TIMESHEET ENTRY AT ONCE (source 'timer'), linked to the
 // task and its client, so no minute can be lost: the person then edits its description, minutes and billable flag.
 // Nothing is dropped any more: a draft timer entry can only be deleted through DELETE /time/entries/:id (audited).
+//
+// A stretch shorter than MIN_TIMER_SECONDS (5 min, packages/shared) is not recorded at all: no entry, no segment, no prompt.
 //
 // Minutes come from SERVER timestamps only (see minutesFromSeconds in lib/timesheetPayroll.ts): whole seconds, rounded UP
 // to the minute, minimum 1. A stretch crossing a Quebec midnight is cut in one entry per day.
@@ -43,7 +46,7 @@ async function running(userId: string) {
 /** My running timer, and how many stretches from before the automatic entries still wait (legacy, normally 0). */
 taskTimerRoutes.get("/timer", VIEW, async (c) => {
   const me = auth(c).user.id;
-  const pending = (await pool.query("select count(*)::int as n, coalesce(sum(minutes),0)::int as m from task_time_segments where user_id = $1 and status = 'pending'", [me])).rows[0];
+  const pending = (await pool.query("select count(*)::int as n, coalesce(sum(minutes),0)::int as m from task_time_segments where user_id = $1 and status = 'pending' and minutes * 60 >= $2", [me, MIN_TIMER_SECONDS])).rows[0];
   return c.json({ running: await running(me), pendingCount: pending.n, pendingMinutes: pending.m, now: new Date().toISOString() });
 });
 
@@ -99,9 +102,9 @@ async function makeEntries(db: Db, o: { userId: string; taskId: string; title: s
 
 /**
  * Stops the running timer and turns the stretch into draft entries, all in one transaction (a crash can never leave the
- * timer deleted without its entry). With discardUnder (cancel), a stretch shorter than that many seconds is a mis-click and is dropped.
+ * timer deleted without its entry). A stretch shorter than discardUnder seconds (default MIN_TIMER_SECONDS) is dropped: nothing recorded.
  */
-export async function stopTimer(userId: string, discardUnder = 0) {
+export async function stopTimer(userId: string, discardUnder = MIN_TIMER_SECONDS) {
   const db = await pool.connect();
   try {
     await db.query("begin");
@@ -131,15 +134,16 @@ export async function stopTimer(userId: string, discardUnder = 0) {
 taskTimerRoutes.post("/timer/stop", VIEW, USE, async (c) => {
   const r = await stopTimer(auth(c).user.id);
   if (!r) throw new Fail(404, "no_timer");
+  if (r.discarded) await audit("task.timer_discarded", { userId: auth(c).user.id, target: r.taskId, detail: { seconds: r.seconds, under: MIN_TIMER_SECONDS } });
   return c.json(r);
 });
 
 /**
- * "Started by mistake": only a timer younger than one minute is thrown away. An older one is stopped like any other,
- * so cancelling can never lose time (the entry stays, the person deletes it while it is a draft).
+ * "Started by mistake": stopped like any other stop, so a stretch under 5 minutes leaves nothing and a longer one is kept
+ * (cancelling can never lose real time; the person deletes the draft entry if needed).
  */
 taskTimerRoutes.post("/timer/cancel", VIEW, USE, async (c) => {
-  const r = await stopTimer(auth(c).user.id, 60);
+  const r = await stopTimer(auth(c).user.id);
   if (r?.discarded) await audit("task.timer_cancelled", { userId: auth(c).user.id, target: r.taskId, detail: { seconds: r.seconds } });
   return c.json({ ok: true, kept: Boolean(r && !r.discarded) });
 });
@@ -149,7 +153,7 @@ taskTimerRoutes.get("/segments/pending", VIEW, async (c) => {
   const r = await pool.query(
     `select s.id, s.task_id, s.started_at, s.minutes, t.title, t.client_id, cl.name as client_name from task_time_segments s
        join tasks t on t.id = s.task_id left join clients cl on cl.id = t.client_id
-      where s.user_id = $1 and s.status = 'pending' order by s.started_at`, [auth(c).user.id]);
+      where s.user_id = $1 and s.status = 'pending' and s.minutes * 60 >= $2 order by s.started_at`, [auth(c).user.id, MIN_TIMER_SECONDS]);
   return c.json(camelRows(r));
 });
 
@@ -157,7 +161,7 @@ taskTimerRoutes.get("/:id/segments", VIEW, async (c) => {
   const id = c.req.param("id");
   if (!isUuid(id)) throw new Fail(404, "not_found");
   const r = await pool.query(
-    "select id, started_at, stopped_at, minutes, status from task_time_segments where task_id = $1 and user_id = $2 and status = 'pending' order by started_at", [id, auth(c).user.id]);
+    "select id, started_at, stopped_at, minutes, status from task_time_segments where task_id = $1 and user_id = $2 and status = 'pending' and minutes * 60 >= $3 order by started_at", [id, auth(c).user.id, MIN_TIMER_SECONDS]);
   return c.json(camelRows(r));
 });
 
@@ -169,13 +173,18 @@ taskTimerRoutes.post("/segments/:sid/log", VIEW, USE, async (c) => {
   const me = auth(c).user.id;
   const sid = c.req.param("sid");
   if (!isUuid(sid)) throw new Fail(404, "not_found");
-  const d = await body(c, z.object({ description: z.string().trim().min(1).max(1000).optional(), minutes: z.number().int().min(1).max(1440).optional(), billable: z.boolean().optional() }));
+  const d = await body(c, z.object({ description: z.string().trim().min(1).max(1000).optional(), minutes: z.number().int().min(0).max(1440).optional(), billable: z.boolean().optional() }));
   const seg = (await pool.query(
     "select s.*, t.client_id, t.title from task_time_segments s join tasks t on t.id = s.task_id where s.id = $1 and s.user_id = $2", [sid, me])).rows[0];
   if (!seg) throw new Fail(404, "not_found");
 
   if (!seg.entry_id) { // legacy pending stretch: becomes an entry now (carried to an open week if its own is locked)
     if (seg.status !== "pending") throw new Fail(404, "not_found");
+    if (d.minutes === 0) { // nothing to record: the stretch is handled
+      await pool.query("update task_time_segments set status = 'discarded' where id = $1 and status = 'pending'", [sid]);
+      await audit("task.time_zeroed", { userId: me, target: seg.task_id, detail: { segment: sid, minutes: seg.minutes, legacy: true } });
+      return c.json({ removed: true });
+    }
     const db = await pool.connect();
     try {
       await db.query("begin");
@@ -204,6 +213,7 @@ taskTimerRoutes.post("/segments/:sid/log", VIEW, USE, async (c) => {
   if (wk && wk.status !== "draft" && wk.status !== "rejected") throw new Fail(409, "timesheet_locked");
   const locked = await entryBillingLock(e.id);
   if (locked) throw new Fail(409, locked);
+  if (d.minutes === 0) { await removeEntry(e, me, "zero_minutes"); return c.json({ removed: true }); } // no time to record: draft entry, pending item and "to log" all go
   const minutes = d.minutes ?? e.minutes;
   if (minutes !== e.minutes) await assertDayCap(me, e.work_date, minutes, e.id);
   const billable = e.client_id ? d.billable ?? e.billable : false; // no client, nobody to bill

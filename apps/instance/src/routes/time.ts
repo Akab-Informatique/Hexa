@@ -285,9 +285,18 @@ timeRoutes.patch("/entries/:id", async (c) => {
   if (!cur) return c.json({ error: "not found" }, 404);
   const me = auth(c).user.id;
   if (cur.user_id !== me) throw new Fail(403, "forbidden"); // ownership first: nobody edits another person's entry
-  const d = await body(c, EntryInput.partial().omit({ userId: true }));
+  const d = await body(c, EntryInput.partial().omit({ userId: true }).extend({ minutes: z.number().int().min(0).max(1440).optional() })); // 0 = nothing to record: the entry is removed
   const start = mondayOf(cur.work_date);
   await assertEditable(c, cur.user_id, start);
+  if (d.minutes === 0) { // same rules as DELETE
+    if (cur.kind !== "work") throw new Fail(400, "invalid");
+    if (cur.source === "timer" && cur.status !== "draft") throw new Fail(409, "timer_entry_locked");
+    if (cur.status !== "draft" && cur.status !== "rejected") throw new Fail(409, "timesheet_locked");
+    const lk = await entryBillingLock(id);
+    if (lk) throw new Fail(409, lk);
+    await removeEntry(cur, me, "zero_minutes");
+    return c.json({ ok: true, removed: true });
+  }
   if (cur.status !== "draft" && cur.status !== "rejected") throw new Fail(409, "timesheet_locked");
   const locked = await entryBillingLock(id);
   if (locked) throw new Fail(409, locked);
@@ -326,12 +335,21 @@ timeRoutes.delete("/entries/:id", async (c) => {
   if (cur.status !== "draft" && cur.status !== "rejected") throw new Fail(409, "timesheet_locked");
   const locked = await entryBillingLock(id);
   if (locked) throw new Fail(409, locked);
-  await pool.query("delete from billing_items where source = 'time' and source_id = $1 and status = 'pending'", [id]); // its pending item goes with it
-  await recordEntry("delete", me, id, cur.user_id, snap(cur), null); // written first: the trail exists even if the delete fails half way
-  await pool.query("delete from timesheet_entries where id = $1", [id]); // ledger rows go with it (cascade)
-  await afterChange(cur.user_id, start, me);
+  await removeEntry(cur, me);
   return c.json({ ok: true });
 });
+
+/** Removes a checked entry: its pending billing item goes with it, a task segment pointing at it is marked handled, and it is audited. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export async function removeEntry(cur: any, me: string, why?: string) {
+  const id = cur.id as string;
+  await pool.query("delete from billing_items where source = 'time' and source_id = $1 and status = 'pending'", [id]); // its pending item goes with it
+  await pool.query("update task_time_segments set status = 'discarded' where entry_id = $1", [id]); // no longer "to log"
+  await recordEntry("delete", me, id, cur.user_id, snap(cur), null); // written first: the trail exists even if the delete fails half way
+  if (why) await audit("timesheet.entry_zeroed", { userId: me, target: id, detail: { owner: cur.user_id, why, minutes: cur.minutes } });
+  await pool.query("delete from timesheet_entries where id = $1", [id]); // ledger rows go with it (cascade)
+  await afterChange(cur.user_id, mondayOf(cur.work_date), me);
+}
 
 // ------------------------------------------------------------------ Sending and approval
 async function handOffToBilling(userId: string, start: string) {

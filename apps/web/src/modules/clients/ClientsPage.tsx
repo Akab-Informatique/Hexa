@@ -40,7 +40,11 @@ export const REFERRALS: { value: string; label: [string, string] }[] = [
 ];
 export const referralLabel = (k: string) => REFERRALS.find((r) => r.value === k)?.label;
 /** The form sends "" for an empty client picker; the API wants null. */
-export const cleanClientBody = (b: Record<string, unknown>) => ({ ...b, referralClientId: b.referralClientId || null });
+export const cleanClientBody = (b: Record<string, unknown>) => {
+  const out: Record<string, unknown> = { ...b, referralClientId: b.referralClientId || null };
+  if ("hourlyRate" in out) out.hourlyRate = out.hourlyRate === "" || out.hourlyRate == null ? null : Number(String(out.hourlyRate).replace(",", "."));
+  return out;
+};
 export const freqLabel = (k: string) => FREQ.find((f) => f.value === k)?.label;
 
 const biz = (v: Record<string, unknown>) => v.clientType !== "individual";
@@ -74,6 +78,7 @@ export const clientFields = (creating = false): FieldDef[] => [
   { name: "dasDate", label: ["Date des DAS", "DAS due date"], placeholder: "ex. 15 / 03-31" },
   { name: "fiscalYearEnd", label: ["Date de fin d'année financière", "Fiscal year end"], placeholder: "12-31" },
   { name: "software", label: ["Logiciel utilisé", "Software used"] },
+  { name: "hourlyRate", label: ["Taux horaire ($/h)", "Hourly rate ($/h)"], type: "number", step: "0.01", placeholder: "Taux par défaut (75,00 $)", hint: ["Vide = taux par défaut de la firme. Un contrat à taux horaire actif a priorité.", "Empty = the firm default rate. An active hourly contract takes priority."] },
   { name: "s5", label: ["Référence — d'où vient ce client", "Referral — where this client came from"], type: "section" },
   { name: "referralSource", label: ["Source", "Source"], type: "select", options: REFERRALS },
   { name: "referralClientId", label: ["Client référent (optionnel)", "Referring client (optional)"], type: "client", showIf: (v) => v.referralSource === "word_of_mouth" },
@@ -174,7 +179,7 @@ export default function ClientsPage() {
         </div>
       </div>
       {creating && (
-        <FormDialog title={l("Nouveau client", "New client")} fields={clientFields(true)} initial={{ status: "active", clientType: "business" }} wide
+        <FormDialog title={l("Nouveau client", "New client")} fields={clientFields(true).filter((f) => f.name !== "hourlyRate" || can("clients.billing.manage"))} initial={{ status: "active", clientType: "business" }} wide
           onSubmit={async (v) => { const r = await api<{ id: string }>("/api/clients", { body: cleanClientBody(v) }); await qc.invalidateQueries({ queryKey: ["clients"] }); await qc.invalidateQueries({ queryKey: ["dir-clients"] }); nav(`/clients/${r.id}`); }}
           onClose={() => setCreating(false)} />
       )}

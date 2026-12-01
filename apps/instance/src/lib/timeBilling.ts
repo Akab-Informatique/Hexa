@@ -1,5 +1,6 @@
 import { pool } from "../db.ts";
 import { applyAutoApprove } from "./autoApprove.ts";
+import { timeRateSql } from "./hourlyRate.ts";
 
 type Q = { query: (sql: string, params?: unknown[]) => Promise<{ rows: any[]; rowCount: number | null }> };
 
@@ -10,16 +11,17 @@ export const billedHours = (minutes: number, billableMinutes: number | null | un
  * The one place time becomes "work to bill" (billing_items, source 'time', source_id = entry id, status 'pending' until approved).
  * Used when a week is approved and when a task is completed. Only billable work/travel entries with a client and minutes count;
  * the unique (source, source_id) index plus `on conflict do nothing` means an entry is never billed twice, whichever path comes first.
- * Rate = the client's active hourly contract. Returns the client ids that got new items (for auto-approve, run after commit).
+ * Rate = contract, else client, else firm default (hourlyRate.ts). Returns the client ids that got new items (for auto-approve, run after commit).
  */
 export async function billTimeEntries(db: Q, scope: { entryIds: string[] } | { taskId: string }): Promise<string[]> {
   const where = "entryIds" in scope ? "e.id = any($1::uuid[])" : "e.task_id = $1";
   const arg = "entryIds" in scope ? scope.entryIds : scope.taskId;
+  const rate = timeRateSql("e.client_id");
   const r = await db.query(
-    `insert into billing_items (client_id, source, source_id, description, quantity, unit_price, work_date, created_by)
+    `insert into billing_items (client_id, source, source_id, description, quantity, unit_price, rate_source, work_date, created_by)
      select e.client_id, 'time', e.id, coalesce(nullif(e.description, ''), k.title, 'Temps de travail'),
             round(coalesce(e.billable_minutes, e.minutes) / 60.0, 2),
-            coalesce((select c.hourly_rate from client_contracts c where c.client_id = e.client_id and c.kind = 'hourly' and c.status = 'active' and c.hourly_rate is not null order by c.created_at desc limit 1), 0),
+            ${rate.rate}, ${rate.source},
             e.work_date, e.user_id
        from timesheet_entries e join time_types t on t.key = e.type_key left join tasks k on k.id = e.task_id
       where ${where} and e.billable and e.client_id is not null and e.minutes > 0 and coalesce(e.billable_minutes, e.minutes) > 0 and t.kind in ('work', 'travel')

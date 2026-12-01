@@ -88,6 +88,32 @@ function UpcomingDeadlines() {
   );
 }
 
+interface DueRow { id: string; title: string; dueDate: string; dueTime: string | null; clientName: string | null; resourceName: string | null; overdue: boolean; assignees: { id: string; name: string }[] }
+function Due48() {
+  const l = useL();
+  const q = useQuery({ queryKey: ["w-due-48h"], queryFn: () => api<{ items: DueRow[] }>("/api/team/due-48h"), staleTime: 30_000 });
+  const items = q.data?.items ?? [];
+  const groups = new Map<string, DueRow[]>();
+  for (const t of items) for (const n of t.assignees.length ? t.assignees.map((a) => a.name) : [""]) groups.set(n, [...(groups.get(n) ?? []), t]);
+  const names = [...groups.keys()].sort((a, b) => (a === "" ? 1 : b === "" ? -1 : a.localeCompare(b)));
+  return (
+    <Card title={`${l("Échéances 48 h (toute l'équipe)", "48 h deadlines (whole team)")} · ${items.length}`} to="/tasks">
+      {!items.length ? <p className="text-sm text-muted">{l("Aucune échéance dans les 48 prochaines heures.", "No deadline in the next 48 hours.")}</p> : (
+        <div className="space-y-3 text-sm">{names.map((n) => (
+          <div key={n}>
+            <div className="mb-1 text-xs font-semibold text-muted">{n || l("Non assignées", "Unassigned")}</div>
+            <ul className="space-y-1">{[...groups.get(n)!].sort((a, b) => Number(b.overdue) - Number(a.overdue)).map((t) => (
+              <li key={t.id} className="flex flex-wrap items-baseline gap-x-2 rounded px-2 py-1" style={t.overdue ? { background: "rgb(239 68 68 / .15)" } : undefined}>
+                <Link to={`/tasks?open=${t.id}`} className="min-w-0 flex-1 truncate no-underline text-[var(--fg)]">{t.title}</Link>
+                {t.overdue && <span className="text-xs font-semibold" style={{ color: "#ef4444" }}>{l("En retard", "Late")}</span>}
+                <span className="text-xs text-muted">{[t.clientName, t.resourceName && `${l("Ressource", "Resource")} : ${t.resourceName}`, `${fmtDate(t.dueDate)}${t.dueTime ? " " + t.dueTime : ""}`].filter(Boolean).join(" · ")}</span>
+              </li>))}</ul>
+          </div>))}</div>
+      )}
+    </Card>
+  );
+}
+
 function TasksByPerson() {
   const l = useL();
   const rows = useOpenTasks().data ?? [];
@@ -162,6 +188,7 @@ export const WIDGETS: Record<string, WidgetDef> = {
   "overdue-tasks": { label: ["Tâches en retard", "Late tasks"], desc: ["Ce qui a dépassé son échéance", "What is past its due date"], size: 1, permission: ["tasks.view", "command.pipeline.view"], render: () => <OverdueTasks /> },
   "upcoming-deadlines": { label: ["Échéances à venir", "Upcoming deadlines"], desc: ["Les 14 prochains jours", "The next 14 days"], size: 2, permission: ["tasks.view", "command.pipeline.view"], render: () => <UpcomingDeadlines /> },
   "tasks-by-person": { label: ["Tâches par personne", "Tasks by person"], desc: ["La charge de l'équipe", "The team's workload"], size: 1, permission: ["tasks.view", "command.pipeline.view"], render: () => <TasksByPerson /> },
+  "due-48h": { label: ["Échéances 48 h (toute l'équipe)", "48 h deadlines (whole team)"], desc: ["Tâches dues dans 48 h ou en retard, par personne", "Tasks due within 48 h or late, by person"], size: 2, permission: ["tasks.view", "command.pipeline.view"], render: () => <Due48 /> },
   "meeting-points": { label: ["Rencontre d'équipe", "Team meeting"], desc: ["Les points de la semaine", "This week's points"], size: 1, permission: ["team.meeting.view"], render: () => <MeetingPoints /> },
   "timesheet-week": { label: ["Feuille de temps", "Timesheet"], desc: ["Mes heures payées de la semaine", "My paid hours this week"], size: 1, permission: ["mytools.timesheet.use"], render: () => <TimesheetWeek /> },
   "clients-count": { label: ["Clients", "Clients"], desc: ["Clients actifs et prospects", "Active clients and prospects"], size: 1, permission: ["clients.view"], render: () => <ClientsCount /> },

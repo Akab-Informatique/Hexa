@@ -23,7 +23,7 @@ interface Detail {
   billingEmail: string; billingContactId: string | null; termsDays?: number | null; poRequired?: boolean; autoApproveKinds?: string[]; invoiceNotes?: string;
   resource?: { id: string | null; name: string | null; email: string | null; phone: string; label: string }; contacts: Contact[]; contracts: Contract[]; children: { id: string; name: string }[];
   clientType: string; parent: { id: string; name: string } | null; relations: Relation[];
-  referralSource: string; referralName: string; referralClientId: string | null; referralClientName: string | null; referralDetail: string; [k: string]: unknown;
+  referralSource: string; referralName: string; referralClientId: string | null; referralClientName: string | null; referralDetail: string; hourlyRate?: number | null; defaultHourlyRate?: number; [k: string]: unknown;
 }
 interface InvoiceRow { id: string; number: string; status: string; view: string; total: number; balance: number; issueDate: string; dueDate: string }
 type Tab = "info" | "contacts" | "contracts" | "tasks" | "invoices" | "billing" | "tracking";
@@ -112,6 +112,7 @@ export default function ClientDetail() {
                 const txt = [fr && l(...fr), String(c[`${p}Date`] ?? "")].filter(Boolean).join(" · ");
                 return <div key={p} className="flex justify-between gap-3"><dt className="text-muted">{label}</dt><dd>{txt || "—"}</dd></div>;
               })}
+              {c.defaultHourlyRate != null && <div className="flex justify-between gap-3"><dt className="text-muted">{l("Taux horaire", "Hourly rate")}</dt><dd>{c.hourlyRate != null ? `${money(c.hourlyRate, loc)}/h` : `${money(c.defaultHourlyRate, loc)}/h ${l("(par défaut)", "(default)")}`}</dd></div>}
               <div className="flex justify-between gap-3"><dt className="text-muted">{l("Courriel de facturation", "Billing email")}</dt><dd>{c.billingEmail || <span style={{ color: "var(--danger)" }}>{l("Aucun", "None")}</span>}</dd></div>
               <div className="flex items-center justify-between gap-3"><dt className="text-muted">{l("Classification", "Classification")}</dt>
                 <dd>{can("clients.edit") ? <select className="input !w-auto !py-1" value={c.classKey ?? ""} onChange={(e) => void run(() => api(`/api/clients/${id}`, { method: "PATCH", body: { classKey: e.target.value || null } }))}><option value="">—</option>{classes.data?.map((k) => <option key={k.key} value={k.key}>{l(k.labelFr, k.labelEn)}</option>)}</select> : <ClassChip fr={c.classLabelFr} en={c.classLabelEn} color={c.classColor} />}</dd></div>
@@ -191,8 +192,8 @@ export default function ClientDetail() {
       {active === "billing" && <BillingTab c={c} editable={can("clients.billing.manage")} onSaved={refresh} />}
 
       {dialog?.kind === "client" && (
-        <FormDialog title={l("Modifier le client", "Edit client")} fields={clientFields().filter((f) => can("clients.manage") || f.name !== "status")} wide initial={c as Record<string, unknown>}
-          onSubmit={async (v) => { const keep = clientFields().filter((f) => f.type !== "section").map((f) => f.name); const body = cleanClientBody(Object.fromEntries(Object.entries(v).filter(([k]) => keep.includes(k) && (k !== "status" || can("clients.manage"))))); await api(`/api/clients/${id}`, { method: "PATCH", body }); await refresh(); }}
+        <FormDialog title={l("Modifier le client", "Edit client")} fields={clientFields().filter((f) => (can("clients.manage") || f.name !== "status") && (can("clients.billing.manage") || f.name !== "hourlyRate")).map((f) => f.name === "hourlyRate" && c.defaultHourlyRate != null ? { ...f, placeholder: `Taux par défaut (${money(c.defaultHourlyRate, "fr-CA")})` } : f)} wide initial={c as Record<string, unknown>}
+          onSubmit={async (v) => { const keep = clientFields().filter((f) => f.type !== "section" && (f.name !== "hourlyRate" || can("clients.billing.manage"))).map((f) => f.name); const body = cleanClientBody(Object.fromEntries(Object.entries(v).filter(([k]) => keep.includes(k) && (k !== "status" || can("clients.manage"))))); await api(`/api/clients/${id}`, { method: "PATCH", body }); await refresh(); }}
           onClose={() => setDialog(null)} />
       )}
       {dialog?.kind === "contact" && (

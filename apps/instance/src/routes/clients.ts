@@ -9,6 +9,7 @@ import { pool, getSetting, setSetting } from "../db.ts";
 import { audit } from "../auth/access.ts";
 import { requirePermission, type Env } from "../auth/session.ts";
 import { applyAutoApprove } from "../lib/autoApprove.ts";
+import { DEFAULT_HOURLY_RATE, DEFAULT_RATE_KEY, repriceTimeItems, validRate } from "../lib/hourlyRate.ts";
 import { autoTasksSoon } from "../lib/autoTasks.ts";
 import { uuidFromKey } from "../lib/billingKeys.ts";
 import { linesOf, refreshContractBilling } from "../lib/contractBilling.ts";
@@ -38,6 +39,7 @@ const ClientInput = z.object({
   taxFrequency: z.enum(["", "monthly", "quarterly", "annual"]).optional(), taxDate: Str.optional(),
   dasFrequency: z.enum(["", "monthly", "quarterly", "annual"]).optional(), dasDate: Str.optional(),
   software: Str.optional(),
+  hourlyRate: z.number().min(0).max(1000).refine(validRate).nullable().optional(), // billing: needs clients.billing.manage
   contactName: Str.optional(), // create only: becomes the client's primary contact
 });
 const BillingInput = z.object({
@@ -48,7 +50,7 @@ const COLS: Record<string, string> = {
   name: "name", legalName: "legal_name", parentId: "parent_id", clientType: "client_type", referralSource: "referral_source", referralName: "referral_name", referralClientId: "referral_client_id", referralDetail: "referral_detail", status: "status", businessNumber: "business_number", fiscalYearEnd: "fiscal_year_end",
   phone: "phone", email: "email", website: "website", address: "address", city: "city", province: "province", postalCode: "postal_code", notes: "notes", classKey: "class_key",
   identificationNumber: "identification_number", neq: "neq", ccq: "ccq", rbq: "rbq", taxFrequency: "tax_frequency", taxDate: "tax_date",
-  dasFrequency: "das_frequency", dasDate: "das_date", software: "software",
+  dasFrequency: "das_frequency", dasDate: "das_date", software: "software", hourlyRate: "hourly_rate",
 };
 const BCOLS: Record<string, string> = { billingEmail: "billing_email", termsDays: "terms_days", poRequired: "po_required", autoApproveKinds: "auto_approve_kinds", invoiceNotes: "invoice_notes" };
 
@@ -97,6 +99,7 @@ clientRoutes.get("/", requirePermission("clients.view"), async (c) => {
 
 clientRoutes.post("/", requirePermission("clients.edit"), async (c) => {
   const d = await body(c, ClientInput);
+  if (d.hourlyRate != null && !can(c, "clients.billing.manage")) return c.json({ error: "forbidden" }, 403);
   if (d.referralClientId && !(await pool.query("select 1 from clients where id = $1", [d.referralClientId])).rowCount) return c.json({ error: "unknown_referrer" }, 400);
   if (d.parentId) {
     if (!(await pool.query("select 1 from clients where id = $1", [d.parentId])).rowCount) return c.json({ error: "unknown_parent" }, 400);
@@ -105,12 +108,12 @@ clientRoutes.post("/", requirePermission("clients.edit"), async (c) => {
   }
   const r = await pool.query(
     `insert into clients (name, legal_name, parent_id, client_type, status, business_number, fiscal_year_end, phone, email, website, address, city, province, postal_code, notes, class_key, created_by,
-       identification_number, neq, ccq, rbq, tax_frequency, tax_date, das_frequency, das_date, software, referral_source, referral_name, referral_client_id, referral_detail)
+       identification_number, neq, ccq, rbq, tax_frequency, tax_date, das_frequency, das_date, software, referral_source, referral_name, referral_client_id, referral_detail, hourly_rate)
      values ($1, coalesce($2,''), $3, coalesce($26,'business'), coalesce($4,'active'), coalesce($5,''), coalesce($6,''), coalesce($7,''), coalesce($8,''), coalesce($9,''), coalesce($10,''), coalesce($11,''), coalesce($12,''), coalesce($13,''), coalesce($14,''), $15, $16,
-       coalesce($17,''), coalesce($18,''), coalesce($19,''), coalesce($20,''), coalesce($21,''), coalesce($22,''), coalesce($23,''), coalesce($24,''), coalesce($25,''), coalesce($27,''), coalesce($28,''), $29, coalesce($30,''))
+       coalesce($17,''), coalesce($18,''), coalesce($19,''), coalesce($20,''), coalesce($21,''), coalesce($22,''), coalesce($23,''), coalesce($24,''), coalesce($25,''), coalesce($27,''), coalesce($28,''), $29, coalesce($30,''), $31)
      returning id`,
     [d.name, d.legalName, d.parentId ?? null, d.status, d.businessNumber, d.fiscalYearEnd, d.phone, d.email, d.website, d.address, d.city, d.province, d.postalCode, d.notes, d.classKey ?? null, auth(c).user.id,
-      d.identificationNumber, d.neq, d.ccq, d.rbq, d.taxFrequency, d.taxDate, d.dasFrequency, d.dasDate, d.software, d.clientType, d.referralSource, d.referralName, d.referralClientId ?? null, d.referralDetail],
+      d.identificationNumber, d.neq, d.ccq, d.rbq, d.taxFrequency, d.taxDate, d.dasFrequency, d.dasDate, d.software, d.clientType, d.referralSource, d.referralName, d.referralClientId ?? null, d.referralDetail, d.hourlyRate ?? null],
   );
   if (d.contactName?.trim()) {
     await pool.query("insert into client_contacts (client_id, name, email, phone, is_primary) values ($1, $2, $3, $4, true)", [r.rows[0].id, d.contactName.trim(), d.email ?? "", d.phone ?? ""]);
@@ -429,7 +432,8 @@ clientRoutes.get("/:id", requirePermission("clients.view"), async (c) => {
        from client_tracking t left join users u on u.id = t.resource_id and u.active where t.client_id = $1`, [id])).rows[0];
   row.resource = rs ? { id: rs.id, name: rs.name ?? null, email: rs.email ?? null, phone: rs.phone ?? "", label: rs.label } : { id: null, name: null, email: null, phone: "", label: "" };
   // Billing settings are only for those who may edit them (terms, notes, auto-approval).
-  if (!can(c, "clients.billing.manage", "accounting.invoices.view", "accounting.invoices.edit", "accounting.invoices.manage")) { delete row.termsDays; delete row.invoiceNotes; delete row.autoApproveKinds; delete row.poRequired; }
+  if (!can(c, "clients.billing.manage", "accounting.invoices.view", "accounting.invoices.edit", "accounting.invoices.manage")) { delete row.termsDays; delete row.invoiceNotes; delete row.autoApproveKinds; delete row.poRequired; delete row.hourlyRate; }
+  else row.defaultHourlyRate = (await getSetting<number>(DEFAULT_RATE_KEY)) ?? DEFAULT_HOURLY_RATE;
   const relations = rels.rows.flatMap((x) => {
     const v = relationView({ a: x.client_a, b: x.client_b, kind: x.kind as RelationKind }, id);
     return v ? [{ id: x.id, clientId: x.other_id, name: x.other_name, kind: v.kind, label: x.label, clientType: x.other_type }] : [];
@@ -457,7 +461,19 @@ clientRoutes.patch("/:id", requirePermission("clients.edit"), async (c) => {
   if (!sets.length) return c.json({ error: "nothing to update" }, 400);
   // Typing another billing address by hand frees the link with the billing contact.
   const free = d.billingEmail !== undefined ? ", billing_contact_id = null" : "";
-  const r = await pool.query(`update clients set ${sets.join(", ")}${free}, updated_at = now() where id = $1 returning id`, [id, ...values]);
+  const db = await pool.connect();
+  let r: { rowCount: number | null };
+  let repriced = 0;
+  try {
+    await db.query("begin");
+    r = await db.query(`update clients set ${sets.join(", ")}${free}, updated_at = now() where id = $1 returning id`, [id, ...values]);
+    // A new client rate: its pending time items (not contract-priced) follow it, audited with the count.
+    if (r.rowCount && d.hourlyRate !== undefined) {
+      repriced = await repriceTimeItems(db, id);
+    }
+    await db.query("commit");
+  } catch (e) { await db.query("rollback"); throw e; } finally { db.release(); }
+  if (r.rowCount && d.hourlyRate !== undefined) await audit("client.hourly_rate", { userId: auth(c).user.id, target: id, detail: { hourlyRate: d.hourlyRate, repriced } });
   // Turning an auto-approve rule on also approves what is already waiting.
   if (r.rowCount && d.autoApproveKinds !== undefined) await applyAutoApprove(id);
   // Becoming active, a tax frequency or a class can imply tasks: create them now instead of waiting for the hourly tick.
@@ -506,7 +522,7 @@ clientRoutes.delete("/relations/:rid", requirePermission("clients.edit"), async 
   return c.json({ ok: true });
 });
 
-const BILLING_FIELDS_CLIENT = ["billingEmail", "termsDays", "poRequired", "autoApproveKinds", "invoiceNotes"];
+const BILLING_FIELDS_CLIENT = ["hourlyRate", "billingEmail", "termsDays", "poRequired", "autoApproveKinds", "invoiceNotes"];
 
 /** The contact whose address is used for invoices: their email becomes the client's billing email and follows later edits. */
 clientRoutes.put("/:id/billing-contact", requirePermission("clients.billing.manage"), async (c) => {

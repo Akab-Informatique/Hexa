@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Clock, Square } from "lucide-react";
+import { MIN_TIMER_SECONDS } from "@hexa/shared";
 import { api, ApiError } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { useL } from "../../lib/l";
@@ -10,6 +11,9 @@ import { Modal } from "../../components/ui";
 
 export interface Running { taskId: string; title: string; clientId: string | null; clientName: string | null; startedAt: string }
 export interface TimerState { running: Running | null; pendingCount: number; pendingMinutes: number; now: string }
+/** What the stop endpoint says when the stretch was shorter than MIN_TIMER_SECONDS: nothing was recorded. */
+export interface Discarded { discarded: true; taskId: string; seconds: number }
+export const SHORT_NOTICE: [string, string] = ["Moins de 5 min : non enregistré", "Under 5 min: not recorded"];
 export interface Stopped { segmentId: string; entryId?: string; taskId?: string; minutes: number; title: string; clientId: string | null; clientName: string | null }
 export interface Pending { id: string; taskId: string; startedAt: string; minutes: number; title: string; clientId: string | null; clientName: string | null }
 /** A time entry as listed in a task: billable is null for other people's entries; editable = the owner can still change or delete it. */
@@ -48,7 +52,7 @@ export function EditTimeDialog({ entry, onClose }: { entry: TaskTimeEntry; onClo
   const [billable, setBillable] = useState(Boolean(entry.billable));
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const valid = desc.trim().length > 0 && Number.isInteger(Number(minutes)) && Number(minutes) >= 1 && Number(minutes) <= 1440;
+  const valid = desc.trim().length > 0 && minutes.trim() !== "" && Number.isInteger(Number(minutes)) && Number(minutes) >= 0 && Number(minutes) <= 1440;
   const save = async () => {
     setBusy(true); setError("");
     try {
@@ -59,7 +63,7 @@ export function EditTimeDialog({ entry, onClose }: { entry: TaskTimeEntry; onClo
   return (
     <Modal title={l("Modifier le temps", "Edit time")} onClose={onClose}>
       <label className="mb-3 block"><span className="label">{l("Qu'avez-vous fait ?", "What did you do?")}</span><textarea className="input min-h-[84px]" autoFocus value={desc} onChange={(e) => setDesc(e.target.value)} maxLength={1000} /></label>
-      <label className="mb-3 block"><span className="label">{l("Minutes", "Minutes")}</span><input className="input" type="number" min={1} max={1440} value={minutes} onChange={(e) => setMinutes(e.target.value)} /></label>
+      <label className="mb-3 block"><span className="label">{l("Minutes", "Minutes")}</span><input className="input" type="number" min={0} max={1440} value={minutes} onChange={(e) => setMinutes(e.target.value)} /><span className="mt-1 block text-xs text-muted">{l("0 = ne pas enregistrer ce temps", "0 = do not record this time")}</span></label>
       <BillableChoice value={billable} onChange={setBillable} hasClient={entry.hasClient} />
       {error && <p role="alert" className="mb-3 text-sm text-danger">{error}</p>}
       <div className="flex justify-end gap-2"><button className="btn" onClick={onClose}>{l("Annuler", "Cancel")}</button><button className="btn btn-primary" disabled={!valid || busy} onClick={() => void save()}>{l("Enregistrer", "Save")}</button></div>
@@ -101,7 +105,8 @@ export function useTimerActions() {
       try { await api("/api/tasks/timer/start", { body: { taskId } }); await refresh(); await qc.invalidateQueries({ queryKey: ["task", taskId] }); await qc.invalidateQueries({ queryKey: ["tasks"] }); return "ok"; }
       catch (e) { if (e instanceof ApiError && e.message === "timer_running") return "busy"; throw e; }
     },
-    stop: async (): Promise<Stopped> => { const r = await api<Stopped>("/api/tasks/timer/stop", { body: {} }); await refresh(); return r; },
+    /** null = the stretch was under 5 minutes and nothing was recorded (no prompt to show). */
+    stop: async (): Promise<Stopped | null> => { const r = await api<Stopped | Discarded>("/api/tasks/timer/stop", { body: {} }); await refresh(); return "discarded" in r && r.discarded ? null : (r as Stopped); },
     cancel: async () => { await api("/api/tasks/timer/cancel", { body: {} }); await refresh(); },
   };
 }
@@ -123,13 +128,13 @@ export function LogTimeDialog({ seg, onClose }: { seg: Stopped; onClose: () => v
       await refresh(); onClose();
     } catch (e) { const c = errMsg(e, "Error"); setError(codes[c] ? l(...codes[c]!) : c); } finally { setBusy(false); }
   };
-  const valid = desc.trim().length > 0 && Number(minutes) >= 1 && Number(minutes) <= 1440;
+  const valid = desc.trim().length > 0 && minutes.trim() !== "" && Number(minutes) >= 0 && Number(minutes) <= 1440;
   return (
     <Modal title={l("Temps enregistré", "Time recorded")} onClose={onClose}>
       <p className="mb-3 text-sm text-muted">{seg.title}{seg.clientName ? ` · ${seg.clientName}` : ""} · <b className="text-[var(--fg)]">{minLabel(seg.minutes)}</b></p>
       <p className="mb-3 text-xs text-muted">{l("Ce temps est déjà dans votre feuille de temps (brouillon). Vous pouvez préciser la description, la durée et la facturation.", "This time is already in your timesheet (draft). You can refine the description, duration and billing.")}</p>
       <label className="mb-3 block"><span className="label">{l("Qu'avez-vous fait ?", "What did you do?")}</span><textarea className="input min-h-[84px]" autoFocus value={desc} onChange={(e) => setDesc(e.target.value)} placeholder={l("Brève description du travail", "Short description of the work")} maxLength={1000} /></label>
-      <label className="mb-3 block"><span className="label">{l("Minutes", "Minutes")}</span><input className="input" type="number" min={1} max={1440} value={minutes} onChange={(e) => setMinutes(e.target.value)} /></label>
+      <label className="mb-3 block"><span className="label">{l("Minutes", "Minutes")}</span><input className="input" type="number" min={0} max={1440} value={minutes} onChange={(e) => setMinutes(e.target.value)} /><span className="mt-1 block text-xs text-muted">{l("0 = ne pas enregistrer ce temps", "0 = do not record this time")}</span></label>
       <BillableChoice value={billable} onChange={setBillable} hasClient={Boolean(seg.clientId)} />
       {error && <p role="alert" className="mb-3 text-sm text-danger">{error}</p>}
       <div className="flex flex-wrap justify-between gap-2">
@@ -168,8 +173,10 @@ export function TimerBar() {
   const [log, setLog] = useState<Stopped | null>(null);
   const [list, setList] = useState(false);
   const [error, setError] = useState("");
-  if (!enabled || (!run && !state?.pendingCount && !log)) return null;
-  const doStop = async () => { setError(""); try { setLog(await stop()); } catch (e) { setError(errMsg(e, "Error")); } };
+  const [notice, setNotice] = useState(false);
+  useEffect(() => { if (!notice) return; const id = setTimeout(() => setNotice(false), 5000); return () => clearTimeout(id); }, [notice]);
+  if (!enabled || (!run && !state?.pendingCount && !log && !notice)) return null;
+  const doStop = async () => { setError(""); try { const r = await stop(); setLog(r); setNotice(r === null); } catch (e) { setError(errMsg(e, "Error")); } };
   return (
     <>
       <div className="fixed bottom-4 right-4 z-30 flex max-w-[calc(100vw-2rem)] flex-wrap items-center gap-3 rounded-2xl border border-white/15 p-3 shadow-2xl" style={{ background: "color-mix(in oklab, #0b0a14 82%, var(--brand))", backdropFilter: "blur(14px)" }} role="status">
@@ -184,6 +191,7 @@ export function TimerBar() {
         {!!state?.pendingCount && (
           <button className="btn !py-1.5 text-xs" onClick={() => setList(true)}><Clock size={13} />{l("Temps à saisir", "Time to log")}: {minLabel(state.pendingMinutes)} ({state.pendingCount})</button>
         )}
+        {notice && <span className="text-xs text-muted">{l(...SHORT_NOTICE)}</span>}
         {error && <span className="text-xs text-danger">{error}</span>}
       </div>
       {log && <LogTimeDialog seg={log} onClose={() => setLog(null)} />}

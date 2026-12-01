@@ -10,6 +10,7 @@ import type { UpdateStatus } from "../admin/UpdatesPage";
 import { useBranding } from "../lib/theme";
 import { visibleNav } from "../modules/registry";
 import { BrandMark, LanguageToggle } from "../components/ui";
+import { NotificationBell } from "../components/NotificationBell";
 import { TimerBar } from "../modules/tasks/timer";
 
 const OPEN_KEY = "hexa.nav.open";
@@ -103,6 +104,7 @@ export default function AppShell() {
             <div className="truncate text-sm font-medium">{me.user?.name}</div>
             <div className="truncate text-xs text-muted">{me.user?.email}</div>
           </div>
+          {me.user?.kind === "staff" && <NotificationBell up />}
           <button className="btn !p-2" onClick={() => void logout()} title={t("common.logout")} aria-label={t("common.logout")}><LogOut size={15} /></button>
         </div>
         <div className="px-1"><LanguageToggle onChange={(l) => void api("/api/auth/locale", { body: { locale: l } })} /></div>
@@ -123,7 +125,8 @@ export default function AppShell() {
         <div className="sticky top-0 z-20 flex items-center gap-3 p-3 lg:hidden">
           <button className="btn !p-2" onClick={() => setDrawer((d) => !d)} aria-label="Menu">{drawer ? <X size={18} /> : <Menu size={18} />}</button>
           <BrandMark name={brand.appName} logoUrl={brand.logoUrl} size={28} />
-          <span className="font-semibold">{brand.appName}</span>
+          <span className="flex-1 font-semibold">{brand.appName}</span>
+          {me.user?.kind === "staff" && <NotificationBell />}
         </div>
         {showBanner && (
           <div className="glass mx-3 mt-1 flex flex-wrap items-center gap-3 px-4 py-2.5 text-sm lg:mx-5">

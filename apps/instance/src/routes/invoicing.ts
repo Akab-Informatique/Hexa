@@ -78,7 +78,8 @@ invoicingRoutes.patch("/billing-items/:id", requirePermission("accounting.approv
   const d = await body(c, ItemInput.omit({ clientId: true }).partial());
   const { sets, values } = buildUpdate(d, { description: "description", quantity: "quantity", unitPrice: "unit_price", workDate: "work_date" }, 2);
   if (!sets.length) return c.json({ error: "nothing to update" }, 400);
-  const r = await pool.query(`update billing_items set ${sets.join(", ")} where id = $1 and status in ('pending','approved','excluded') returning id`, [c.req.param("id"), ...values]);
+  const keep = d.unitPrice !== undefined ? ", rate_source = case when source = 'time' then 'manual' else rate_source end" : "";
+  const r = await pool.query(`update billing_items set ${sets.join(", ")}${keep} where id = $1 and status in ('pending','approved','excluded') returning id`, [c.req.param("id"), ...values]);
   return r.rowCount ? c.json({ ok: true }) : c.json({ error: "not found or already invoiced" }, 409);
 });
 

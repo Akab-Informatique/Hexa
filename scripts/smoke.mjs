@@ -250,6 +250,37 @@ await post("/api/time/week/submit", { start: "2026-01-05" }, uc);
 ok("approve the week", (await post("/api/time/approvals/decision", { userId: U, start: "2026-01-05", decision: "approve" })).status === 200);
 ok("billable client time became work to bill", (await call("GET", "/api/accounting/billing-items?status=pending")).body.some((x) => x.description === "SMOKE conseil" && Number(x.quantity) === 2));
 ok("mark paid", (await post("/api/time/approvals/paid", { items: [{ userId: U, start: "2026-01-05" }], paid: true })).status === 200 && (await call("GET", "/api/time/week?start=2026-01-05", undefined, uc)).body.status === "paid");
+
+// ---- Hourly rates: contract > client rate > firm default (75) ----
+{
+  const tag = `SMOKE-RATE-${Date.now()}`;
+  const hr = await call("POST", "/api/clients", { name: `${tag} A` });
+  const hid = hr.body.id;
+  const timeItem = async (desc) => (await call("GET", "/api/accounting/billing-items?status=pending")).body.find((x) => x.clientId === hid && x.description === desc);
+  const logAndComplete = async (title, minutes) => {
+    const t = await call("POST", "/api/tasks", { title, clientId: hid });
+    await call("POST", "/api/time/entries", { workDate: "2026-09-08", typeKey: "work", minutes, clientId: hid, taskId: t.body.id, description: title, billable: true });
+    return (await call("PATCH", `/api/tasks/${t.body.id}`, { status: "done" })).status;
+  };
+  const dflt = (await call("GET", "/api/admin/time/hourly-rate")).body.rate;
+  ok("firm default hourly rate is readable", typeof dflt === "number");
+  ok("rate above 1000 is refused", (await call("PUT", "/api/admin/time/hourly-rate", { rate: 1001 })).status === 400);
+  ok("client without rate: time item at the firm default", (await logAndComplete(`${tag} t1`, 60)) === 200 && Number((await timeItem(`${tag} t1`))?.unitPrice) === dflt);
+  ok("client rate with 3 decimals is refused", (await call("PATCH", `/api/clients/${hid}`, { hourlyRate: 90.123 })).status === 400);
+  ok("set the client rate", (await call("PATCH", `/api/clients/${hid}`, { hourlyRate: 90 })).status === 200 && (await call("GET", `/api/clients/${hid}`)).body.hourlyRate === 90);
+  ok("pending time item follows the new client rate", Number((await timeItem(`${tag} t1`))?.unitPrice) === 90);
+  ok("new time uses the client rate", (await logAndComplete(`${tag} t2`, 30)) === 200 && Number((await timeItem(`${tag} t2`))?.unitPrice) === 90);
+  const approved = await timeItem(`${tag} t2`);
+  await call("POST", "/api/accounting/billing-items/decision", { ids: [approved.id], decision: "approve" });
+  await call("PATCH", `/api/clients/${hid}`, { hourlyRate: 95 });
+  ok("approved item keeps its price, pending one follows", Number((await call("GET", "/api/accounting/billing-items?status=approved")).body.find((x) => x.id === approved.id)?.unitPrice) === 90 && Number((await timeItem(`${tag} t1`))?.unitPrice) === 95);
+  ok("clearing the client rate goes back to the default", (await call("PATCH", `/api/clients/${hid}`, { hourlyRate: null })).status === 200 && Number((await timeItem(`${tag} t1`))?.unitPrice) === dflt);
+  await call("PATCH", `/api/clients/${hid}`, { hourlyRate: 90 });
+  await call("POST", `/api/clients/${hid}/contracts`, { name: `${tag} contract`, kind: "hourly", hourlyRate: 120 });
+  ok("active hourly contract rate wins over the client rate", (await logAndComplete(`${tag} t3`, 60)) === 200 && Number((await timeItem(`${tag} t3`))?.unitPrice) === 120);
+  await call("PATCH", `/api/clients/${hid}`, { hourlyRate: 99 });
+  ok("contract-priced item is not changed by a client rate change", Number((await timeItem(`${tag} t3`))?.unitPrice) === 120);
+}
 const rep = (await call("GET", "/api/time/report?from=2026-01-05&to=2026-01-11", undefined, uc)).body;
 ok("productivity = billable over work-day hours", rep.productivityPct === Math.round((120 / (450 + 300)) * 100), JSON.stringify(rep));
 const acc = (await call("GET", `/api/time/week/accounting?userId=${U}&start=2026-01-05`)).body;
@@ -776,6 +807,11 @@ ok("an ordinary staff user cannot manage portal access", await (async () => {
 
 // ---- Task timer, statuses and priorities (stopping a timer writes a draft timesheet entry at once) ----
 const weekOf = async () => (await call("GET", "/api/time/week")).body.entries;
+// Stretches under 5 minutes are not recorded, so the checks below push the running timer's start back in the dev DB.
+const { default: pgLib } = await import("pg");
+const smokeDb = new pgLib.Client({ connectionString: process.env.DATABASE_URL ?? "postgres://postgres:postgres@127.0.0.1:5434/postgres" });
+await smokeDb.connect();
+const backdate = (taskId, minutes) => smokeDb.query("update task_timers set started_at = now() - ($2::int * interval '1 minute') where task_id = $1", [taskId, minutes]);
 const tmClient = (await post("/api/clients", { name: "SMOKE Timer Client" })).body.id;
 const tmA = (await post("/api/tasks", { title: "SMOKE timer A", clientId: tmClient, priority: "high" })).body.id;
 const tmB = (await post("/api/tasks", { title: "SMOKE timer B", clientId: tmClient })).body.id;
@@ -790,6 +826,10 @@ ok("starting it again on the same task changes nothing", (await post("/api/tasks
 ok("a second timer is refused while one runs", (await post("/api/tasks/timer/start", { taskId: tmB })).body?.error === "timer_running");
 ok("the timer reports itself", (await call("GET", "/api/tasks/timer")).body.running.title === "SMOKE timer A");
 await new Promise((r) => setTimeout(r, 1200));
+const tmShort = (await post("/api/tasks/timer/stop", {})).body;
+ok("a stop under 5 minutes creates no entry and no pending segment", tmShort.discarded === true && !(await weekOf()).some((e) => e.taskId === tmA) && (await call("GET", `/api/tasks/${tmA}/segments`)).body.length === 0 && (await call("GET", "/api/tasks/timer")).body.pendingCount === 0, JSON.stringify(tmShort));
+await post("/api/tasks/timer/start", { taskId: tmA });
+await backdate(tmA, 10);
 const tmStop = (await post("/api/tasks/timer/stop", {})).body;
 const tmAuto = (await weekOf()).find((e) => e.id === tmStop.entryId);
 ok("stopping writes a draft billable entry on the task and client", tmStop.entryId && tmAuto && tmAuto.taskId === tmA && tmAuto.clientId === tmClient && tmAuto.billable === true && tmAuto.status === "draft" && tmAuto.source === "timer", JSON.stringify(tmAuto));
@@ -798,14 +838,26 @@ const tmLog = await post(`/api/tasks/segments/${tmStop.segmentId}/log`, { descri
 const tmEdited = (await weekOf()).find((e) => e.id === tmStop.entryId);
 ok("the description and minutes can be set afterwards", tmLog.status === 200 && tmEdited.minutes === 15 && tmEdited.description === "Revue des relevés bancaires", JSON.stringify(tmEdited));
 ok("time cannot be dropped from the task, only deleted as a draft entry", (await call("DELETE", `/api/tasks/segments/${tmStop.segmentId}`)).status === 409);
+// 0 minutes = nothing to record: the draft entry is removed and nothing is left to log
+await post("/api/tasks/timer/start", { taskId: tmA });
+await backdate(tmA, 8);
+const tmZ = (await post("/api/tasks/timer/stop", {})).body;
+const tmZLog = await post(`/api/tasks/segments/${tmZ.segmentId}/log`, { minutes: 0 });
+ok("logging 0 removes the draft entry and it is no longer pending", tmZLog.status === 200 && !(await weekOf()).some((e) => e.id === tmZ.entryId) && (await call("GET", `/api/tasks/${tmA}/segments`)).body.length === 0 && (await call("GET", "/api/tasks/segments/pending")).body.length === 0, JSON.stringify(tmZLog.body));
+await post("/api/tasks/timer/start", { taskId: tmA });
+await backdate(tmA, 7);
+const tmZ2 = (await post("/api/tasks/timer/stop", {})).body;
+ok("PATCH /time/entries with 0 minutes deletes a draft entry", (await call("PATCH", `/api/time/entries/${tmZ2.entryId}`, { minutes: 0 })).status === 200 && !(await weekOf()).some((e) => e.id === tmZ2.entryId));
 
 // Completing a task ends its timer and keeps the time
 await post("/api/tasks/timer/start", { taskId: tmB });
+await backdate(tmB, 10);
 ok("completing a task ends its running timer and keeps the time as an entry", (await call("PATCH", `/api/tasks/${tmB}`, { status: "done" })).status === 200 && (await call("GET", "/api/tasks/timer")).body.running === null && (await weekOf()).some((e) => e.taskId === tmB));
 
 // No client: never billable. A timer started by mistake leaves nothing.
 const tmC = (await post("/api/tasks", { title: "SMOKE timer no client C" })).body.id;
 await post("/api/tasks/timer/start", { taskId: tmC });
+await backdate(tmC, 10);
 const tmStopC = (await post("/api/tasks/timer/stop", {})).body;
 const tmEntryC = (await weekOf()).find((e) => e.id === tmStopC.entryId);
 ok("time on a task with no client is never billable", tmEntryC && tmEntryC.billable === false && tmEntryC.clientId === null);

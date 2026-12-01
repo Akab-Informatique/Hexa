@@ -18,6 +18,7 @@ import { trackingRoutes } from "./routes/tracking.ts";
 import { autoTaskRuleRoutes } from "./routes/autoTaskRules.ts";
 import { taskRoutes } from "./routes/tasks.ts";
 import { evolutionRoutes } from "./routes/evolutions.ts";
+import { notificationRoutes } from "./routes/notifications.ts";
 import { teamRoutes } from "./routes/team.ts";
 import { myToolsRoutes } from "./routes/mytools.ts";
 import { accountingRoutes } from "./routes/accounting.ts";
@@ -122,6 +123,7 @@ export function buildApp(): Hono<Env> {
   app.route("/api/tasks", taskTimerRoutes);
   app.route("/api/tasks", taskRoutes);
   app.route("/api/evolutions", evolutionRoutes);
+  app.route("/api/notifications", notificationRoutes);
   app.route("/api/team/meeting", meetingRoutes);
   app.route("/api/team", teamRoutes);
   app.route("/api/my", myToolsRoutes);

@@ -4,6 +4,9 @@ import { addDays, mondayOf, todayISO } from "@hexa/shared/billing";
 import { pool } from "../db.ts";
 import { audit } from "../auth/access.ts";
 import { requirePermission, type Env } from "../auth/session.ts";
+import { taskVisibleSql, ASSIGNEES_JSON } from "../lib/taskAssignees.ts";
+import { dueInstant, isDueWithin48h } from "../lib/dueSoon.ts";
+import { quebecToday } from "../lib/quebecDate.ts";
 import { auth, body, camel, camelRows, can, isUuid } from "./util.ts";
 
 export const teamRoutes = new Hono<Env>();
@@ -20,7 +23,7 @@ const DEFAULT_LAYOUT = [
   { id: "w4", type: "meeting-points", size: 1 }, { id: "w5", type: "quick-links", size: 1 },
 ];
 const TEAM_LAYOUT = [
-  { id: "t1", type: "clock", size: 1 }, { id: "t2", type: "week-status", size: 1 }, { id: "t3", type: "tasks-by-person", size: 1 },
+  { id: "t1", type: "clock", size: 1 }, { id: "t2", type: "week-status", size: 1 }, { id: "t3", type: "tasks-by-person", size: 1 }, { id: "t8", type: "due-48h", size: 2 },
   { id: "t4", type: "upcoming-deadlines", size: 2 }, { id: "t5", type: "overdue-tasks", size: 1 }, { id: "t7", type: "meeting-points", size: 1 },
 ];
 
@@ -66,6 +69,21 @@ const shapeRow = (c: Parameters<typeof can>[0], x: Row) => {
   void _m;
   return { ...camel(rest as unknown as Record<string, unknown>), layout: x.my_layout ?? x.layout, sharedLayout: x.layout, hasPersonalLayout: Boolean(x.my_layout), ...access(c, x) };
 };
+
+/** Everyone's deadlines in the next 48 h, plus late tasks (last 90 days). Only tasks the viewer may see. */
+teamRoutes.get("/due-48h", requirePermission("tasks.view", "command.pipeline.view"), async (c) => {
+  const now = new Date(), today = quebecToday(now);
+  const r = await pool.query(
+    `select t.id, t.title, t.due_date::text as due_date, t.due_time, c.name as client_name, ru.name as resource_name, ${ASSIGNEES_JSON}
+       from tasks t left join clients c on c.id = t.client_id
+       left join client_tracking ct on ct.client_id = t.client_id left join users ru on ru.id = ct.resource_id
+      where t.status <> 'done' and t.due_date between ($2::date - 90) and ($2::date + 3) and ${taskVisibleSql("$1")}
+      order by t.due_date, t.due_time nulls last, t.title limit 500`, [auth(c).user.id, today]);
+  const items = camelRows<{ dueDate: string; dueTime: string | null }>(r)
+    .map((t) => ({ ...t, overdue: dueInstant(t.dueDate, t.dueTime) <= now.getTime() }))
+    .filter((t) => t.overdue || isDueWithin48h(t.dueDate, t.dueTime, now));
+  return c.json({ items });
+});
 
 teamRoutes.get("/dashboards", requirePermission("team.dashboard.view"), async (c) => {
   const me = auth(c).user.id;
