@@ -3,6 +3,10 @@ import { quebecMidnight } from "./timesheetPayroll.ts";
 
 export const DUE_WINDOW_HOURS = 48;
 
+const MONTHS = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
+/** "2026-12-02" → "2 déc. 2026" (what people read in a notification). */
+export const frDay = (iso: string): string => { const [y, m, d] = iso.split("-").map(Number); return y && m && d ? `${d} ${MONTHS[m - 1]} ${y}` : iso; };
+
 /** Instant (ms) a task is due: Quebec date + due_time ("HH:MM"), or the end of that Quebec day when there is no time. */
 export function dueInstant(dueDate: string, dueTime?: string | null): number {
   const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(dueTime ?? "");
@@ -50,7 +54,7 @@ export async function dueSoonTick(now: Date = new Date()): Promise<number> {
       if (await notify({
         userId, kind: "due48", taskId: t.id, clientId: t.client_id, dedupeKey: `due48:${t.id}:${t.due_date}`,
         title: `Échéance dans 48 h : ${t.title}`,
-        body: `${t.client_name ? t.client_name + " · " : ""}échéance ${t.due_date}${t.due_time ? " " + t.due_time : ""}`,
+        body: `${t.client_name ? t.client_name + " · " : ""}échéance ${frDay(t.due_date)}${t.due_time ? " à " + t.due_time : ""}`,
         link: `/tasks?open=${t.id}`,
       })) made++;
     }

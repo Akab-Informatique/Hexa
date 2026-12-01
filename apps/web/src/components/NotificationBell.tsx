@@ -1,33 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bell } from "lucide-react";
-import { api } from "../lib/api";
+import { isAppPath, relTime, useNotifications, type Notif } from "../lib/notifications";
 import { useL, useLocale } from "../lib/l";
-
-interface Notif { id: string; kind: string; title: string; body: string; link: string; createdAt: string; readAt: string | null }
-interface Data { items: Notif[]; unreadCount: number }
-
-const rel = (iso: string, loc: string) => {
-  const m = Math.round((new Date(iso).getTime() - Date.now()) / 60_000);
-  const f = new Intl.RelativeTimeFormat(loc, { numeric: "auto" });
-  if (Math.abs(m) < 60) return f.format(m, "minute");
-  if (Math.abs(m) < 1440) return f.format(Math.round(m / 60), "hour");
-  return f.format(Math.round(m / 1440), "day");
-};
 
 /** Bell with an unread badge and a panel of the person's notifications (generic: each has a title, body and in-app link). */
 export function NotificationBell({ up = false }: { up?: boolean }) {
-  const l = useL(); const loc = useLocale(); const nav = useNavigate(); const qc = useQueryClient();
+  const l = useL(); const loc = useLocale(); const nav = useNavigate();
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
-  const q = useQuery({
-    queryKey: ["notifications"], queryFn: () => api<Data>("/api/notifications"),
-    refetchInterval: 60_000, refetchIntervalInBackground: false, staleTime: 30_000,
-  });
-  const refresh = () => qc.invalidateQueries({ queryKey: ["notifications"] });
-  const readOne = useMutation({ mutationFn: (id: string) => api(`/api/notifications/${id}/read`, { method: "POST" }), onSuccess: refresh });
-  const readAll = useMutation({ mutationFn: () => api("/api/notifications/read-all", { method: "POST" }), onSuccess: refresh });
+  const { q, readOne, readAll } = useNotifications();
   useEffect(() => {
     if (!open) return;
     const away = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
@@ -39,7 +21,7 @@ export function NotificationBell({ up = false }: { up?: boolean }) {
   const go = (x: Notif) => {
     if (!x.readAt) readOne.mutate(x.id);
     setOpen(false);
-    if (x.link.startsWith("/") && !x.link.startsWith("//")) nav(x.link);
+    if (isAppPath(x.link)) nav(x.link);
   };
   return (
     <div className="relative" ref={box}>
@@ -60,7 +42,7 @@ export function NotificationBell({ up = false }: { up?: boolean }) {
                 <button className="block w-full rounded px-2 py-2 text-left hover:bg-white/10" onClick={() => go(x)}>
                   <div className={`text-sm ${x.readAt ? "" : "font-semibold"}`}>{x.title}</div>
                   {x.body && <div className="text-xs text-muted">{x.body}</div>}
-                  <div className="text-[11px] text-muted">{rel(x.createdAt, loc)}</div>
+                  <div className="text-[11px] text-muted">{relTime(x.createdAt, loc)}</div>
                 </button>
               </li>
             ))}

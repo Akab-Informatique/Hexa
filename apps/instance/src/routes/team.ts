@@ -62,6 +62,28 @@ async function ensureBuiltins(userId: string) {
     const owner = (await pool.query("select id from users where kind = 'staff' and is_master order by created_at limit 1")).rows[0]?.id ?? userId;
     await pool.query("insert into dashboards (name, owner_id, visibility, team_access, slug, builtin, layout) values ('Tableau de l''équipe', $1, 'team', 'view', 'team', true, $2::jsonb) on conflict do nothing", [owner, JSON.stringify(TEAM_LAYOUT)]);
   }
+  await addDue48hOnce();
+}
+
+/** One-time backfill: existing built-in team dashboards (shared + personal copies) get the "due-48h" widget on top.
+ *  Flagged in settings so removing the widget later sticks. Idempotent, one transaction. */
+const DUE48H_FLAG = "team.dashboard.due48hAdded";
+async function addDue48hOnce() {
+  if ((await pool.query("select 1 from settings where key = $1", [DUE48H_FLAG])).rowCount) return;
+  const team = (await pool.query("select id from dashboards where slug = 'team'")).rows[0]?.id;
+  if (!team) return;
+  const widget = JSON.stringify([{ id: "d48h", type: "due-48h", size: 2 }]);
+  const client = await pool.connect();
+  try {
+    await client.query("begin");
+    await client.query("update dashboards set layout = $2::jsonb || layout, updated_at = now() where id = $1 and jsonb_typeof(layout) = 'array' and not exists (select 1 from jsonb_array_elements(layout) e where e->>'type' = 'due-48h')", [team, widget]);
+    await client.query("update dashboard_layouts set layout = $2::jsonb || layout, updated_at = now() where dashboard_id = $1 and jsonb_typeof(layout) = 'array' and not exists (select 1 from jsonb_array_elements(layout) e where e->>'type' = 'due-48h')", [team, widget]);
+    await client.query("insert into settings (key, value) values ($1, 'true'::jsonb) on conflict (key) do nothing", [DUE48H_FLAG]);
+    await client.query("commit");
+  } catch (e) {
+    await client.query("rollback").catch(() => {});
+    throw e;
+  } finally { client.release(); }
 }
 
 const shapeRow = (c: Parameters<typeof can>[0], x: Row) => {

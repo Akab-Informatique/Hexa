@@ -425,6 +425,7 @@ const dashList = (as) => call("GET", "/api/team/dashboards", undefined, as);
 const dAdmin = (await dashList()).body;
 const builtin = dAdmin.find((d) => d.builtin);
 ok("a built-in team dashboard exists", Boolean(builtin) && builtin.visibility === "team");
+ok("the built-in team dashboard has a due-48h widget", (builtin.sharedLayout ?? []).some((w) => w.type === "due-48h"));
 ok("a built-in dashboard cannot be deleted", (await call("DELETE", `/api/team/dashboards/${builtin.id}`)).status === 409);
 const dStaff = (await dashList(uc)).body.find((d) => d.builtin);
 ok("staff see the built-in dashboard but cannot edit the shared one", Boolean(dStaff) && dStaff.canEdit === false && dStaff.canCustomize === true);

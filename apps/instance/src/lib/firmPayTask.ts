@@ -2,7 +2,7 @@ import { pool } from "../db.ts";
 import { audit } from "../auth/access.ts";
 import { config } from "../config.ts";
 import { invoicePdf } from "./documentPdf.ts";
-import { notify } from "./dueSoon.ts";
+import { frDay, notify } from "./dueSoon.ts";
 import { setAssignees } from "./taskAssignees.ts";
 
 const MAX_PDF_BYTES = 5 * 1024 * 1024;
@@ -48,6 +48,6 @@ export async function onInvoiceSent(invoiceId: string, userId: string | null): P
     await db.query("rollback").catch(() => {});
     throw e;
   } finally { db.release(); }
-  await notify({ userId: who, kind: "invoice_to_pay", title: `Facture à payer : ${inv.number}`, body: `${inv.client_name} · ${money(Number(inv.total))} · échéance ${inv.due_date}`, link: `/tasks?open=${taskId}`, taskId, clientId: inv.client_id, dedupeKey: `paybyfirm:${invoiceId}` });
+  await notify({ userId: who, kind: "invoice_to_pay", title: `Facture à payer : ${inv.number}`, body: `${inv.client_name} · ${money(Number(inv.total))} · échéance ${frDay(inv.due_date instanceof Date ? inv.due_date.toISOString().slice(0, 10) : String(inv.due_date ?? "").slice(0, 10))}`, link: `/tasks?open=${taskId}`, taskId, clientId: inv.client_id, dedupeKey: `paybyfirm:${invoiceId}` });
   await audit("invoice.firm_pay_task", { userId, target: inv.number, detail: { taskId, assignee: who } });
 }

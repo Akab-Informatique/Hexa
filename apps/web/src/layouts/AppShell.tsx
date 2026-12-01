@@ -11,6 +11,7 @@ import { useBranding } from "../lib/theme";
 import { visibleNav } from "../modules/registry";
 import { BrandMark, LanguageToggle } from "../components/ui";
 import { NotificationBell } from "../components/NotificationBell";
+import { NotificationPopup } from "../components/NotificationPopup";
 import { TimerBar } from "../modules/tasks/timer";
 
 const OPEN_KEY = "hexa.nav.open";
@@ -136,6 +137,7 @@ export default function AppShell() {
           </div>
         )}
         <div className="w-full p-3 lg:p-5"><Outlet /></div>
+        {me.user?.kind === "staff" && <NotificationPopup />}
       </main>
       <TimerBar />
     </div>
