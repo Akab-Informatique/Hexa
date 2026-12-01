@@ -23,7 +23,7 @@ export function StatementDialog({ clientId, onClose }: { clientId: string; onClo
   const [msg, setMsg] = useState<{ ok: boolean; text: string; contacts?: boolean } | null>(null);
   const email = async () => {
     setMsg(null);
-    try { const r = await api<{ to: string }>(`/api/accounting/clients/${clientId}/statement/email`, { body: { lang: l("fr", "en") } }); setMsg({ ok: true, text: l(`Relevé envoyé à ${r.to}.`, `Statement sent to ${r.to}.`) }); }
+    try { const r = await api<{ to: string }>(`/api/accounting/clients/${clientId}/statement/email`, { body: {} }); setMsg({ ok: true, text: l(`Relevé envoyé à ${r.to}.`, `Statement sent to ${r.to}.`) }); }
     catch (e) { const c = errMsg(e, "Error"); setMsg({ ok: false, contacts: c === "no_billing_contact", text: c === "no_billing_contact" ? l("Aucune personne ressource pour la facturation", "No billing contact") : c === "mailjet_not_configured" ? l("Mailjet n'est pas configuré.", "Mailjet is not configured.") : c === "nothing_due" ? l("Rien à payer.", "Nothing owed.") : codeText(c, l) }); }
   };
   return (

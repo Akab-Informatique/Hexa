@@ -7,6 +7,7 @@ import { requirePermission, type Env } from "../auth/session.ts";
 import { billingRecipient } from "../lib/billingContact.ts";
 import { creditNotePdf, pdfHeaders } from "../lib/documentPdf.ts";
 import { emailCreditNote } from "../lib/invoiceDelivery.ts";
+import { allocateNumber } from "../lib/numberingDb.ts";
 import { autoSyncCreditNote, voidCreditNoteInQb } from "../lib/qbSync.ts";
 import { ServiceError } from "../lib/services.ts";
 import { settings } from "./accounting.ts";
@@ -86,9 +87,9 @@ creditNoteRoutes.post("/credit-notes", EDIT, async (c) => {
   let created = { id: "", number: "" };
   try {
     await db.query("begin");
-    const seq = (await db.query("select nextval('credit_note_seq') as n")).rows[0].n;
+    const number = await allocateNumber(db, "credit", s.creditPrefix, s.invoiceDigits);
     const r = await db.query("insert into credit_notes (number, client_id, invoice_id, issue_date, reason, notes, created_by) values ($1,$2,$3,coalesce($4::date, current_date),$5,$6,$7) returning id, number",
-      [`${s.creditPrefix}${seq}`, d.clientId, d.invoiceId ?? null, d.issueDate ?? null, d.reason ?? "", d.notes ?? "", auth(c).user.id]);
+      [number, d.clientId, d.invoiceId ?? null, d.issueDate ?? null, d.reason ?? "", d.notes ?? "", auth(c).user.id]);
     await writeLines(r.rows[0].id, d.lines, db, s);
     await db.query("commit");
     created = { id: r.rows[0].id, number: r.rows[0].number };

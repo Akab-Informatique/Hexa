@@ -8,8 +8,9 @@ import { requirePermission, type Env } from "../auth/session.ts";
 import { taskVisibleSql } from "../lib/taskAssignees.ts";
 import { applyAutoApprove } from "../lib/autoApprove.ts";
 import { voidInvoice } from "../lib/quickbooks.ts";
-import { autoSyncInvoice } from "../lib/qbSync.ts";
+import { autoPushDraft, autoSyncInvoice, autoSyncPayment, voidPaymentInQb } from "../lib/qbSync.ts";
 import { canDeliver, emailInvoice } from "../lib/invoiceDelivery.ts";
+import { allocateNumber } from "../lib/numberingDb.ts";
 import { billingRecipient } from "../lib/billingContact.ts";
 import { invoicePdf, pdfHeaders } from "../lib/documentPdf.ts";
 import { onInvoiceSent } from "../lib/firmPayTask.ts";
@@ -142,10 +143,10 @@ async function newInvoice(clientId: string, userId: string, lines: z.infer<typeo
   const today = todayISO();
   // The due day counts from the day it goes out (today), not from the issue date written on it. A due date typed by hand is kept.
   const due = o.dueDate ?? dueAfterSent(today, pre?.terms ?? await termsOf(clientId));
-  const seq = (await tx.query("select nextval('invoice_number_seq') as n")).rows[0].n;
+  const number = await allocateNumber(tx, "invoice", s.invoicePrefix, s.invoiceDigits);
   const r = await tx.query(
     "insert into invoices (number, client_id, issue_date, due_date, due_manual, po_number, notes, created_by) values ($1,$2,$3,$4,$5,$6,$7,$8) returning id",
-    [`${s.invoicePrefix}${seq}`, clientId, o.issueDate ?? today, due, Boolean(o.dueDate), o.poNumber ?? "", o.notes ?? "", userId]);
+    [number, clientId, o.issueDate ?? today, due, Boolean(o.dueDate), o.poNumber ?? "", o.notes ?? "", userId]);
   await writeInvoiceLines(r.rows[0].id, lines, tx, s);
   return r.rows[0].id as string;
 }
@@ -237,6 +238,7 @@ invoicingRoutes.post("/invoices/send", requirePermission("accounting.invoices.ma
 invoicingRoutes.post("/invoices", requirePermission("accounting.invoices.edit", "accounting.invoices.manage"), async (c) => {
   const d = await body(c, z.object({ clientId: z.string().uuid(), lines: z.array(LineInput).min(1).max(200), issueDate: Day.optional(), dueDate: Day.optional(), poNumber: z.string().max(60).optional(), notes: z.string().max(2000).optional() }));
   const id = await newInvoice(d.clientId, auth(c).user.id, d.lines, d);
+  await autoPushDraft(id, auth(c).user.id); // only when QuickBooks is set to "push at creation"
   return c.json({ id }, 201);
 });
 
@@ -317,7 +319,7 @@ invoicingRoutes.post("/invoices/from-items", requirePermission("accounting.invoi
         res.status = "sent";
       } catch (e) { res.reason = e instanceof Error ? e.message : "failed"; }
       results.push(res);
-      }
+    } else if (newId) await autoPushDraft(newId, auth(c).user.id); // a draft goes to QuickBooks only in "push at creation" mode
   }
   return c.json(d.preview ? { clients: preview, skipped, unavailable } : { created, skipped, results, unavailable });
 });
@@ -331,6 +333,7 @@ invoicingRoutes.put("/invoices/:id", requirePermission("accounting.invoices.edit
   const manual = d.dueDate !== undefined && d.dueDate !== String(inv.due_date).slice(0, 10);
   await pool.query("update invoices set issue_date = coalesce($2, issue_date), due_date = coalesce($3, due_date), due_manual = due_manual or $4, po_number = coalesce($5, po_number), notes = coalesce($6, notes) where id = $1", [c.req.param("id"), d.issueDate ?? null, d.dueDate ?? null, manual, d.poNumber ?? null, d.notes ?? null]);
   await writeInvoiceLines(c.req.param("id"), d.lines);
+  await autoPushDraft(c.req.param("id"), auth(c).user.id); // keeps the QuickBooks copy of a draft in step ("push at creation" mode)
   return c.json({ ok: true });
 });
 
@@ -351,8 +354,9 @@ invoicingRoutes.post("/invoices/:id/action", requirePermission("accounting.invoi
   }
   if (action === "pay") {
     const balance = Math.round(Number(inv.total) * 100) - (await paidCents(id));
-    if (balance > 0) await pool.query("insert into invoice_payments (invoice_id, amount_cents, method, note, created_by) values ($1,$2,'other','paid in full',$3)", [id, balance, auth(c).user.id]);
+    const paid = balance > 0 ? (await pool.query("insert into invoice_payments (invoice_id, amount_cents, method, note, created_by) values ($1,$2,'other','paid in full',$3) returning id", [id, balance, auth(c).user.id])).rows[0] : null;
     await pool.query("update invoices set status = 'paid', paid_at = now() where id = $1", [id]);
+    if (paid) await autoSyncPayment(paid.id, auth(c).user.id);
   }
   if (action === "void") {
     // Reference rule: an invoice with payments cannot be voided (record the refund instead).
@@ -385,16 +389,19 @@ invoicingRoutes.post("/invoices/:id/payments", requirePermission("accounting.inv
   const cents = Math.round(d.amount * 100);
   // Never more than what is still owed.
   if (cents > balance) throw new Fail(409, "payment_exceeds_balance", { balance: balance / 100 });
-  await pool.query("insert into invoice_payments (invoice_id, paid_on, amount_cents, method, reference, note, created_by) values ($1,coalesce($2, current_date),$3,coalesce($4,'other'),coalesce($5,''),coalesce($6,''),$7)", [id, d.paidOn ?? null, cents, d.method, d.reference, d.note, auth(c).user.id]);
+  const pid = (await pool.query("insert into invoice_payments (invoice_id, paid_on, amount_cents, method, reference, note, created_by) values ($1,coalesce($2, current_date),$3,coalesce($4,'other'),coalesce($5,''),coalesce($6,''),$7) returning id", [id, d.paidOn ?? null, cents, d.method, d.reference, d.note, auth(c).user.id])).rows[0].id;
   if (cents === balance) await pool.query("update invoices set status = 'paid', paid_at = now() where id = $1", [id]);
+  await autoSyncPayment(pid, auth(c).user.id); // pushed to QuickBooks when payment sync is on; a failure is stored and retried, never blocks
   await audit("invoice.payment", { userId: auth(c).user.id, target: id, detail: { cents } });
   return c.json({ ok: true, paidInFull: cents === balance }, 201);
 });
 
 invoicingRoutes.delete("/invoices/:id/payments/:pid", requirePermission("accounting.invoices.manage"), async (c) => {
   const id = c.req.param("id");
-  const r = await pool.query("delete from invoice_payments where id::text = $2 and invoice_id = $1 and credit_note_id is null returning amount_cents", [id, c.req.param("pid")]);
+  const r = await pool.query("delete from invoice_payments where id::text = $2 and invoice_id = $1 and credit_note_id is null returning amount_cents, quickbooks_id", [id, c.req.param("pid")]);
   if (!r.rowCount) return c.json({ ok: true });
+  // A payment that reached QuickBooks is voided there (a failure is kept and retried by the tick).
+  if (r.rows[0].quickbooks_id) await voidPaymentInQb(String(r.rows[0].quickbooks_id), id, auth(c).user.id);
   // A paid invoice that loses a payment is open again.
   await pool.query("update invoices set status = 'sent', paid_at = null where id = $1 and status = 'paid'", [id]);
   await audit("invoice.payment_removed", { userId: auth(c).user.id, target: id });

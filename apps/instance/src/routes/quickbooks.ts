@@ -5,9 +5,9 @@ import { pool } from "../db.ts";
 import { audit } from "../auth/access.ts";
 import { requirePermission, requireReady, type Env } from "../auth/session.ts";
 import { config } from "../config.ts";
-import { allCustomers, authorizeUrl, completeConnect, createCustomer, disconnect, invoiceBalance, normName, QB_CALLBACK, qbConn, qbState, taxCodes } from "../lib/quickbooks.ts";
+import { allCustomers, authorizeUrl, completeConnect, createCustomer, createItem, customerHash, detectedCodes, disconnect, invoiceBalance, listItems, normName, QB_CALLBACK, qbConn, qbSettings, qbState, taxCodes } from "../lib/quickbooks.ts";
 import { loadIntegration, patchIntegration, redirectUri, ServiceError } from "../lib/services.ts";
-import { retryPendingSyncs, syncCreditNote, syncInvoice } from "../lib/qbSync.ts";
+import { pushPendingPayments, retryPendingSyncs, syncCreditNote, syncInvoice } from "../lib/qbSync.ts";
 import { auth, body, isUuid } from "./util.ts";
 
 // QuickBooks Online: connect with the firm's Intuit app, match clients with customers (reviewed first), send invoices
@@ -26,7 +26,10 @@ quickbooksRoutes.get("/status", SEE, async (c) => {
   const conn = await qbConn();
   const m = await loadIntegration("quickbooks");
   const counts = (await pool.query("select count(*) filter (where quickbooks_id is not null)::int as linked, count(*)::int as total from clients where status <> 'inactive'")).rows[0];
+  const st = await qbSettings();
+  const items = (await pool.query("select count(*)::int as n, max(synced_at) as at from quickbooks_items")).rows[0];
   return c.json({
+    defaultItemId: st.defaultItemId || null, exemptTaxCodeId: st.exemptTaxCodeId || null, taxAuto: st.taxAuto, pushAt: st.pushAt, sync: st.sync, items: items.n, itemsSyncedAt: items.at ?? null,
     configured: Boolean(conn), connected: Boolean(conn?.connected), needsReauth: conn?.needsReauth ?? false, environment: conn?.environment ?? "sandbox", realmId: m.config.realmId ?? null, taxCodeId: m.config.taxCodeId ?? null,
     connectedAt: m.config.connectedAt ?? null, lastPull: m.config.lastPull ?? null, autoSync: m.config.autoSync === "1", redirectUri: config.publicUrl ? redirectUri(QB_CALLBACK) : null, linkedClients: counts.linked, clients: counts.total,
   });
@@ -54,12 +57,77 @@ quickbooksRoutes.post("/disconnect", ADMIN, async (c) => {
 });
 
 /** The company's tax codes, to pick the GST/QST one for the integration ("Tax code id"). */
-quickbooksRoutes.get("/tax-codes", ADMIN, async (c) => c.json({ rows: await taxCodes() }));
+quickbooksRoutes.get("/tax-codes", ADMIN, async (c) => c.json({ rows: await taxCodes(), detected: await detectedCodes(true) }));
 
+// A QuickBooks id is a short run of letters, digits, dash or underscore: nothing else is ever stored or sent back to QuickBooks.
+const QbId = z.string().trim().regex(/^[A-Za-z0-9_-]{1,30}$/);
 quickbooksRoutes.put("/settings", ADMIN, async (c) => {
-  const d = await body(c, z.object({ autoSync: z.boolean() }));
-  await patchIntegration("quickbooks", { config: { autoSync: d.autoSync ? "1" : "0" } });
+  const d = await body(c, z.object({
+    autoSync: z.boolean().optional(), defaultItemId: QbId.or(z.literal("")).optional(), taxCodeId: QbId.or(z.literal("")).optional(), exemptTaxCodeId: QbId.or(z.literal("")).optional(), taxAuto: z.boolean().optional(),
+    pushAt: z.enum(["send", "creation"]).optional(),
+    sync: z.object({ customers: z.boolean(), invoices: z.boolean(), creditMemos: z.boolean(), payments: z.boolean() }).partial().optional(),
+  }).strict());
+  const f = (b: boolean) => (b ? "1" : "0");
+  const cfg: Record<string, string> = {};
+  if (d.autoSync !== undefined) cfg.autoSync = f(d.autoSync);
+  if (d.defaultItemId !== undefined) cfg.defaultItemId = d.defaultItemId;
+  if (d.taxCodeId !== undefined) cfg.taxCodeId = d.taxCodeId;
+  if (d.exemptTaxCodeId !== undefined) cfg.exemptTaxCodeId = d.exemptTaxCodeId;
+  if (d.taxAuto !== undefined) cfg.taxAuto = f(d.taxAuto);
+  if (d.pushAt !== undefined) cfg.pushAt = d.pushAt;
+  if (d.sync?.customers !== undefined) cfg.syncCustomers = f(d.sync.customers);
+  if (d.sync?.invoices !== undefined) cfg.syncInvoices = f(d.sync.invoices);
+  if (d.sync?.creditMemos !== undefined) cfg.syncCreditMemos = f(d.sync.creditMemos);
+  if (d.sync?.payments !== undefined) cfg.syncPayments = f(d.sync.payments);
+  await patchIntegration("quickbooks", { config: cfg });
+  await audit("quickbooks.settings", { userId: auth(c).user.id, detail: cfg });
   return c.json({ ok: true });
+});
+
+// ------------------------------------------------------------------ Items (what a line is sold under in QuickBooks)
+/** Pulls the QuickBooks item list into our copy (pick lists). Items that are gone there are dropped here. */
+quickbooksRoutes.post("/items/sync", ADMIN, async (c) => {
+  const items = await listItems();
+  const ids = items.map((x) => x.Id);
+  for (const x of items) {
+    await pool.query(
+      `insert into quickbooks_items (id, name, type, active, sku, synced_at) values ($1,$2,$3,$4,$5,now())
+       on conflict (id) do update set name = excluded.name, type = excluded.type, active = excluded.active, sku = excluded.sku, synced_at = now()`,
+      [x.Id, String(x.Name ?? "").slice(0, 200), String(x.Type ?? "").slice(0, 40), x.Active !== false, String(x.Sku ?? "").slice(0, 100)]);
+  }
+  await pool.query("delete from quickbooks_items where not (id = any($1::text[]))", [ids]);
+  await audit("quickbooks.items_synced", { userId: auth(c).user.id, detail: { count: items.length } });
+  return c.json({ count: items.length });
+});
+
+/** The cached items (active, sellable kinds) and the services with the item each one is mapped to. */
+quickbooksRoutes.get("/items", ADMIN, async (c) => {
+  const items = (await pool.query("select id, name, type, active, sku from quickbooks_items where active and type in ('Service','NonInventory','Inventory','') order by lower(name)")).rows;
+  const services = (await pool.query("select id, name, kind, active, qb_item_id from services order by active desc, lower(name)")).rows;
+  return c.json({ items, services: services.map((x) => ({ id: x.id, name: x.name, kind: x.kind, active: x.active, itemId: x.qb_item_id })) });
+});
+
+/** Maps a service to a QuickBooks item (or clears it). The item must be in our copy of the list, so no stray id gets in. */
+quickbooksRoutes.put("/items/map", ADMIN, async (c) => {
+  const d = await body(c, z.object({ serviceId: z.string().uuid(), itemId: QbId.nullable() }).strict());
+  if (d.itemId && !(await pool.query("select 1 from quickbooks_items where id = $1", [d.itemId])).rowCount) throw new ServiceError(404, "item_not_found");
+  const r = await pool.query("update services set qb_item_id = $2 where id = $1 returning name", [d.serviceId, d.itemId]);
+  if (!r.rowCount) throw new ServiceError(404, "not_found");
+  await audit("quickbooks.item_mapped", { userId: auth(c).user.id, target: r.rows[0].name, detail: { itemId: d.itemId } });
+  return c.json({ ok: true });
+});
+
+/** Creates the item in QuickBooks when it is missing (an existing one of the same name is used, never doubled); optionally maps a service to it. */
+quickbooksRoutes.post("/items/create", ADMIN, async (c) => {
+  const d = await body(c, z.object({ name: z.string().trim().min(1).max(100), serviceId: z.string().uuid().optional() }).strict());
+  const it = await createItem(d.name);
+  await pool.query(
+    `insert into quickbooks_items (id, name, type, active, sku, synced_at) values ($1,$2,$3,true,$4,now())
+     on conflict (id) do update set name = excluded.name, type = excluded.type, active = excluded.active, sku = excluded.sku, synced_at = now()`,
+    [it.Id, String(it.Name).slice(0, 200), String(it.Type ?? "Service").slice(0, 40), String(it.Sku ?? "").slice(0, 100)]);
+  if (d.serviceId) await pool.query("update services set qb_item_id = $2 where id = $1", [d.serviceId, it.Id]);
+  await audit("quickbooks.item_created", { userId: auth(c).user.id, target: it.Name, detail: { itemId: it.Id, serviceId: d.serviceId ?? null } });
+  return c.json({ id: it.Id, name: it.Name });
 });
 
 // ------------------------------------------------------------------ Clients and customers (reviewed, then applied)
@@ -91,7 +159,7 @@ quickbooksRoutes.post("/customers/sync", ADMIN, async (c) => {
       if (cu && (await pool.query("select 1 from clients where quickbooks_id = $1", [cu.Id])).rowCount) cu = undefined; // already tied to another client
       if (cu) linked++;
       else { cu = await createCustomer({ name: cl.name, email: cl.billing_email || cl.email, address: cl.address, city: cl.city, province: cl.province, postalCode: cl.postal_code, phone: cl.phone }); created++; }
-      await pool.query("update clients set quickbooks_id = $2 where id = $1", [id, cu.Id]);
+      await pool.query("update clients set quickbooks_id = $2, qb_synced_at = now(), qb_sync_hash = $3 where id = $1", [id, cu.Id, customerHash({ email: cl.billing_email || cl.email, address: cl.address, city: cl.city, province: cl.province, postalCode: cl.postal_code, phone: cl.phone })]);
     } catch (e) { errors.push({ name: cl.name, error: e instanceof ServiceError ? `${e.code}${e.detail ? `: ${e.detail}` : ""}` : "failed" }); }
   }
   await audit("quickbooks.customers", { userId: auth(c).user.id, detail: { linked, created, errors: errors.length } });
@@ -110,10 +178,13 @@ quickbooksRoutes.post("/invoices/:id", BILL, async (c) => {
 });
 
 /** A payment entered in QuickBooks becomes a payment here (the difference between the two balances). */
-export async function pullPayments(userId: string | null): Promise<{ checked: number; recorded: number; cents: number; errors: number }> {
+export async function pullPayments(userId: string | null): Promise<{ checked: number; recorded: number; cents: number; errors: number; skipped?: string }> {
+  if (!(await qbSettings()).sync.payments) return { checked: 0, recorded: 0, cents: 0, errors: 0, skipped: "sync_off" };
+  // Not an invoice that waits for a deleted payment of ours to be voided in QuickBooks (its balance there is still lower: that is not a new payment).
   const rows = (await pool.query(
     `select i.id, i.total, i.number, coalesce((select sum(p.amount_cents) from invoice_payments p where p.invoice_id = i.id), 0) as paid_cents, i.quickbooks_id
-       from invoices i where i.status = 'sent' and i.quickbooks_id is not null`)).rows;
+       from invoices i where i.status = 'sent' and i.quickbooks_id is not null
+        and not exists (select 1 from quickbooks_pending_voids v where v.invoice_id = i.id)`)).rows;
   let recorded = 0, cents = 0, errors = 0;
   for (const i of rows) {
     try {
@@ -139,6 +210,13 @@ quickbooksRoutes.post("/payments/pull", BILL, async (c) => {
   return c.json({ ...r, amount: roundCents(r.cents / 100) });
 });
 
+/** Payments recorded here that did not reach QuickBooks yet (offline, switched off, invoice sent later): pushed now. Never twice. */
+quickbooksRoutes.post("/payments/push", BILL, async (c) => {
+  const r = await pushPendingPayments(auth(c).user.id);
+  await audit("quickbooks.payments_pushed", { userId: auth(c).user.id, detail: r });
+  return c.json(r);
+});
+
 /** A credit note (re)sent to QuickBooks by hand: the "Retry" button. */
 quickbooksRoutes.post("/credit-notes/:id", BILL, async (c) => {
   const id = c.req.param("id");
@@ -152,5 +230,5 @@ export async function quickbooksTick(): Promise<void> {
   if (!conn?.connected || conn.needsReauth) return;
   await retryPendingSyncs();
   if ((await loadIntegration("quickbooks")).config.autoSync !== "1") return;
-  await pullPayments(null);
+  await pullPayments(null); // honours the payment sync switch itself
 }

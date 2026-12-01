@@ -5,7 +5,11 @@ import { pool, getSetting, setSetting } from "../db.ts";
 import { audit } from "../auth/access.ts";
 import { requirePermission, type Env } from "../auth/session.ts";
 import * as license from "../license.ts";
-import { boardMail, invoiceMail, mailReady, sendMail, statementMail, validEmail } from "../lib/mail.ts";
+import { boardMail, mailReady, sendMail, statementMail, validEmail } from "../lib/mail.ts";
+import { invoiceVars, levelFor, manualReminderKey, normalizeLevels, MAX_LEVELS, type ReminderLevel } from "../lib/emailTemplateCore.ts";
+import { renderSaved } from "../lib/emailTemplates.ts";
+import { clientLang, senderOptions } from "../lib/mailSender.ts";
+import { settings as accountingSettings } from "./accounting.ts";
 import { billingRecipient } from "../lib/billingContact.ts";
 import { emailInvoice, requireRecipient } from "../lib/invoiceDelivery.ts";
 import { ServiceError } from "../lib/services.ts";
@@ -19,7 +23,7 @@ mailingRoutes.onError((e, c) => {
   if (e instanceof ServiceError) return c.json({ error: e.code, detail: e.detail }, e.status as 400);
   throw e;
 });
-const Lang = z.enum(["fr", "en"]).default("fr");
+const Lang = z.enum(["fr", "en"]).optional(); // none given = the client's own invoice language
 const firm = () => license.current().branding.appName;
 
 async function invoiceData(id: string) {
@@ -47,8 +51,10 @@ mailingRoutes.post("/invoices/:id/reminder", requirePermission("accounting.invoi
   const addr = await requireRecipient(row.client_id);
   const to = addr.email;
   if (!(await mailReady())) throw new ServiceError(409, "mailjet_not_configured");
-  const m = invoiceMail({ firm: firm(), number: row.number, client: addr.name, total: Number(row.total), balance, issueDate: row.issue_date, dueDate: row.due_date, poNumber: row.po_number, daysLate }, d.lang, "reminder");
-  const r = await sendMail({ to: [{ email: to, name: addr.contactName ?? addr.name }], ...m });
+  const lang = d.lang ?? await clientLang(row.client_id);
+  const key = manualReminderKey((await rsettings()).levels, daysLate);
+  const m = await renderSaved(key, lang, invoiceVars({ firm: firm(), name: addr.contactName ?? addr.name, company: addr.name, number: row.number, total: Number(row.total), balance, issueDate: row.issue_date, dueDate: row.due_date, poNumber: row.po_number, daysLate, paymentInstructions: (await accountingSettings()).paymentInstructions }, lang));
+  const r = await sendMail({ to: [{ email: to, name: addr.contactName ?? addr.name }], ...(await senderOptions(false)), subject: m.subject, html: m.html, text: m.text });
   if (!r.sent) throw new ServiceError(502, "mail_failed", r.failed[0]?.error);
   await audit("invoice.reminder", { userId: auth(c).user.id, target: row.number, detail: { to, daysLate } });
   return c.json({ ok: true, to });
@@ -66,24 +72,34 @@ mailingRoutes.post("/clients/:id/statement/email", requirePermission("accounting
   const rows = r.rows.filter((x) => Number(x.bal) > 0).map((x) => ({ number: x.number as string, dueDate: String(x.due_date).slice(0, 10), balance: Number(x.bal) / 100, daysLate: aging(String(x.due_date).slice(0, 10), today).daysLate }));
   if (!rows.length) throw new ServiceError(409, "nothing_due");
   if (!(await mailReady())) throw new ServiceError(409, "mailjet_not_configured");
+  const lang = d.lang ?? await clientLang(id);
   const total = roundCents(rows.reduce((a, x) => a + x.balance, 0));
-  const m = statementMail({ firm: firm(), client: addr.name, total, pastDue: roundCents(rows.filter((x) => x.daysLate > 0).reduce((a, x) => a + x.balance, 0)), rows }, d.lang);
-  const s = await sendMail({ to: [{ email: to, name: addr.contactName ?? addr.name }], ...m });
+  const m = statementMail({ firm: firm(), client: addr.name, total, pastDue: roundCents(rows.filter((x) => x.daysLate > 0).reduce((a, x) => a + x.balance, 0)), rows }, lang);
+  const s = await sendMail({ to: [{ email: to, name: addr.contactName ?? addr.name }], ...(await senderOptions(false)), ...m });
   if (!s.sent) throw new ServiceError(502, "mail_failed", s.failed[0]?.error);
   await audit("statement.emailed", { userId: auth(c).user.id, target: addr.name, detail: { to } });
   return c.json({ ok: true, to });
 });
 
 // ------------------------------------------------------------------ Automatic reminders
-interface ReminderSettings { enabled: boolean; from: string | null; levels: number[]; lang: "fr" | "en"; lastRun: string | null }
-const RDEFAULT: ReminderSettings = { enabled: false, from: null, levels: [5, 15, 30, 60, 90], lang: "fr", lastRun: null };
-const rsettings = async (): Promise<ReminderSettings> => ({ ...RDEFAULT, ...((await getSetting<Partial<ReminderSettings>>("invoice.reminders")) ?? {}) });
+// Levels are { days, enabled }, each with its own email text (template invoiceReminder1..6 by position, lowest days first).
+// The old shape (a list of day numbers) is still read: every number is an enabled level. "lang" is kept for old settings;
+// the email goes out in the client's own invoice language.
+interface ReminderSettings { enabled: boolean; from: string | null; levels: ReminderLevel[]; lang: "fr" | "en"; lastRun: string | null }
+const RDEFAULT: ReminderSettings = { enabled: false, from: null, levels: normalizeLevels([5, 15, 30, 60, 90]), lang: "fr", lastRun: null };
+const rsettings = async (): Promise<ReminderSettings> => {
+  const raw = (await getSetting<Record<string, unknown>>("invoice.reminders")) ?? {};
+  const levels = normalizeLevels(raw.levels);
+  return { ...RDEFAULT, ...(raw as Partial<ReminderSettings>), levels: levels.length ? levels : RDEFAULT.levels };
+};
 
 mailingRoutes.get("/reminders/settings", requirePermission("accounting.invoices.manage"), async (c) => c.json(await rsettings()));
 mailingRoutes.put("/reminders/settings", requirePermission("accounting.invoices.manage"), async (c) => {
-  const d = await body(c, z.object({ enabled: z.boolean(), from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(), levels: z.array(z.number().int().min(1).max(365)).min(1).max(8), lang: Lang }));
+  const d = await body(c, z.object({ enabled: z.boolean(), from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable(), levels: z.array(z.union([z.number().int().min(1).max(365), z.object({ days: z.number().int().min(1).max(365), enabled: z.boolean() })])).min(1).max(MAX_LEVELS), lang: z.enum(["fr", "en"]).optional() }));
   const cur = await rsettings();
-  await setSetting("invoice.reminders", { ...cur, ...d, levels: [...new Set(d.levels)].sort((a, b) => a - b) });
+  const levels = normalizeLevels(d.levels);
+  if (levels.length !== d.levels.length) return c.json({ error: "duplicate_levels" }, 400);
+  await setSetting("invoice.reminders", { ...cur, ...d, lang: d.lang ?? cur.lang, levels });
   await audit("reminders.settings", { userId: auth(c).user.id });
   return c.json({ ok: true });
 });
@@ -102,19 +118,23 @@ export async function runReminders(): Promise<{ sent: number; skipped: number }>
             (select max(level) from invoice_reminders x where x.invoice_id = i.id) as last_level
        from invoices i where i.status = 'sent' and i.due_date < $1::date and ($2::date is null or i.issue_date >= $2)`, [today, s.from]);
   let sent = 0, skipped = 0;
+  const payInstr = (await accountingSettings()).paymentInstructions;
   for (const inv of r.rows) {
     const balance = roundCents(Number(inv.total) - Number(inv.paid_cents) / 100);
     const daysLate = aging(String(inv.due_date).slice(0, 10), today).daysLate;
-    const level = [...s.levels].sort((a, b) => b - a).find((l) => daysLate >= l);
-    if (balance <= 0 || !level || (inv.last_level !== null && level <= inv.last_level)) { skipped++; continue; }
+    // The highest enabled level reached (a switched-off level is skipped; a higher enabled one still goes out once).
+    const hit = levelFor(s.levels, daysLate);
+    const level = hit?.days;
+    if (balance <= 0 || !hit || !level || (inv.last_level !== null && level <= inv.last_level)) { skipped++; continue; }
     const addr = await billingRecipient(inv.client_id);
     if (!addr.email) { skipped++; continue; }
     // Claim the level before sending, so a second run (or a second server) can never send it twice.
     const claim = await pool.query("insert into invoice_reminders (invoice_id, level) values ($1,$2) on conflict do nothing returning level", [inv.id, level]);
     if (!claim.rowCount) { skipped++; continue; }
-    const m = invoiceMail({ firm: firm(), number: inv.number, client: addr.name, total: Number(inv.total), balance, issueDate: inv.issue_date, dueDate: inv.due_date, poNumber: inv.po_number, daysLate }, s.lang, "reminder");
     try {
-      const res = await sendMail({ to: [{ email: addr.email, name: addr.name }], ...m });
+      const lang = await clientLang(inv.client_id);
+      const m = await renderSaved(hit.key, lang, invoiceVars({ firm: firm(), name: addr.contactName ?? addr.name, company: addr.name, number: inv.number, total: Number(inv.total), balance, issueDate: inv.issue_date, dueDate: inv.due_date, poNumber: inv.po_number, daysLate, paymentInstructions: payInstr }, lang));
+      const res = await sendMail({ to: [{ email: addr.email, name: addr.name }], ...(await senderOptions(false)), subject: m.subject, html: m.html, text: m.text });
       if (res.sent) sent++; else { await pool.query("delete from invoice_reminders where invoice_id = $1 and level = $2", [inv.id, level]); skipped++; }
     } catch { await pool.query("delete from invoice_reminders where invoice_id = $1 and level = $2", [inv.id, level]); skipped++; }
   }

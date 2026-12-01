@@ -23,13 +23,14 @@ async function firmInfo(): Promise<PdfFirm> {
 /** `Facture-F-1001.pdf`: the number is cut down to safe characters, it ends up in a header and in an email. */
 export const safeFilename = (prefix: string, number: string) => `${prefix}-${number.replace(/[^\w.-]+/g, "_").slice(0, 40)}.pdf`;
 
+const docLang = (explicit: "fr" | "en" | undefined, own: string | null | undefined): "fr" | "en" => explicit ?? (own === "en" ? "en" : "fr");
 export interface BuiltPdf { buffer: Buffer; filename: string; number: string }
 
 /** `asSent`: a draft drawn as it will be once sent (no DRAFT mark, balance shown): the preview shown before sending. */
-export async function invoicePdf(id: string, asSent = false): Promise<BuiltPdf> {
+export async function invoicePdf(id: string, asSent = false, lang?: "fr" | "en"): Promise<BuiltPdf> {
   if (!UUID.test(id)) throw new ServiceError(404, "not_found");
   const r = (await pool.query(
-    `select i.*, cl.name as client_name, cl.address, cl.city, cl.province, cl.postal_code, coalesce((select sum(p.amount_cents) from invoice_payments p where p.invoice_id = i.id), 0) as paid_cents
+    `select i.*, cl.name as client_name, cl.invoice_lang, cl.address, cl.city, cl.province, cl.postal_code, coalesce((select sum(p.amount_cents) from invoice_payments p where p.invoice_id = i.id), 0) as paid_cents
        from invoices i join clients cl on cl.id = i.client_id where i.id = $1`, [id])).rows[0];
   if (!r) throw new ServiceError(404, "not_found");
   const lines = (await pool.query("select description, quantity, unit_price, amount from invoice_lines where invoice_id = $1 order by position", [id])).rows;
@@ -40,15 +41,15 @@ export async function invoicePdf(id: string, asSent = false): Promise<BuiltPdf> 
     client: { name: r.client_name, address: r.address ?? "", city: r.city ?? "", province: r.province ?? "", postalCode: r.postal_code ?? "" },
     lines: lines.map((l) => ({ description: l.description, quantity: Number(l.quantity), unitPrice: Number(l.unit_price), amount: Number(l.amount) })),
     subtotal: Number(r.subtotal), gst: Number(r.gst), qst: Number(r.qst), total: Number(r.total), rates: { gst: rates.gst, qst: rates.qst },
-    paid, balance: roundCents(Number(r.total) - paid), notes: r.notes ?? "", firm: await firmInfo(),
+    paid, balance: roundCents(Number(r.total) - paid), notes: r.notes ?? "", firm: await firmInfo(), lang: lang ?? (r.invoice_lang === "en" ? "en" : "fr"),
   };
-  return { buffer: await renderPdf(doc), filename: safeFilename("Facture", r.number), number: r.number };
+  return { buffer: await renderPdf(doc), filename: safeFilename(docLang(lang, r.invoice_lang) === "en" ? "Invoice" : "Facture", r.number), number: r.number };
 }
 
-export async function creditNotePdf(id: string, asIssued = false): Promise<BuiltPdf> {
+export async function creditNotePdf(id: string, asIssued = false, lang?: "fr" | "en"): Promise<BuiltPdf> {
   if (!UUID.test(id)) throw new ServiceError(404, "not_found");
   const r = (await pool.query(
-    `select n.*, cl.name as client_name, cl.address, cl.city, cl.province, cl.postal_code, inv.number as invoice_number
+    `select n.*, cl.name as client_name, cl.invoice_lang, cl.address, cl.city, cl.province, cl.postal_code, inv.number as invoice_number
        from credit_notes n join clients cl on cl.id = n.client_id left join invoices inv on inv.id = n.invoice_id where n.id = $1`, [id])).rows[0];
   if (!r) throw new ServiceError(404, "not_found");
   const lines = (await pool.query("select description, quantity, unit_price, amount from credit_note_lines where credit_note_id = $1 order by position", [id])).rows;
@@ -57,9 +58,9 @@ export async function creditNotePdf(id: string, asIssued = false): Promise<Built
     kind: "credit", number: r.number, status: asIssued && r.status === "draft" ? "issued" : r.status, issueDate: String(r.issue_date).slice(0, 10), relatedNumber: r.invoice_number, reason: r.reason,
     client: { name: r.client_name, address: r.address ?? "", city: r.city ?? "", province: r.province ?? "", postalCode: r.postal_code ?? "" },
     lines: lines.map((l) => ({ description: l.description, quantity: Number(l.quantity), unitPrice: Number(l.unit_price), amount: Number(l.amount) })),
-    subtotal: Number(r.subtotal), gst: Number(r.gst), qst: Number(r.qst), total: Number(r.total), rates: { gst: rates.gst, qst: rates.qst }, notes: r.notes ?? "", firm: await firmInfo(),
+    subtotal: Number(r.subtotal), gst: Number(r.gst), qst: Number(r.qst), total: Number(r.total), rates: { gst: rates.gst, qst: rates.qst }, notes: r.notes ?? "", firm: await firmInfo(), lang: lang ?? (r.invoice_lang === "en" ? "en" : "fr"),
   };
-  return { buffer: await renderPdf(doc), filename: safeFilename("Note-de-credit", r.number), number: r.number };
+  return { buffer: await renderPdf(doc), filename: safeFilename(docLang(lang, r.invoice_lang) === "en" ? "Credit-note" : "Note-de-credit", r.number), number: r.number };
 }
 
 /** The response headers of a PDF download. */

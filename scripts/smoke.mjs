@@ -832,6 +832,132 @@ const cnNoContact = (await post("/api/clients", { name: "SMOKE Credit NoContact"
 const cnNc = (await post("/api/accounting/credit-notes", { clientId: cnNoContact, lines: [{ description: "x", quantity: 1, unitPrice: 5, taxable: false }] })).body.id;
 const cnNcIssue = (await post(`/api/accounting/credit-notes/${cnNc}/action`, { action: "issue", email: true })).body;
 ok("a credit note for a client with no billing contact is issued but not emailed (no_billing_contact)", cnNcIssue.ok === true && cnNcIssue.emailed?.error === "no_billing_contact" && (await post(`/api/accounting/credit-notes/${cnNc}/email`, {})).body.error === "no_billing_contact");
+// --- Part B: QuickBooks parity ---
+// Items per service, tax codes (exempt on non-taxable lines, QuickBooks tax total compared), sync switches and push timing,
+// payments pushed back, document number collision, customer detail sync. Settings are set explicitly first and put back at the end.
+{
+  const qbp = "/api/accounting/quickbooks";
+  const put = (path, data, as) => call("PUT", path, data, as);
+  const DEFAULTS = { defaultItemId: "", taxCodeId: "", exemptTaxCodeId: "", taxAuto: false, pushAt: "send", sync: { customers: true, invoices: true, creditMemos: true, payments: true } };
+  await put(`${qbp}/settings`, DEFAULTS);
+  await mockPost("/_mock/qbo/tax", { pct: 14.975 });
+  const sale = async (clientId, serviceId) => { const r = await post(`/api/clients/${clientId}/products`, { serviceId }); await post("/api/accounting/billing-items/decision", { ids: [r.body.id], decision: "approve" }); return r.body.id; };
+  const qbInvoices = async () => (await mockQb()).invoices;
+
+  // ---- items: sync the list, map a service, refuse a stray id
+  const itemTR = await (await mockPost("/_mock/qbo/seed-item", { Name: "SMOKE Tax Return", Sku: "TR-1" })).json();
+  await mockPost("/_mock/qbo/seed-item", { Name: "SMOKE Bookkeeping" });
+  const svcTR = (await post("/api/services", { name: "SMOKE QBP Tax Return", type: "product", priceCents: 20000, taxable: true })).body.id;
+  const svcEx = (await post("/api/services", { name: "SMOKE QBP Exempt Gift", type: "product", priceCents: 1000, taxable: false })).body.id;
+  const isy = await post(`${qbp}/items/sync`, {});
+  const ilist = (await call("GET", `${qbp}/items`)).body;
+  ok("items sync: the QuickBooks item list is cached for pick lists", isy.body.count >= 2 && ilist.items.some((i) => i.id === itemTR.Id && i.sku === "TR-1") && ilist.services.some((s) => s.id === svcTR), JSON.stringify([isy.body, ilist.items.length]));
+  ok("staff cannot sync or map items", (await post(`${qbp}/items/sync`, {}, uc)).status === 403 && (await put(`${qbp}/items/map`, { serviceId: svcTR, itemId: itemTR.Id }, uc)).status === 403);
+  ok("mapping to an item that is not in the list is refused", (await put(`${qbp}/items/map`, { serviceId: svcTR, itemId: "99999" })).body?.error === "item_not_found" && (await put(`${qbp}/items/map`, { serviceId: svcTR, itemId: "1' or Id > '0" })).status === 400);
+  ok("a service is mapped to an item", (await put(`${qbp}/items/map`, { serviceId: svcTR, itemId: itemTR.Id })).body.ok === true && (await call("GET", `${qbp}/items`)).body.services.find((s) => s.id === svcTR).itemId === itemTR.Id);
+
+  // ---- an invoice: mapped line, default-item line, exempt line; QuickBooks computes the tax with the tax code
+  const bq = (await post("/api/clients", { name: "SMOKE QBP Client", email: "qbp@client.example", phone: "514-555-0199", address: "12 rue Test", city: "Laval", province: "QC", postalCode: "H7A 1A1" })).body.id;
+  const tm = (await post("/api/accounting/billing-items", { clientId: bq, description: "SMOKE QBP hours", quantity: 2, unitPrice: 20 })).body.id;
+  await post("/api/accounting/billing-items/decision", { ids: [tm], decision: "approve" });
+  await sale(bq, svcTR);
+  await sale(bq, svcEx);
+  await put(`${qbp}/settings`, { taxCodeId: "5", defaultItemId: "" });
+  const stx = (await call("GET", `${qbp}/status`)).body;
+  ok("status returns the new settings", stx.taxCodeId === "5" && stx.pushAt === "send" && stx.sync.payments === true && stx.sync.customers === true && stx.items >= 2, JSON.stringify(stx));
+  const made = (await post("/api/accounting/invoices/from-items", { clientId: bq })).body;
+  const pInv = made.created[0];
+  await post(`/api/accounting/invoices/${pInv}/action`, { action: "send" });
+  const pDet = (await call("GET", `/api/accounting/invoices/${pInv}`)).body;
+  const pQb = (await qbInvoices()).find((i) => i.Id === pDet.quickbooksId);
+  const itemOf = (desc) => pQb?.Line.find((l) => l.Description.includes(desc))?.SalesItemLineDetail;
+  const defaultItemId = pQb?.Line.find((l) => l.Description.includes("hours"))?.SalesItemLineDetail.ItemRef.value;
+  ok("the line of a mapped service uses its QuickBooks item (ItemRef)", Boolean(pQb) && itemOf("Tax Return")?.ItemRef.value === itemTR.Id, JSON.stringify(pQb?.Line));
+  ok("a time line uses the default item, not the mapped one", Boolean(defaultItemId) && defaultItemId !== itemTR.Id && itemOf("Exempt Gift")?.ItemRef.value === defaultItemId);
+  ok("a non-taxable line carries the exempt tax code, taxable lines the GST/QST code", itemOf("Exempt Gift")?.TaxCodeRef?.value === "6" && itemOf("Tax Return")?.TaxCodeRef?.value === "5" && itemOf("hours")?.TaxCodeRef?.value === "5", JSON.stringify(pQb?.Line));
+  ok("QuickBooks' tax total is stored and matches: no warning", Number(pDet.quickbooksTaxTotal) === 35.94 && pDet.quickbooksTaxMismatch === false && pDet.quickbooksError === "" && pQb.TotalAmt === Number(pDet.total), JSON.stringify([pDet.quickbooksTaxTotal, pDet.quickbooksError, pQb?.TotalAmt, pDet.total]));
+  await mockPost("/_mock/qbo/tax", { pct: 15 });
+  const pBad = (await post(`${qbp}/invoices/${pInv}`, {})).body;
+  const pBadDet = (await call("GET", `/api/accounting/invoices/${pInv}`)).body;
+  ok("a different tax in QuickBooks is flagged on the invoice (flag and text)", pBad.warning === "total_mismatch" && pBadDet.quickbooksTaxMismatch === true && Number(pBadDet.quickbooksTaxTotal) === 36 && /mismatch/.test(pBadDet.quickbooksError), JSON.stringify([pBad, pBadDet.quickbooksTaxTotal, pBadDet.quickbooksError]));
+  await mockPost("/_mock/qbo/tax", { pct: 14.975 });
+  const pFix = (await post(`${qbp}/invoices/${pInv}`, {})).body;
+  ok("pushed again with the right tax: the flag clears", pFix.warning === null && (await call("GET", `/api/accounting/invoices/${pInv}`)).body.quickbooksTaxMismatch === false);
+
+  // ---- customer detail: sent with the customer, updated only when the client changed, never when the switch is off
+  const qbCust = async () => (await mockQb()).customers.find((c) => c.DisplayName === "SMOKE QBP Client");
+  const c0 = await qbCust();
+  ok("the QuickBooks customer is created with e-mail, billing address and phone", c0?.PrimaryEmailAddr?.Address === "qbp@client.example" && c0.BillAddr?.City === "Laval" && c0.BillAddr?.PostalCode === "H7A 1A1" && c0.PrimaryPhone?.FreeFormNumber === "514-555-0199", JSON.stringify(c0));
+  await call("PATCH", `/api/clients/${bq}`, { email: "qbp2@client.example", city: "Montréal" });
+  await post(`${qbp}/invoices/${pInv}`, {});
+  const c1 = await qbCust();
+  ok("a changed client e-mail and address are updated on the QuickBooks customer (sparse)", c1.PrimaryEmailAddr.Address === "qbp2@client.example" && c1.BillAddr.City === "Montréal" && c1.DisplayName === "SMOKE QBP Client" && Number(c1.SyncToken) > Number(c0.SyncToken), JSON.stringify(c1));
+  await put(`${qbp}/settings`, { sync: { customers: false } });
+  await call("PATCH", `/api/clients/${bq}`, { email: "qbp3@client.example" });
+  await post(`${qbp}/invoices/${pInv}`, {});
+  ok("with customer sync off the customer is left alone", (await qbCust()).PrimaryEmailAddr.Address === "qbp2@client.example");
+  const bq2 = (await post("/api/clients", { name: "SMOKE QBP Unlinked", email: "u@client.example" })).body.id;
+  const unl = (await post("/api/accounting/invoices", { clientId: bq2, lines: [{ description: "SMOKE QBP unlinked", quantity: 1, unitPrice: 10 }] })).body.id;
+  const unlSend = (await post(`/api/accounting/invoices/${unl}/action`, { action: "send" })).body;
+  ok("with customer sync off a client with no QuickBooks customer is not created there (stored, retryable)", unlSend.quickbooks === "error" && /qb_customer_not_linked/.test((await call("GET", `/api/accounting/invoices/${unl}`)).body.quickbooksError) && !(await mockQb()).customers.some((c) => c.DisplayName === "SMOKE QBP Unlinked"));
+  await put(`${qbp}/settings`, { sync: { customers: true } });
+  ok("customer sync back on: the retry creates the customer and sends the invoice", (await post(`${qbp}/invoices/${unl}`, {})).body.ok === true && (await mockQb()).customers.some((c) => c.DisplayName === "SMOKE QBP Unlinked"));
+
+  // ---- sync switches and push timing round trip
+  await put(`${qbp}/settings`, { sync: { invoices: false } });
+  ok("settings round trip: the switch is saved and returned", (await call("GET", `${qbp}/status`)).body.sync.invoices === false && (await put(`${qbp}/settings`, { bogus: 1 })).status === 400 && (await put(`${qbp}/settings`, { pushAt: "never" })).status === 400);
+  ok("staff cannot change the QuickBooks settings", (await put(`${qbp}/settings`, { pushAt: "creation" }, uc)).status === 403);
+  const off = (await post("/api/accounting/invoices", { clientId: bq, lines: [{ description: "SMOKE QBP switch off", quantity: 1, unitPrice: 20 }] })).body.id;
+  const offSend = (await post(`/api/accounting/invoices/${off}/action`, { action: "send" })).body;
+  ok("a switched-off invoice sync prevents the automatic push", offSend.quickbooks === "off" && !(await call("GET", `/api/accounting/invoices/${off}`)).body.quickbooksId && !(await qbInvoices()).some((i) => i.Line.some((l) => l.Description === "SMOKE QBP switch off")));
+  await put(`${qbp}/settings`, { sync: { invoices: true }, pushAt: "creation" });
+  const cr = (await post("/api/accounting/invoices", { clientId: bq, lines: [{ description: "SMOKE QBP at creation", quantity: 1, unitPrice: 30 }] })).body.id;
+  const crDet = (await call("GET", `/api/accounting/invoices/${cr}`)).body;
+  const crQb = () => qbInvoices().then((l) => l.find((i) => i.Id === crDet.quickbooksId));
+  ok("push at creation: a new draft is in QuickBooks right away", crDet.status === "draft" && Boolean(crDet.quickbooksId) && (await crQb())?.DocNumber === crDet.number);
+  await call("PUT", `/api/accounting/invoices/${cr}`, { lines: [{ description: "SMOKE QBP at creation", quantity: 2, unitPrice: 30 }] });
+  ok("push at creation: editing the draft updates it there (same QuickBooks invoice, not doubled)", (await crQb())?.Line[0].Amount === 60 && (await qbInvoices()).filter((i) => i.DocNumber === crDet.number).length === 1);
+  await post(`/api/accounting/invoices/${cr}/action`, { action: "void" });
+  ok("push at creation: voiding the draft voids it in QuickBooks", (await crQb())?.TotalAmt === 0 && (await call("GET", `/api/accounting/invoices/${cr}`)).body.status === "void");
+  await put(`${qbp}/settings`, { pushAt: "send" });
+  const sd = (await post("/api/accounting/invoices", { clientId: bq, lines: [{ description: "SMOKE QBP send mode draft", quantity: 1, unitPrice: 5 }] })).body.id;
+  ok("push when sent (default): a draft stays out of QuickBooks", !(await call("GET", `/api/accounting/invoices/${sd}`)).body.quickbooksId);
+  await post(`/api/accounting/invoices/${sd}/action`, { action: "void" });
+
+  // ---- payments pushed back to QuickBooks
+  const bal = async () => (await qbInvoices()).find((i) => i.Id === pDet.quickbooksId).Balance;
+  const total = Number(pDet.total);
+  const pay1 = await post(`/api/accounting/invoices/${pInv}/payments`, { amount: 40, reference: "CHQ-9", method: "cheque" });
+  const qpay = async () => (await mockQb()).payments.filter((p) => p.TotalAmt > 0 && p.Line?.[0]?.LinkedTxn?.[0]?.TxnId === pDet.quickbooksId);
+  ok("a payment recorded here is pushed to QuickBooks as a Payment tied to the invoice", pay1.status === 201 && (await qpay()).length === 1 && (await qpay())[0].TotalAmt === 40 && (await qpay())[0].PaymentRefNum === "CHQ-9" && (await qpay())[0].CustomerRef.value === pQb.CustomerRef.value && (await bal()) === roundTo(total - 40), JSON.stringify(await qpay()));
+  const re1 = (await post(`${qbp}/payments/push`, {})).body;
+  ok("a retry never pushes it twice", re1.pushed === 0 && (await qpay()).length === 1);
+  await put(`${qbp}/settings`, { sync: { payments: false } });
+  await post(`/api/accounting/invoices/${pInv}/payments`, { amount: 20, reference: "CHQ-10", method: "cheque" });
+  ok("with payment sync off nothing is pushed", (await qpay()).length === 1 && (await post(`${qbp}/payments/push`, {})).body.pushed === 0 && (await post(`${qbp}/payments/pull`, {})).body.skipped === "sync_off");
+  await put(`${qbp}/settings`, { sync: { payments: true } });
+  const re2 = (await post(`${qbp}/payments/push`, {})).body;
+  ok("switched back on, the waiting payment is pushed once (retry)", re2.pushed === 1 && (await qpay()).length === 2 && (await bal()) === roundTo(total - 60) && (await post(`${qbp}/payments/push`, {})).body.pushed === 0);
+  const pull = (await post(`${qbp}/payments/pull`, {})).body;
+  const pAfter = (await call("GET", `/api/accounting/invoices/${pInv}`)).body;
+  ok("what was pushed is not pulled back (no double count)", pull.errors === 0 && pAfter.paid === 60 && pAfter.payments.length === 2 && pAfter.payments.every((p) => p.method !== "quickbooks"), JSON.stringify([pull, pAfter.paid]));
+  await call("DELETE", `/api/accounting/invoices/${pInv}/payments/${pAfter.payments[1].id}`);
+  ok("deleting a pushed payment voids it in QuickBooks and restores the balance there", (await mockQb()).payments.filter((p) => p.voided).length >= 1 && (await bal()) === roundTo(total - 40));
+  await post(`${qbp}/payments/pull`, {});
+  ok("after the delete the invoice is not paid again by a pull", (await call("GET", `/api/accounting/invoices/${pInv}`)).body.paid === 40);
+
+  // ---- document number collision
+  const col = (await post("/api/accounting/invoices", { clientId: bq, lines: [{ description: "SMOKE QBP collision", quantity: 1, unitPrice: 15 }] })).body.id;
+  const colNum = (await call("GET", `/api/accounting/invoices/${col}`)).body.number;
+  await mockPost("/_mock/qbo/seed-invoice", { DocNumber: colNum, CustomerId: "59" });
+  const colSend = (await post(`/api/accounting/invoices/${col}/action`, { action: "send" })).body;
+  const colErr = (await call("GET", `/api/accounting/invoices/${col}`)).body;
+  ok("the same number on another QuickBooks customer is refused: no duplicate is created", colSend.quickbooks === "error" && /^qb_docnumber_taken/.test(colErr.quickbooksError) && !colErr.quickbooksId && (await qbInvoices()).filter((i) => i.DocNumber === colNum).length === 1, JSON.stringify([colSend, colErr.quickbooksError]));
+  ok("the manual retry answers qb_docnumber_taken", (await post(`${qbp}/invoices/${col}`, {})).body?.error === "qb_docnumber_taken");
+  await post(`/api/accounting/invoices/${col}/action`, { action: "void" });
+
+  await put(`${qbp}/settings`, DEFAULTS);
+}
 await post("/api/accounting/quickbooks/disconnect", {});
 ok("disconnecting forgets the company", (await call("GET", "/api/accounting/quickbooks/status")).body.connected === false);
 ok("tokens never come back from the integrations list", !/qb-access|qb-refresh|ms-access|ms-refresh/.test(JSON.stringify((await call("GET", "/api/admin/integrations")).body)));
@@ -1003,6 +1129,77 @@ ok("new task takes the client's resource person", (await rpAssignees((await call
 ok("explicit assignee is kept over the resource person", (await rpAssignees((await call("POST", "/api/tasks", { title: "SMOKE rp explicit", clientId: rpClient, assigneeIds: [rpMe] })).body.id)).join() === rpMe);
 ok("task without client defaults to its creator", (await rpAssignees((await call("POST", "/api/tasks", { title: "SMOKE rp none" })).body.id)).join() === rpMe);
 ok("assignee filter accepts several people", (await call("GET", `/api/tasks?assignee=${rpMe},${rpOther},none`)).status === 200);
+
+// --- Part A: billing settings ---
+// Email templates, sender settings, invoice language per client, reminder levels, numbering (forward only).
+{
+  const baseAcc = (await call("GET", "/api/accounting/settings")).body;
+  const accPut = (extra) => call("PUT", "/api/accounting/settings", { gst: baseAcc.gst, qst: baseAcc.qst, paymentTermsDays: baseAcc.paymentTermsDays, invoicePrefix: baseAcc.invoicePrefix, ...extra });
+  const mkInvoice = async (clientId) => { const id = (await post("/api/accounting/invoices", { clientId, lines: [{ description: "SMOKE A", quantity: 1, unitPrice: 10 }] })).body.id; await post(`/api/accounting/invoices/${id}/action`, { action: "send" }); return id; };
+  const mailTo = async (addr) => (await mockMails()).filter((m) => m.to[0].Email === addr).pop();
+
+  // Templates: save, preview (escaped), send with the saved text, reset.
+  ok("staff cannot read the email templates", (await call("GET", "/api/accounting/email-templates", undefined, uc)).status === 403);
+  const tplList = (await call("GET", "/api/accounting/email-templates")).body;
+  ok("templates: invoice, credit note and six reminder levels", tplList.length === 8 && tplList.some((t) => t.key === "invoiceSent") && tplList.some((t) => t.key === "creditNoteSent") && tplList.some((t) => t.key === "invoiceReminder6"));
+  const tplPrev = (await post("/api/accounting/email-templates/invoiceSent/fr/preview", { subject: "Sujet\r\nBcc: x@y.z {{number}}", body: "<script>alert(1)</script> {{number}} {{inconnu}}\n\n{{paymentInstructions}}" })).body;
+  ok("preview escapes the template text, keeps no line break in the subject, leaves unknown placeholders alone", !tplPrev.html.includes("<script>") && tplPrev.html.includes("&lt;script&gt;") && !/[\r\n]/.test(tplPrev.subject) && tplPrev.html.includes("{{inconnu}}"), JSON.stringify(tplPrev));
+  ok("a bad template is refused", (await post("/api/accounting/email-templates/invoiceSent/fr/preview", { subject: "", body: "x" })).status === 400 && (await call("PUT", "/api/accounting/email-templates/nope/fr", { subject: "a", body: "b" })).status === 404 && (await call("PUT", "/api/accounting/email-templates/invoiceSent/de", { subject: "a", body: "b" })).status === 404);
+  const tplClient = (await post("/api/clients", { name: "SMOKE <b>x</b> Tpl" })).body.id;
+  await post(`/api/clients/${tplClient}/contacts`, { name: "<b>x</b> Contact", email: "tpl@smoke-a.example" });
+  ok("template save", (await call("PUT", "/api/accounting/email-templates/invoiceSent/fr", { subject: "Salut {{company}}", body: "Cher {{name}}\n\nFacture {{number}} pour {{company}}" })).status === 200 && (await call("GET", "/api/accounting/email-templates/invoiceSent")).body.locales.fr.edited === true);
+  const tplInv = await mkInvoice(tplClient);
+  ok("the invoice email uses the saved text, with the client name escaped", (await post(`/api/accounting/invoices/${tplInv}/email`, {})).status === 200);
+  const tplMail = await mailTo("tpl@smoke-a.example");
+  ok("…escaped in the HTML, subject from the template", tplMail?.html.includes("&lt;b&gt;x&lt;/b&gt;") && !tplMail.html.includes("<b>x</b>") && tplMail.subject.startsWith("Salut SMOKE") && /Facture F-/.test(tplMail.text), JSON.stringify([tplMail?.subject, tplMail?.html]));
+  await call("DELETE", "/api/accounting/email-templates/invoiceSent/fr");
+  ok("reset restores the default text", (await call("GET", "/api/accounting/email-templates/invoiceSent")).body.locales.fr.edited === false);
+
+  // Sender settings: validated, then carried on the message.
+  ok("a bad reply-to / cc / bcc email is refused", (await accPut({ replyTo: "not-an-email" })).status === 400 && (await accPut({ ccEmail: "a b@c" })).status === 400 && (await accPut({ bccEmail: "x@" })).status === 400);
+  ok("sender settings saved", (await accPut({ fromName: "Firme Smoke", replyTo: "reply@firm.example", ccEmail: "cc@firm.example", bccEmail: "bcc@firm.example" })).status === 200);
+  const sndInv = await mkInvoice(tplClient);
+  await post(`/api/accounting/invoices/${sndInv}/email`, {});
+  const sndMail = await mailTo("tpl@smoke-a.example");
+  ok("the email carries From (verified sender, firm name), Reply-To, Cc and Bcc", sndMail?.from.Email === "firme@acme.test" && sndMail.from.Name === "Firme Smoke" && sndMail.replyTo?.Email === "reply@firm.example" && sndMail.cc?.[0]?.Email === "cc@firm.example" && sndMail.bcc?.[0]?.Email === "bcc@firm.example", JSON.stringify([sndMail?.from, sndMail?.replyTo, sndMail?.cc, sndMail?.bcc]));
+  await accPut({ fromName: "", replyTo: "", ccEmail: "", bccEmail: "" });
+
+  // Invoice language per client.
+  const enClient = (await post("/api/clients", { name: "SMOKE Lang EN" })).body.id;
+  ok("a new client is French by default", (await call("GET", `/api/clients/${enClient}`)).body.invoiceLang === "fr");
+  ok("client invoice language round trip, enum checked", (await call("PATCH", `/api/clients/${enClient}`, { invoiceLang: "en" })).status === 200 && (await call("GET", `/api/clients/${enClient}`)).body.invoiceLang === "en" && (await call("PATCH", `/api/clients/${enClient}`, { invoiceLang: "de" })).status === 400);
+  await post(`/api/clients/${enClient}/contacts`, { name: "Eve", email: "eve@smoke-a.example" });
+  await post(`/api/accounting/invoices/${await mkInvoice(enClient)}/email`, {});
+  const enMail = await mailTo("eve@smoke-a.example");
+  ok("an English client gets the English email and PDF name", /^Invoice F-/.test(enMail?.subject ?? "") && enMail.attachments[0]?.filename.startsWith("Invoice-"), JSON.stringify([enMail?.subject, enMail?.attachments]));
+
+  // Reminder levels: new shape, old shape migrated on read, duplicates refused.
+  const rem0 = (await call("GET", "/api/accounting/reminders/settings")).body;
+  ok("reminder levels: new shape round trip", (await call("PUT", "/api/accounting/reminders/settings", { enabled: false, from: null, levels: [{ days: 30, enabled: true }, { days: 5, enabled: true }, { days: 15, enabled: false }] })).status === 200 && JSON.stringify((await call("GET", "/api/accounting/reminders/settings")).body.levels) === JSON.stringify([{ days: 5, enabled: true }, { days: 15, enabled: false }, { days: 30, enabled: true }]));
+  ok("reminder levels: old number list accepted and read back as levels", (await call("PUT", "/api/accounting/reminders/settings", { enabled: false, from: null, levels: [10, 20] })).status === 200 && JSON.stringify((await call("GET", "/api/accounting/reminders/settings")).body.levels) === JSON.stringify([{ days: 10, enabled: true }, { days: 20, enabled: true }]));
+  ok("reminder levels: duplicates and more than six refused", (await call("PUT", "/api/accounting/reminders/settings", { enabled: false, from: null, levels: [5, 5] })).status === 400 && (await call("PUT", "/api/accounting/reminders/settings", { enabled: false, from: null, levels: [1, 2, 3, 4, 5, 6, 7] })).status === 400);
+  await call("PUT", "/api/accounting/reminders/settings", { enabled: rem0.enabled, from: rem0.from, levels: rem0.levels });
+
+  // Numbering: forward only, preview without consuming, zero padding for new numbers only.
+  const numOf = (s) => Number(/(\d+)$/.exec(s)[1]);
+  const acc1 = (await call("GET", "/api/accounting/settings")).body;
+  const cur = numOf(acc1.nextInvoiceNumber);
+  ok("the next invoice number is previewed twice without being consumed", (await call("GET", "/api/accounting/settings")).body.nextInvoiceNumber === acc1.nextInvoiceNumber && /^[A-Za-z-]*\d+$/.test(acc1.nextCreditNumber));
+  const back = await post("/api/accounting/numbering", { kind: "invoice", next: cur - 1 });
+  ok("numbering cannot go back (409 number_not_forward)", back.status === 409 && back.body.error === "number_not_forward", JSON.stringify(back));
+  ok("numbering: staff refused, bad kind refused", (await post("/api/accounting/numbering", { kind: "invoice", next: cur + 5 }, uc)).status === 403 && (await post("/api/accounting/numbering", { kind: "x", next: cur + 5 })).status === 400);
+  const fwd = await post("/api/accounting/numbering", { kind: "invoice", next: cur + 50 });
+  ok("numbering moves forward and the preview matches", fwd.status === 200 && (await call("GET", "/api/accounting/settings")).body.nextInvoiceNumber === `${baseAcc.invoicePrefix}${cur + 50}`, JSON.stringify(fwd));
+  const nInv = (await post("/api/accounting/invoices", { clientId: tplClient, lines: [{ description: "SMOKE N", quantity: 1, unitPrice: 1 }] })).body;
+  ok("the next invoice takes exactly the previewed number", (await call("GET", `/api/accounting/invoices/${nInv.id}`)).body.number === `${baseAcc.invoicePrefix}${cur + 50}`);
+  const creditNext = numOf((await call("GET", "/api/accounting/settings")).body.nextCreditNumber);
+  ok("credit note numbering moves forward too, never back", (await post("/api/accounting/numbering", { kind: "credit", next: creditNext + 10 })).status === 200 && (await post("/api/accounting/numbering", { kind: "credit", next: creditNext })).status === 409);
+  ok("digits: padding applies to new numbers only", (await accPut({ invoiceDigits: 8 })).status === 200 && /^[A-Za-z-]*0\d{7}$/.test((await call("GET", "/api/accounting/settings")).body.nextInvoiceNumber));
+  const pInv = (await post("/api/accounting/invoices", { clientId: tplClient, lines: [{ description: "SMOKE P", quantity: 1, unitPrice: 1 }] })).body;
+  ok("…a new invoice is padded, the old ones keep their number", /0\d{7}$/.test((await call("GET", `/api/accounting/invoices/${pInv.id}`)).body.number) && (await call("GET", `/api/accounting/invoices/${nInv.id}`)).body.number === `${baseAcc.invoicePrefix}${cur + 50}`);
+  await accPut({ invoiceDigits: 0 });
+  ok("digits out of range refused", (await accPut({ invoiceDigits: 40 })).status === 400);
+}
 
 console.log(failures ? `\n${failures} FAILED` : "\nall passed");
 process.exit(failures ? 1 : 0);

@@ -5,17 +5,40 @@ import { pool } from "../db.ts";
 import { audit } from "../auth/access.ts";
 import { requirePermission, type Env } from "../auth/session.ts";
 import { getSetting, setSetting } from "../db.ts";
+import { validEmail } from "../lib/mail.ts";
+import { ServiceError } from "../lib/services.ts";
+import { previewNumber, setNextNumber } from "../lib/numberingDb.ts";
 import { auth, body, buildUpdate, camel, camelRows, isUuid } from "./util.ts";
 
 export const accountingRoutes = new Hono<Env>();
+accountingRoutes.onError((e, c) => {
+  if (e instanceof ServiceError) return c.json({ error: e.code, detail: e.detail }, e.status as 400);
+  throw e;
+});
 
-export interface AccountingSettings extends TaxRates { paymentTermsDays: number; invoicePrefix: string; creditPrefix: string; firmAddress: string; gstNumber: string; qstNumber: string; invoiceFooter: string; legalName: string; phone: string; email: string; website: string; paymentInstructions: string }
-const DEFAULTS: AccountingSettings = { ...DEFAULT_RATES, paymentTermsDays: 30, invoicePrefix: "F-", creditPrefix: "NC-", firmAddress: "", gstNumber: "", qstNumber: "", invoiceFooter: "", legalName: "", phone: "", email: "", website: "", paymentInstructions: "" };
+export interface AccountingSettings extends TaxRates { paymentTermsDays: number; invoicePrefix: string; creditPrefix: string; firmAddress: string; gstNumber: string; qstNumber: string; invoiceFooter: string; legalName: string; phone: string; email: string; website: string; paymentInstructions: string; invoiceDigits: number; defaultLang: "fr" | "en"; fromName: string; replyTo: string; ccEmail: string; bccEmail: string }
+const DEFAULTS: AccountingSettings = { ...DEFAULT_RATES, paymentTermsDays: 30, invoicePrefix: "F-", creditPrefix: "NC-", firmAddress: "", gstNumber: "", qstNumber: "", invoiceFooter: "", legalName: "", phone: "", email: "", website: "", paymentInstructions: "", invoiceDigits: 0, defaultLang: "fr", fromName: "", replyTo: "", ccEmail: "", bccEmail: "" };
 export const settings = async (): Promise<AccountingSettings> => ({ ...DEFAULTS, ...((await getSetting<Partial<AccountingSettings>>("accounting")) ?? {}) });
 
-accountingRoutes.get("/settings", requirePermission("accounting.invoices.view", "accounting.approvals.view"), async (c) => c.json(await settings()));
+// The settings, plus what the next invoice / credit note number will look like (read from the sequences, nothing is taken).
+accountingRoutes.get("/settings", requirePermission("accounting.invoices.view", "accounting.approvals.view"), async (c) => {
+  const s = await settings();
+  return c.json({ ...s, nextInvoiceNumber: await previewNumber("invoice", s.invoicePrefix, s.invoiceDigits), nextCreditNumber: await previewNumber("credit", s.creditPrefix, s.invoiceDigits) });
+});
+const hasControl = (v: string) => [...v].some((ch) => ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127 || ch === "<" || ch === ">");
+const optEmail = z.string().trim().max(200).refine((v) => v === "" || validEmail(v), "invalid_email");
+const noControl = z.string().trim().max(100).refine((v) => !hasControl(v), "invalid_name");
+
+// Sets where the numbering goes next. Forward only (409 number_not_forward); padding and prefix never rewrite old numbers.
+accountingRoutes.post("/numbering", requirePermission("accounting.invoices.manage"), async (c) => {
+  const d = await body(c, z.object({ kind: z.enum(["invoice", "credit"]), next: z.number().int().min(1).max(999_999_999) }));
+  const r = await setNextNumber(d.kind, d.next);
+  await audit("accounting.numbering", { userId: auth(c).user.id, target: d.kind, detail: { next: d.next } });
+  const s = await settings();
+  return c.json({ ok: true, ...r, preview: await previewNumber(d.kind, d.kind === "invoice" ? s.invoicePrefix : s.creditPrefix, s.invoiceDigits) });
+});
 accountingRoutes.put("/settings", requirePermission("accounting.invoices.manage"), async (c) => {
-  const d = await body(c, z.object({ gst: z.number().min(0).max(30), qst: z.number().min(0).max(30), paymentTermsDays: z.number().int().min(0).max(365), invoicePrefix: z.string().max(10), creditPrefix: z.string().max(10).optional(), firmAddress: z.string().max(300).optional(), gstNumber: z.string().max(40).optional(), qstNumber: z.string().max(40).optional(), invoiceFooter: z.string().max(600).optional() , legalName: z.string().max(200).optional(), phone: z.string().max(60).optional(), email: z.string().max(200).optional(), website: z.string().max(200).optional(), paymentInstructions: z.string().max(2000).optional() }));
+  const d = await body(c, z.object({ gst: z.number().min(0).max(30), qst: z.number().min(0).max(30), paymentTermsDays: z.number().int().min(0).max(365), invoicePrefix: z.string().max(10), creditPrefix: z.string().max(10).optional(), firmAddress: z.string().max(300).optional(), gstNumber: z.string().max(40).optional(), qstNumber: z.string().max(40).optional(), invoiceFooter: z.string().max(600).optional() , legalName: z.string().max(200).optional(), phone: z.string().max(60).optional(), email: z.string().max(200).optional(), website: z.string().max(200).optional(), paymentInstructions: z.string().max(2000).optional(), invoiceDigits: z.number().int().min(0).max(10).optional(), defaultLang: z.enum(["fr", "en"]).optional(), fromName: noControl.optional(), replyTo: optEmail.optional(), ccEmail: optEmail.optional(), bccEmail: optEmail.optional() }));
   await setSetting("accounting", { ...(await settings()), ...d });
   await audit("accounting.settings", { userId: auth(c).user.id });
   return c.json({ ok: true });

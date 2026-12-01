@@ -4,7 +4,7 @@ import { http, loadIntegration, ServiceError, URLS } from "./services.ts";
 // is saved and switched on; callers check `mailReady()` and keep the message "pending" otherwise.
 export interface Recipient { email: string; name?: string }
 export interface Attachment { filename: string; contentType: string; base64: string }
-export interface Mail { to: Recipient[]; subject: string; html: string; text?: string; replyTo?: Recipient; from?: Recipient; attachments?: Attachment[] }
+export interface Mail { to: Recipient[]; subject: string; html: string; text?: string; replyTo?: Recipient; from?: Recipient; fromName?: string; cc?: Recipient[]; bcc?: Recipient[]; attachments?: Attachment[] }
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export const validEmail = (s: string | null | undefined): s is string => Boolean(s && EMAIL.test(s.trim()));
@@ -21,7 +21,9 @@ export async function sendMail(mail: Mail): Promise<{ sent: number; failed: { em
   const to = mail.to.filter((r) => validEmail(r.email));
   const failed = mail.to.filter((r) => !validEmail(r.email)).map((r) => ({ email: r.email, error: "invalid_address" }));
   let sent = 0;
-  const from = mail.from ?? { email: m.config.senderEmail, name: m.config.senderName || undefined };
+  const from = mail.from ?? { email: m.config.senderEmail, name: mail.fromName?.trim() || m.config.senderName || undefined };
+  const addrs = (l: Recipient[] | undefined) => (l ?? []).filter((r) => validEmail(r.email)).map((r) => ({ Email: r.email.trim(), ...(r.name ? { Name: r.name } : {}) }));
+  const cc = addrs(mail.cc), bcc = addrs(mail.bcc);
   // The API takes up to 50 messages a call.
   for (let i = 0; i < to.length; i += 50) {
     const chunk = to.slice(i, i + 50);
@@ -30,6 +32,7 @@ export async function sendMail(mail: Mail): Promise<{ sent: number; failed: { em
       headers: { "content-type": "application/json", authorization: `Basic ${Buffer.from(`${m.secrets.apiKey}:${m.secrets.secretKey}`).toString("base64")}` },
       body: JSON.stringify({ Messages: chunk.map((r) => ({
         From: { Email: from.email, ...(from.name ? { Name: from.name } : {}) }, To: [{ Email: r.email, ...(r.name ? { Name: r.name } : {}) }],
+        ...(cc.length ? { Cc: cc } : {}), ...(bcc.length ? { Bcc: bcc } : {}),
         ...(mail.replyTo ? { ReplyTo: { Email: mail.replyTo.email, ...(mail.replyTo.name ? { Name: mail.replyTo.name } : {}) } } : {}),
         Subject: mail.subject, HTMLPart: mail.html, ...(mail.text ? { TextPart: mail.text } : {}),
         ...(mail.attachments?.length ? { Attachments: mail.attachments.map((a) => ({ ContentType: a.contentType, Filename: a.filename.replace(/[^\w.\- ]+/g, "_").slice(0, 120), Base64Content: a.base64 })) } : {}),

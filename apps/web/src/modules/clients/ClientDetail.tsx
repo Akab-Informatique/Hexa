@@ -21,7 +21,7 @@ interface Contact { id: string; name: string; email: string; phone: string; titl
 interface Contract { id: string; name: string; kind: string; amount: number; hourlyRate: number | null; cycle: string; startsOn: string | null; endsOn: string | null; status: string; billingPeriod: string; supportDefault: boolean; serviceCount: number }
 interface Detail {
   id: string; name: string; legalName: string; status: "active" | "inactive" | "prospect"; parentId: string | null; parentName: string | null; classKey: string | null; classLabelFr: string | null; classLabelEn: string | null; classColor: string | null;
-  billingEmail: string; billingContactId: string | null; termsDays?: number | null; poRequired?: boolean; invoicesPaidByFirm?: boolean; autoApproveKinds?: string[]; invoiceNotes?: string;
+  billingEmail: string; billingContactId: string | null; termsDays?: number | null; poRequired?: boolean; invoicesPaidByFirm?: boolean; invoiceLang?: "fr" | "en"; autoApproveKinds?: string[]; invoiceNotes?: string;
   resource?: { id: string | null; name: string | null; email: string | null; phone: string; label: string }; contacts: Contact[]; contracts: Contract[]; children: { id: string; name: string }[];
   clientType: string; parent: { id: string; name: string } | null; relations: Relation[];
   referralSource: string; referralName: string; referralClientId: string | null; referralClientName: string | null; referralDetail: string; hourlyRate?: number | null; defaultHourlyRate?: number; [k: string]: unknown;
@@ -216,14 +216,14 @@ export default function ClientDetail() {
 function BillingTab({ c, editable, onSaved }: { c: Detail; editable: boolean; onSaved: () => Promise<unknown> }) {
   const l = useL();
   const brand = useBranding();
-  const [v, setV] = useState({ invoicesPaidByFirm: Boolean(c.invoicesPaidByFirm), billingEmail: c.billingEmail, termsDays: c.termsDays != null ? String(c.termsDays) : "", poRequired: Boolean(c.poRequired), autoApproveKinds: c.autoApproveKinds ?? [], invoiceNotes: c.invoiceNotes ?? "" });
+  const [v, setV] = useState({ invoicesPaidByFirm: Boolean(c.invoicesPaidByFirm), billingEmail: c.billingEmail, termsDays: c.termsDays != null ? String(c.termsDays) : "", poRequired: Boolean(c.poRequired), invoiceLang: (c.invoiceLang ?? "fr") as "fr" | "en", autoApproveKinds: c.autoApproveKinds ?? [], invoiceNotes: c.invoiceNotes ?? "" });
   const [msg, setMsg] = useState("");
   const [error, setError] = useState("");
   const kinds = [["contract", l("Lignes de contrat", "Contract lines")], ["time", l("Temps", "Time")], ["expense", l("Dépenses", "Expenses")], ["manual", l("Lignes manuelles", "Manual lines")]] as const;
   const save = async () => {
     setError(""); setMsg("");
     try {
-      await api(`/api/clients/${c.id}`, { method: "PATCH", body: { billingEmail: v.billingEmail, termsDays: v.termsDays === "" ? null : Number(v.termsDays), poRequired: v.poRequired, invoicesPaidByFirm: v.invoicesPaidByFirm, autoApproveKinds: v.autoApproveKinds, invoiceNotes: v.invoiceNotes } });
+      await api(`/api/clients/${c.id}`, { method: "PATCH", body: { billingEmail: v.billingEmail, termsDays: v.termsDays === "" ? null : Number(v.termsDays), poRequired: v.poRequired, invoicesPaidByFirm: v.invoicesPaidByFirm, invoiceLang: v.invoiceLang, autoApproveKinds: v.autoApproveKinds, invoiceNotes: v.invoiceNotes } });
       await onSaved(); setMsg(l("Enregistré", "Saved"));
     } catch (e) { setError(codeText(errMsg(e, "Error"), l)); }
   };
@@ -233,6 +233,7 @@ function BillingTab({ c, editable, onSaved }: { c: Detail; editable: boolean; on
         <label className="mb-4 block sm:col-span-2"><span className="label">{l("Courriel de facturation", "Billing email")}</span><input className="input" type="email" disabled={!editable} value={v.billingEmail} onChange={(e) => setV({ ...v, billingEmail: e.target.value })} />
           <span className="mt-1 block text-xs text-muted">{c.billingContactId ? l("Suit le courriel du contact de facturation.", "Follows the billing contact's email.") : l("Saisi à la main. Choisissez un contact de facturation (reçu) pour le lier.", "Typed by hand. Pick a billing contact (receipt) to link it.")}</span></label>
         <label className="mb-4 block"><span className="label">{l("Délai de paiement (jours)", "Payment terms (days)")}</span><input className="input" type="number" min="0" disabled={!editable} placeholder={l("Défaut du cabinet", "Firm default")} value={v.termsDays} onChange={(e) => setV({ ...v, termsDays: e.target.value })} /></label>
+        <label className="mb-4 block"><span className="label">{l("Langue des factures et courriels", "Invoice and email language")}</span><select className="input" disabled={!editable} value={v.invoiceLang} onChange={(e) => setV({ ...v, invoiceLang: e.target.value as "fr" | "en" })}><option value="fr">Français</option><option value="en">English</option></select></label>
         <label className="mb-4 flex items-center gap-2 pt-6 text-sm"><input type="checkbox" className="h-4 w-4 accent-[var(--brand)]" disabled={!editable} checked={v.poRequired} onChange={(e) => setV({ ...v, poRequired: e.target.checked })} />{l("Numéro de bon de commande requis", "Purchase order number required")}</label>
         <div className="mb-4 sm:col-span-2"><label className="flex items-center gap-2 text-sm"><input type="checkbox" className="h-4 w-4 accent-[var(--brand)]" disabled={!editable} checked={v.invoicesPaidByFirm} onChange={(e) => setV({ ...v, invoicesPaidByFirm: e.target.checked })} />{l(`Facture payée par ${brand.appName}`, `Invoice paid by ${brand.appName}`)}</label>
           <span className="mt-1 block text-xs text-muted">{l("Quand une facture est envoyée, une tâche (avec le PDF) est créée pour la personne ressource du client afin qu'elle la paie.", "When an invoice is sent, a task (with the PDF) is created for the client's resource person so they pay it.")}</span></div>

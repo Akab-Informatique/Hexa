@@ -5,6 +5,7 @@ import { CheckCircle2, Copy, Link2, Mail, RefreshCw, Unplug } from "lucide-react
 import { api } from "../lib/api";
 import { fmtDate, useL, useLocale } from "../lib/l";
 import { Chip, errMsg } from "../components/kit";
+import { QuickBooksParity, type QbParityStatus } from "./QuickBooksParity";
 
 const ERR: Record<string, [string, string]> = {
   mailjet_not_configured: ["Mailjet n'est pas configuré ou activé.", "Mailjet is not set up or not enabled."], mailjet_refused: ["Mailjet a refusé la clé d'API ou la clé secrète.", "Mailjet refused the API key or the secret key."],
@@ -13,6 +14,8 @@ const ERR: Record<string, [string, string]> = {
   public_url_missing: ["L'adresse publique de l'application (PUBLIC_URL) n'est pas réglée sur le serveur.", "The app's public address (PUBLIC_URL) is not set on the server."], state: ["La connexion a expiré ou n'appartient pas à cette session : recommencez.", "The sign-in expired or does not belong to this session: try again."],
   qb_reauth: ["QuickBooks demande de se reconnecter.", "QuickBooks asks to connect again."], intuit_refused: ["Intuit a refusé la connexion (vérifiez l'ID et le secret).", "Intuit refused the connection (check the ID and secret)."],
   qb_no_income_account: ["Aucun compte de revenus dans QuickBooks.", "No income account in QuickBooks."],
+  qb_docnumber_taken: ["Ce numéro de facture existe déjà dans QuickBooks pour un autre client.", "This invoice number already exists in QuickBooks for another customer."], qb_customer_not_linked: ["Ce client n'est pas lié à QuickBooks (synchronisation des clients désactivée).", "This client is not linked to QuickBooks (customer sync is off)."],
+  item_not_found: ["Article introuvable : synchronisez les articles d'abord.", "Item not found: sync the items first."],
 };
 export const codeText = (code: string, l: (a: string, b: string) => string) => (ERR[code] ? l(...ERR[code]!) : code);
 
@@ -70,7 +73,7 @@ function MicrosoftPanel() {
   );
 }
 
-interface QbStatus { configured: boolean; connected: boolean; needsReauth: boolean; environment: string; realmId: string | null; connectedAt: string | null; lastPull: string | null; autoSync: boolean; redirectUri: string | null; linkedClients: number; clients: number }
+interface QbStatus extends QbParityStatus { configured: boolean; connected: boolean; needsReauth: boolean; environment: string; realmId: string | null; connectedAt: string | null; lastPull: string | null; autoSync: boolean; redirectUri: string | null; linkedClients: number; clients: number }
 interface PlanRow { clientId: string; name: string; action: "linked" | "link" | "create"; customer: { Id: string; DisplayName: string } | null }
 
 function QuickBooksPanel() {
@@ -118,6 +121,7 @@ function QuickBooksPanel() {
                   </>)}
               </div>)}
           </section>
+          <QuickBooksParity s={s} run={run} />
           <section>
             <h3 className="mb-2 font-semibold">{l("Paiements", "Payments")}</h3>
             <p className="mb-2 text-xs text-muted">{l("Un paiement saisi dans QuickBooks sur une facture envoyée d'ici est repris ici. Les factures s'envoient à QuickBooks depuis la facture (une seconde fois = mise à jour, jamais en double).", "A payment entered in QuickBooks on an invoice sent from here is brought back here. Invoices go to QuickBooks from the invoice (a second time = an update, never doubled).")}</p>

@@ -8,7 +8,7 @@ const MS = { clientId: "ms-client-id", secret: "ms-secret", code: "MSCODE" };
 const QB = { clientId: "qb-client-id", secret: "qb-secret", code: "QBCODE", realm: "9130000000000001" };
 const MJ = { auth: "Basic " + Buffer.from("mock-key:mock-secret").toString("base64") };
 
-const state = { mails: [], seq: 1, msAccess: new Set(), msRefresh: new Set(), qbAccess: new Set(), qbRefresh: new Set(), customers: [], items: [], invoices: [], creditMemos: [], payments: [], nextId: 100, rids: new Map() };
+const state = { mails: [], seq: 1, msAccess: new Set(), msRefresh: new Set(), qbAccess: new Set(), qbRefresh: new Set(), customers: [], items: [], invoices: [], creditMemos: [], payments: [], nextId: 100, rids: new Map(), taxPct: 14.975 };
 const reset = () => {
   Object.assign(state, { mails: [], msAccess: new Set(), msRefresh: new Set(), qbAccess: new Set(), qbRefresh: new Set(), nextId: 100 });
   state.customers = [{ Id: "58", DisplayName: "Boulangerie Dupont", SyncToken: "0" }, { Id: "59", DisplayName: "Autre Client Ltée", SyncToken: "0" }];
@@ -16,6 +16,7 @@ const reset = () => {
   state.invoices = [];
   state.creditMemos = [];
   state.payments = [];
+  state.taxPct = 14.975;
 };
 reset();
 
@@ -37,6 +38,10 @@ const server = http.createServer(async (req, res) => {
   if (p === "/_mock/expire") { state.msAccess.clear(); state.qbAccess.clear(); return send(res, 200, { ok: true }); }
   if (p === "/_mock/revoke") { state.msRefresh.clear(); state.msAccess.clear(); state.qbRefresh.clear(); state.qbAccess.clear(); return send(res, 200, { ok: true }); }
   if (p === "/_mock/qbo/pay") { const b = json(); const inv = state.invoices.find((i) => i.Id === b.invoiceId); if (inv) inv.Balance = Math.max(0, Math.round((inv.Balance - Number(b.amount)) * 100) / 100); return send(res, 200, { ok: Boolean(inv), balance: inv?.Balance }); }
+  if (p === "/_mock/qbo/seed-item") { const b = json(); const it = { Id: String(state.nextId++), SyncToken: "0", Name: b.Name, Type: b.Type ?? "Service", Active: b.Active !== false, Sku: b.Sku ?? "", IncomeAccountRef: { value: "1" } }; state.items.push(it); return send(res, 200, it); }
+  if (p === "/_mock/qbo/tax") { const b = json(); state.taxPct = Number(b.pct); return send(res, 200, { ok: true }); }
+  // An invoice that exists in QuickBooks already, under a number of the portal (for another customer): the number collision test.
+  if (p === "/_mock/qbo/seed-invoice") { const b = json(); const inv = { Id: String(state.nextId++), SyncToken: "0", DocNumber: b.DocNumber, CustomerRef: { value: b.CustomerId }, TotalAmt: 10, Balance: 10, Line: [] }; state.invoices.push(inv); return send(res, 200, inv); }
   if (p === "/_mock/qbo/state") return send(res, 200, { customers: state.customers, invoices: state.invoices, items: state.items, creditMemos: state.creditMemos, payments: state.payments });
 
   // ---------------- Mailjet
@@ -48,7 +53,7 @@ const server = http.createServer(async (req, res) => {
       const badAtt = (m.Attachments ?? []).some((a) => !a.ContentType || !a.Filename || typeof a.Base64Content !== "string" || !a.Base64Content);
       const bad = badAtt || !m.From?.Email || !m.To?.[0]?.Email || !m.Subject || !(m.HTMLPart || m.TextPart);
       if (bad || String(m.To[0].Email).startsWith("reject@")) return { Status: "error", Errors: [{ ErrorMessage: bad ? "Missing field" : "Recipient rejected" }] };
-      state.mails.push({ id: state.seq++, from: m.From, to: m.To, replyTo: m.ReplyTo ?? null, subject: m.Subject, html: m.HTMLPart ?? "", text: m.TextPart ?? "",
+      state.mails.push({ id: state.seq++, from: m.From, to: m.To, replyTo: m.ReplyTo ?? null, cc: m.Cc ?? [], bcc: m.Bcc ?? [], subject: m.Subject, html: m.HTMLPart ?? "", text: m.TextPart ?? "",
         attachments: (m.Attachments ?? []).map((a) => { const buf = Buffer.from(a.Base64Content, "base64"); return { filename: a.Filename, contentType: a.ContentType, size: buf.length, head: buf.subarray(0, 5).toString("latin1") }; }) });
       return { Status: "success", To: m.To.map((t) => ({ Email: t.Email, MessageID: 1000 + state.seq })) };
     });
@@ -143,12 +148,22 @@ const server = http.createServer(async (req, res) => {
         const name = /DisplayName = '((?:[^'\\]|\\.)*)'/i.exec(sql)?.[1]?.replace(/\\'/g, "'");
         return send(res, 200, { QueryResponse: { Customer: name ? state.customers.filter((c) => c.DisplayName === name) : state.customers } });
       }
-      if (/from Item/i.test(sql)) return send(res, 200, { QueryResponse: { Item: state.items.filter((i) => /Name = 'Services'/.test(sql) ? i.Name === "Services" : true) } });
+      if (/from Item/i.test(sql)) { const nm = /Name = '((?:[^'\\]|\\.)*)'/i.exec(sql)?.[1]?.replace(/\\'/g, "'"); return send(res, 200, { QueryResponse: { Item: state.items.filter((i) => (nm ? i.Name === nm : true)).map((i) => ({ Id: i.Id, Name: i.Name, Type: i.Type ?? "Service", Active: i.Active !== false, Sku: i.Sku ?? "" })) } }); }
       if (/from Invoice/i.test(sql)) { const dn = /DocNumber = '((?:[^'\\]|\\.)*)'/i.exec(sql)?.[1]?.replace(/\\'/g, "'"); return send(res, 200, { QueryResponse: { Invoice: state.invoices.filter((i) => i.DocNumber === dn) } }); }
       if (/from CreditMemo/i.test(sql)) { const dn = /DocNumber = '((?:[^'\\]|\\.)*)'/i.exec(sql)?.[1]?.replace(/\\'/g, "'"); return send(res, 200, { QueryResponse: { CreditMemo: state.creditMemos.filter((i) => i.DocNumber === dn) } }); }
-      if (/from TaxCode/i.test(sql)) return send(res, 200, { QueryResponse: { TaxCode: [{ Id: "5", Name: "GST/QST QC - 9.975", Active: true }] } });
+      if (/from TaxCode/i.test(sql)) return send(res, 200, { QueryResponse: { TaxCode: [{ Id: "5", Name: "GST/QST QC - 9.975", Active: true, Taxable: true }, { Id: "6", Name: "Exempt", Active: true, Taxable: false }, { Id: "7", Name: "TPS-TVQ Repas 50%", Active: true, Taxable: true }] } });
       if (/from Account/i.test(sql)) return send(res, 200, { QueryResponse: { Account: [{ Id: "1", Name: "Services", AccountType: "Income" }] } });
       return send(res, 200, { QueryResponse: {} });
+    }
+    const custOne = /^\/customer\/(.+)$/.exec(path);
+    if (custOne && req.method === "GET") { const x = state.customers.find((i) => i.Id === custOne[1]); return x ? send(res, 200, { Customer: x }) : fault(res, 400, "610", "Object Not Found"); }
+    if (path === "/customer" && req.method === "POST" && json().Id) {
+      const b = json();
+      const cur = state.customers.find((i) => i.Id === b.Id);
+      if (!cur) return fault(res, 400, "610", "Object Not Found");
+      if (b.SyncToken !== cur.SyncToken) return fault(res, 400, "5010", "Stale Object Error");
+      Object.assign(cur, b, { SyncToken: String(Number(cur.SyncToken) + 1) });
+      return send(res, 200, { Customer: cur });
     }
     if (path === "/customer" && req.method === "POST") {
       const b = json();
@@ -170,7 +185,12 @@ const server = http.createServer(async (req, res) => {
       }
       if (!b.CustomerRef?.value || !state.customers.some((c) => c.Id === b.CustomerRef.value)) return fault(res, 400, "2500", "Invalid Reference Id", "CustomerRef");
       if (!Array.isArray(b.Line) || !b.Line.length || b.Line.some((l) => !l.SalesItemLineDetail?.ItemRef?.value)) return fault(res, 400, "2020", "Line with ItemRef required");
-      const total = Math.round(b.Line.reduce((a, l) => a + Number(l.Amount), 0) * 100) / 100;
+      const sub = Math.round(b.Line.reduce((a, l) => a + Number(l.Amount), 0) * 100) / 100;
+      // Like QuickBooks with a tax code on the lines (TaxExcluded): the lines with the GST/QST code (5) are taxed; the exempt code (6) is not.
+      const tax = b.GlobalTaxCalculation === "TaxExcluded" ? Math.round(b.Line.filter((l) => l.SalesItemLineDetail?.TaxCodeRef?.value === "5").reduce((a, l) => a + Number(l.Amount) * state.taxPct / 100, 0) * 100) / 100 : null;
+      const total = Math.round((sub + (tax ?? 0)) * 100) / 100;
+      if (tax !== null) b.TxnTaxDetail = { TotalTax: tax };
+      if (!b.Id && b.DocNumber && state.invoices.some((i) => i.DocNumber === b.DocNumber)) return fault(res, 400, "6140", "Duplicate Document Number Error", "You must specify a different number.");
       if (b.Id) {
         const cur = state.invoices.find((i) => i.Id === b.Id);
         if (!cur) return fault(res, 400, "610", "Object Not Found");
@@ -231,6 +251,20 @@ const server = http.createServer(async (req, res) => {
         return send(res, 200, { Payment: cur });
       }
       if (!b.CustomerRef?.value || !Array.isArray(b.Line) || !b.Line.length) return fault(res, 400, "2020", "CustomerRef and Line required");
+      // A real payment (TotalAmt > 0) on invoices only: their balances drop by the paid amount.
+      if (Number(b.TotalAmt) > 0) {
+        const paid = [];
+        for (const l of b.Line) {
+          const inv = state.invoices.find((i) => i.Id === l.LinkedTxn?.find((t) => t.TxnType === "Invoice")?.TxnId);
+          if (!inv) return fault(res, 400, "2500", "Invalid Reference Id", "LinkedTxn");
+          if (Number(l.Amount) > inv.Balance + 0.001) return fault(res, 400, "6000", "Business Validation Error", "Amount exceeds balance");
+          paid.push({ inv, amount: Number(l.Amount) });
+        }
+        for (const k of paid) k.inv.Balance = Math.round((k.inv.Balance - k.amount) * 100) / 100;
+        const pay = { Id: String(state.nextId++), SyncToken: "0", ...b };
+        state.payments.push(pay);
+        return send(res, 200, { Payment: pay });
+      }
       const links = [];
       for (const l of b.Line) {
         const inv = state.invoices.find((i) => i.Id === l.LinkedTxn?.find((t) => t.TxnType === "Invoice")?.TxnId);

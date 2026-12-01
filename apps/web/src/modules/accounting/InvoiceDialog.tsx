@@ -21,7 +21,7 @@ interface Detail {
   id: string; number: string; clientId: string; clientName: string; status: "draft" | "sent" | "paid" | "void"; view: string; issueDate: string; dueDate: string; sentAt: string | null; total: number; subtotal: number; gst: number; qst: number;
   notes: string; poNumber: string; emailedAt: string | null; paid: number; balance: number; lines: Line[]; payments: Pay[]; rates: { gst: number; qst: number };
   address: string; city: string; province: string; postalCode: string; billingEmail: string; clientEmail: string;
-  quickbooksId: string | null; quickbooksError: string; firmPayTaskId: string | null; recipient: { name: string; email: string | null; contactName: string | null };
+  quickbooksId: string | null; quickbooksError: string; quickbooksTaxTotal?: string | null; quickbooksTaxMismatch?: boolean; firmPayTaskId: string | null; recipient: { name: string; email: string | null; contactName: string | null };
 }
 
 export const viewTone = (v: string) => (v === "paid" ? "ok" : v === "overdue" ? "danger" : v === "partial" || v === "open" ? "warn" : "off") as "ok" | "warn" | "danger" | "off";
@@ -185,6 +185,7 @@ export function InvoiceDialog({ id, onClose, onChanged, onStatement }: { id: str
           {d && manage && d.status === "draft" && <button className="btn btn-primary" onClick={() => setPreview(true)}>{l("Envoyer (finaliser)", "Send (finalize)")}</button>}</div>
       </div>
       {d?.firmPayTaskId && <p className="mt-3 text-xs text-muted">{l("Tâche de paiement créée", "Payment task created")} → <Link className="text-[var(--brand)] underline" to={`/tasks?open=${d.firmPayTaskId}`} onClick={onClose}>{l("Ouvrir la tâche", "Open the task")}</Link></p>}
+      {d?.quickbooksTaxMismatch && <p className="mt-3 text-xs text-warn" role="alert">⚠ {l("Taxes différentes dans QuickBooks", "Tax differs in QuickBooks")}{d.quickbooksTaxTotal != null ? ` (${Number(d.quickbooksTaxTotal).toFixed(2)} $)` : ""}</p>}
       {d?.quickbooksError && <p className="mt-3 text-xs text-warn">QuickBooks : {d.quickbooksError}</p>}
       {credit && d && <CreditNoteDialog id={null} prefill={{ clientId: d.clientId, invoiceId: d.id, lines: d.lines.map((r) => ({ description: r.description, quantity: r.quantity, unitPrice: r.unitPrice, taxable: r.taxable })) }} onClose={() => setCredit(false)} onChanged={async () => { await refreshAll(); }} />}
       {task && <TaskDialog taskId={task} onClose={() => { setTask(null); void detail.refetch(); }} />}
@@ -202,14 +203,14 @@ function NoContact({ clientId }: { clientId: string }) {
 /** Emails the invoice (or a reminder) with its PDF attached; the recipient is always the client's billing contact. */
 function SendDialog({ kind, invoiceId, number, clientId, recipient, onClose, onSent }: { kind: "sent" | "reminder"; invoiceId: string; number: string; clientId: string; recipient: Detail["recipient"]; onClose: () => void; onSent: () => Promise<unknown> }) {
   const l = useL();
-  const [lang, setLang] = useState<"fr" | "en">(l("fr", "en") as "fr" | "en");
+  const [lang, setLang] = useState<"" | "fr" | "en">(""); // "" = the client's own invoice language
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
   const [noContact, setNoContact] = useState(!recipient.email);
   const [busy, setBusy] = useState(false);
   const go = async () => {
     setBusy(true); setError("");
-    try { await api(`/api/accounting/invoices/${invoiceId}/${kind === "sent" ? "email" : "reminder"}`, { body: { lang, ...(kind === "sent" && note ? { note } : {}) } }); await onSent(); onClose(); }
+    try { await api(`/api/accounting/invoices/${invoiceId}/${kind === "sent" ? "email" : "reminder"}`, { body: { ...(lang ? { lang } : {}), ...(kind === "sent" && note ? { note } : {}) } }); await onSent(); onClose(); }
     catch (e) { const c = errMsg(e, "Error"); if (c === "no_billing_contact") setNoContact(true); else setError(c === "nothing_due" ? l("Cette facture n'est pas en retard.", "This invoice is not late.") : codeText(c, l) === c ? igCode(c, l) : codeText(c, l)); }
     finally { setBusy(false); }
   };
@@ -217,7 +218,7 @@ function SendDialog({ kind, invoiceId, number, clientId, recipient, onClose, onS
     <Modal title={kind === "sent" ? `${l("Envoyer la facture", "Email invoice")} ${number}` : `${l("Rappel de paiement", "Payment reminder")} · ${number}`} onClose={onClose} wide>
       <div className="mb-4"><PdfFrame url={invoicePdfUrl(invoiceId)} title={number} height="45vh" /></div>
       <div className="mb-4"><span className="label">{l("Destinataire", "Recipient")}</span>{noContact || !recipient.email ? <NoContact clientId={clientId} /> : <div className="py-1 text-sm">{recipient.contactName ? `${recipient.contactName} · ` : ""}{recipient.email}</div>}</div>
-      <label className="mb-4 block"><span className="label">{l("Langue du message", "Message language")}</span><select className="input" value={lang} onChange={(e) => setLang(e.target.value as "fr" | "en")}><option value="fr">Français</option><option value="en">English</option></select></label>
+      <label className="mb-4 block"><span className="label">{l("Langue du message", "Message language")}</span><select className="input" value={lang} onChange={(e) => setLang(e.target.value as "" | "fr" | "en")}><option value="">{l("Langue du client", "Client's language")}</option><option value="fr">Français</option><option value="en">English</option></select></label>
       {kind === "sent" && <label className="mb-4 block"><span className="label">{l("Mot personnel (option)", "Personal note (optional)")}</span><textarea className="input" rows={3} value={note} onChange={(e) => setNote(e.target.value)} /></label>}
       <p className="mb-3 text-xs text-muted">{l("Le message contient le détail de la facture (échéance, solde) et le PDF est joint.", "The message holds the invoice's details (due date, balance) and the PDF is attached.")}</p>
       {error && <p role="alert" className="mb-3 text-sm text-danger">{error}</p>}

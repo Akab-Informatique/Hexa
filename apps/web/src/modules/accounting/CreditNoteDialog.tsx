@@ -13,7 +13,7 @@ import { PdfFrame, creditPdfUrl } from "./PdfPreview";
 interface Line { description: string; quantity: number | string; unitPrice: number | string; taxable: boolean; amount?: number }
 interface Detail {
   id: string; number: string; clientId: string; clientName: string; invoiceId: string | null; invoiceNumber: string | null; status: "draft" | "issued" | "void"; issueDate: string; reason: string; notes: string;
-  total: number; subtotal: number; gst: number; qst: number; emailedAt: string | null; quickbooksId: string | null; quickbooksError: string; lines: Line[]; rates: { gst: number; qst: number };
+  total: number; subtotal: number; gst: number; qst: number; emailedAt: string | null; quickbooksId: string | null; quickbooksError: string; quickbooksTaxTotal?: string | null; quickbooksTaxMismatch?: boolean; lines: Line[]; rates: { gst: number; qst: number };
   recipient: { name: string; email: string | null; contactName: string | null };
 }
 interface OpenInv { id: string; number: string; balance: number; total: number }
@@ -98,7 +98,7 @@ export function CreditNoteDialog({ id, prefill, onClose, onChanged }: { id: stri
     setError(""); setInfo(""); setBusy(true);
     try {
       if (id) await api(`/api/accounting/credit-notes/${id}`, { method: "PUT", body: payload() });
-      const r = await api<{ quickbooks: string; emailed?: { to?: string; error?: string } }>(`/api/accounting/credit-notes/${id}/action`, { body: { action: "issue", email: emailOnIssue, lang: l("fr", "en") } });
+      const r = await api<{ quickbooks: string; emailed?: { to?: string; error?: string } }>(`/api/accounting/credit-notes/${id}/action`, { body: { action: "issue", email: emailOnIssue } });
       const parts = [r.quickbooks === "synced" ? l("QuickBooks : synchronisée.", "QuickBooks: synced.") : r.quickbooks === "error" ? l("QuickBooks : à réessayer.", "QuickBooks: to retry.") : ""];
       if (r.emailed) parts.push(r.emailed.to ? l(`Courriel envoyé à ${r.emailed.to}.`, `Email sent to ${r.emailed.to}.`) : l(`Courriel non envoyé : ${codeText(String(r.emailed.error), "", l)}`, `Email not sent: ${codeText(String(r.emailed.error), "", l)}`));
       setInfo(parts.filter(Boolean).join(" ")); setIssuing(false); await refresh();
@@ -116,7 +116,7 @@ export function CreditNoteDialog({ id, prefill, onClose, onChanged }: { id: stri
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch { setError(l("Le PDF n'a pas pu être téléchargé.", "The PDF could not be downloaded.")); }
   };
-  const sendEmail = () => run(async () => { const r = await api<{ to: string }>(`/api/accounting/credit-notes/${id}/email`, { body: { lang: l("fr", "en") } }); setEmailing(false); setInfo(l(`Courriel envoyé à ${r.to}.`, `Email sent to ${r.to}.`)); });
+  const sendEmail = () => run(async () => { const r = await api<{ to: string }>(`/api/accounting/credit-notes/${id}/email`, { body: {} }); setEmailing(false); setInfo(l(`Courriel envoyé à ${r.to}.`, `Email sent to ${r.to}.`)); });
   const noContact = d?.status === "issued" && !d.recipient.email;
 
   return (
@@ -157,6 +157,7 @@ export function CreditNoteDialog({ id, prefill, onClose, onChanged }: { id: stri
             <tbody>{d.lines.map((r, i) => <tr key={i}><td>{r.description}</td><td className="text-right">{r.quantity}</td><td className="text-right">{money(Number(r.unitPrice), loc)}</td><td className="text-right">{money(r.amount, loc)}</td></tr>)}</tbody></table>
           <Totals calc={{ subtotal: d.subtotal, gst: d.gst, qst: d.qst, total: d.total }} rates={rates} />
           {d.notes && <p className="mt-3 whitespace-pre-wrap text-xs text-muted">{d.notes}</p>}
+          {d.quickbooksTaxMismatch && <p className="mt-3 text-xs text-warn" role="alert">⚠ {l("Taxes différentes dans QuickBooks", "Tax differs in QuickBooks")}{d.quickbooksTaxTotal != null ? ` (${Number(d.quickbooksTaxTotal).toFixed(2)} $)` : ""}</p>}
           {d.quickbooksError && <p className="mt-3 text-xs text-warn">QuickBooks : {d.quickbooksError}</p>}
         </div>
       )}

@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { settings as accountingSettings } from "./accounting.ts";
 import type { Context } from "hono";
 import { z } from "zod";
 import { chargesFor, monthlyEquivalentCents } from "@hexa/shared/contractCharges";
@@ -44,7 +45,7 @@ const ClientInput = z.object({
 });
 const BillingInput = z.object({
   billingEmail: z.string().max(200).optional(), termsDays: z.number().int().min(0).max(365).nullable().optional(), poRequired: z.boolean().optional(),
-  autoApproveKinds: z.array(z.enum(["time", "expense", "contract", "manual"])).max(4).optional(), invoiceNotes: z.string().max(2000).optional(), invoicesPaidByFirm: z.boolean().optional(),
+  autoApproveKinds: z.array(z.enum(["time", "expense", "contract", "manual"])).max(4).optional(), invoiceNotes: z.string().max(2000).optional(), invoicesPaidByFirm: z.boolean().optional(), invoiceLang: z.enum(["fr", "en"]).optional(),
 });
 const COLS: Record<string, string> = {
   name: "name", legalName: "legal_name", parentId: "parent_id", clientType: "client_type", referralSource: "referral_source", referralName: "referral_name", referralClientId: "referral_client_id", referralDetail: "referral_detail", status: "status", businessNumber: "business_number", fiscalYearEnd: "fiscal_year_end",
@@ -52,7 +53,7 @@ const COLS: Record<string, string> = {
   identificationNumber: "identification_number", neq: "neq", ccq: "ccq", rbq: "rbq", taxFrequency: "tax_frequency", taxDate: "tax_date",
   dasFrequency: "das_frequency", dasDate: "das_date", software: "software", hourlyRate: "hourly_rate",
 };
-const BCOLS: Record<string, string> = { billingEmail: "billing_email", termsDays: "terms_days", poRequired: "po_required", autoApproveKinds: "auto_approve_kinds", invoiceNotes: "invoice_notes", invoicesPaidByFirm: "invoices_paid_by_firm" };
+const BCOLS: Record<string, string> = { billingEmail: "billing_email", termsDays: "terms_days", poRequired: "po_required", autoApproveKinds: "auto_approve_kinds", invoiceNotes: "invoice_notes", invoicesPaidByFirm: "invoices_paid_by_firm", invoiceLang: "invoice_lang" };
 
 // ------------------------------------------------------------------ Static lookups (before /:id)
 clientRoutes.get("/classes", requirePermission("clients.view"), async (c) => c.json(camelRows(await pool.query("select * from client_classes order by position, key"))));
@@ -118,6 +119,8 @@ clientRoutes.post("/", requirePermission("clients.edit"), async (c) => {
   if (d.contactName?.trim()) {
     await pool.query("insert into client_contacts (client_id, name, email, phone, is_primary) values ($1, $2, $3, $4, true)", [r.rows[0].id, d.contactName.trim(), d.email ?? "", d.phone ?? ""]);
   }
+  // New clients take the firm's default invoice language.
+  if ((await accountingSettings()).defaultLang === "en") await pool.query("update clients set invoice_lang = 'en' where id = $1", [r.rows[0].id]);
   autoTasksSoon(r.rows[0].id);
   await audit("client.created", { userId: auth(c).user.id, target: d.name });
   return c.json({ id: r.rows[0].id }, 201);
@@ -522,7 +525,7 @@ clientRoutes.delete("/relations/:rid", requirePermission("clients.edit"), async 
   return c.json({ ok: true });
 });
 
-const BILLING_FIELDS_CLIENT = ["hourlyRate", "billingEmail", "termsDays", "poRequired", "autoApproveKinds", "invoiceNotes", "invoicesPaidByFirm"];
+const BILLING_FIELDS_CLIENT = ["hourlyRate", "billingEmail", "termsDays", "poRequired", "autoApproveKinds", "invoiceNotes", "invoicesPaidByFirm", "invoiceLang"];
 
 /** The contact whose address is used for invoices: their email becomes the client's billing email and follows later edits. */
 clientRoutes.put("/:id/billing-contact", requirePermission("clients.billing.manage"), async (c) => {

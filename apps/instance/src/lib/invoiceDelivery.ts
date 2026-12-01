@@ -4,7 +4,11 @@ import { audit } from "../auth/access.ts";
 import * as license from "../license.ts";
 import { billingRecipient } from "./billingContact.ts";
 import { creditNotePdf, invoicePdf } from "./documentPdf.ts";
-import { creditNoteMail, invoiceMail, mailReady, sendMail } from "./mail.ts";
+import { mailReady, sendMail } from "./mail.ts";
+import { creditVars, invoiceVars } from "./emailTemplateCore.ts";
+import { renderSaved } from "./emailTemplates.ts";
+import { clientLang, senderOptions } from "./mailSender.ts";
+import { settings } from "../routes/accounting.ts";
 import { ServiceError } from "./services.ts";
 
 // Emailing an invoice or a credit note: always to the client's billing contact (never a typed address), with the PDF attached.
@@ -32,9 +36,10 @@ export async function emailInvoice(id: string, o: { lang?: "fr" | "en"; note?: s
   const addr = await requireRecipient(row.client_id);
   if (!(await mailReady())) throw new ServiceError(409, "mailjet_not_configured");
   const balance = roundCents(Number(row.total) - Number(row.paid_cents) / 100);
-  const pdf = await invoicePdf(id);
-  const m = invoiceMail({ firm: firm(), number: row.number, client: addr.name, total: Number(row.total), balance, issueDate: row.issue_date, dueDate: row.due_date, poNumber: row.po_number, daysLate: 0, note: o.note }, o.lang ?? "fr", "sent");
-  const r = await sendMail({ to: [{ email: addr.email, name: addr.contactName ?? addr.name }], ...m, attachments: [{ filename: pdf.filename, contentType: "application/pdf", base64: pdf.buffer.toString("base64") }] });
+  const lang = o.lang ?? await clientLang(row.client_id);
+  const pdf = await invoicePdf(id, false, lang);
+  const m = await renderSaved("invoiceSent", lang, invoiceVars({ firm: firm(), name: addr.contactName ?? addr.name, company: addr.name, number: row.number, total: Number(row.total), balance, issueDate: row.issue_date, dueDate: row.due_date, poNumber: row.po_number, daysLate: 0, paymentInstructions: (await settings()).paymentInstructions, note: o.note }, lang));
+  const r = await sendMail({ to: [{ email: addr.email, name: addr.contactName ?? addr.name }], ...(await senderOptions()), subject: m.subject, html: m.html, text: m.text, attachments: [{ filename: pdf.filename, contentType: "application/pdf", base64: pdf.buffer.toString("base64") }] });
   if (!r.sent) throw new ServiceError(502, "mail_failed", r.failed[0]?.error);
   await pool.query("update invoices set emailed_at = now() where id = $1", [id]);
   await audit("invoice.emailed", { userId: o.userId, target: row.number, detail: { to: addr.email, pdf: true } });
@@ -47,9 +52,10 @@ export async function emailCreditNote(id: string, o: { lang?: "fr" | "en"; note?
   if (row.status !== "issued") throw new ServiceError(409, "credit_note_not_issued");
   const addr = await requireRecipient(row.client_id);
   if (!(await mailReady())) throw new ServiceError(409, "mailjet_not_configured");
-  const pdf = await creditNotePdf(id);
-  const m = creditNoteMail({ firm: firm(), number: row.number, client: addr.name, total: Number(row.total), issueDate: row.issue_date, invoiceNumber: row.invoice_number, reason: row.reason, note: o.note }, o.lang ?? "fr");
-  const r = await sendMail({ to: [{ email: addr.email, name: addr.contactName ?? addr.name }], ...m, attachments: [{ filename: pdf.filename, contentType: "application/pdf", base64: pdf.buffer.toString("base64") }] });
+  const lang = o.lang ?? await clientLang(row.client_id);
+  const pdf = await creditNotePdf(id, false, lang);
+  const m = await renderSaved("creditNoteSent", lang, creditVars({ firm: firm(), name: addr.contactName ?? addr.name, company: addr.name, number: row.number, total: Number(row.total), issueDate: row.issue_date, invoiceNumber: row.invoice_number, reason: row.reason, note: o.note }, lang));
+  const r = await sendMail({ to: [{ email: addr.email, name: addr.contactName ?? addr.name }], ...(await senderOptions()), subject: m.subject, html: m.html, text: m.text, attachments: [{ filename: pdf.filename, contentType: "application/pdf", base64: pdf.buffer.toString("base64") }] });
   if (!r.sent) throw new ServiceError(502, "mail_failed", r.failed[0]?.error);
   await pool.query("update credit_notes set emailed_at = now() where id = $1", [id]);
   await audit("credit_note.emailed", { userId: o.userId, target: row.number, detail: { to: addr.email } });
