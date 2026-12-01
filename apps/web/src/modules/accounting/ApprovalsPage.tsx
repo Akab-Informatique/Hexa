@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, FileText, Pencil, Plus, RefreshCw, RotateCcw, X } from "lucide-react";
 import { api } from "../../lib/api";
@@ -40,7 +40,7 @@ export default function ApprovalsPage() {
   const [sel, setSel] = useState<string[]>([]);
   const [opened, setOpened] = useState<string[]>(readOpen);
   const [adding, setAdding] = useState(false);
-  const [invoicing, setInvoicing] = useState(false);
+  const [invoicing, setInvoicing] = useState<null | "send" | "draft">(null);
   const [task, setTask] = useState<string | null>(null);
   const [msg, setMsg] = useState("");
   const [error, setError] = useState("");
@@ -67,7 +67,7 @@ export default function ApprovalsPage() {
   const selTotal = rows.filter((r) => sel.includes(r.id)).reduce((a, r) => a + tot(r), 0);
   const fields: FieldDef[] = [{ name: "clientId", label: ["Client", "Client"], type: "client", required: true }, { name: "description", label: ["Description", "Description"], required: true, span: 2 }, { name: "quantity", label: ["Quantité", "Quantity"], type: "number", step: "0.01", required: true }, { name: "unitPrice", label: ["Prix unitaire", "Unit price"], type: "number", step: "0.01", required: true }, { name: "workDate", label: ["Date du travail", "Work date"], type: "date" }];
   const periodLabel = f.period === "custom" ? `${fmtDate(from, loc)} → ${fmtDate(to, loc)}` : f.period === "day" ? fmtDate(from, loc) : f.period === "week" ? `${fmtDate(from, loc)} → ${fmtDate(to, loc)}` : new Date(`${from}T12:00:00`).toLocaleDateString(loc, { month: "long", year: "numeric" });
-  const tabs = (["pending", "approved", "excluded", "invoiced"] as const).map((k) => ({ key: k, label: `${{ pending: l("À approuver", "To approve"), approved: l("Approuvé", "Approved"), excluded: l("Mis de côté", "Set aside"), invoiced: l("Facturé", "Invoiced") }[k]} (${sum.data?.[k].count ?? 0})` }));
+  const tabs = (["pending", "approved", "excluded", "invoiced"] as const).map((k) => ({ key: k, label: `${{ pending: l("À approuver", "To approve"), approved: l("À facturer", "To invoice"), excluded: l("Mis de côté", "Set aside"), invoiced: l("Facturé", "Invoiced") }[k]} (${sum.data?.[k].count ?? 0})` }));
 
   return (
     <>
@@ -75,7 +75,7 @@ export default function ApprovalsPage() {
         actions={<div className="flex flex-wrap gap-2">
           {manage && <button className="btn" onClick={() => void run(async () => { const r = await api<{ created: number }>("/api/clients/contracts/refresh-billing", { method: "POST" }); setMsg(l(`${r.created} ligne(s) de contrat ajoutée(s).`, `${r.created} contract line(s) added.`)); })}><RefreshCw size={15} />{l("Rafraîchir", "Refresh")}</button>}
           {manage && <button className="btn" onClick={() => setAdding(true)}><Plus size={15} />{l("Ligne manuelle", "Manual line")}</button>}
-          {can("accounting.invoices.edit", "accounting.invoices.manage") && <button className="btn btn-primary" onClick={() => setInvoicing(true)}><FileText size={15} />{l("Facturer le travail approuvé", "Invoice approved work")}</button>}</div>} />
+          {f.tab === "approved" && can("accounting.invoices.edit", "accounting.invoices.manage") && <><button className="btn" onClick={() => setInvoicing("draft")}>{l("Créer en brouillon seulement", "Create drafts only")}</button><button className="btn btn-primary" onClick={() => setInvoicing("send")}><FileText size={15} />{l("Facturer et envoyer", "Invoice and send")}</button></>}</div>} />
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <Tabs tabs={[{ key: "day", label: l("Jour", "Day") }, { key: "week", label: l("Semaine", "Week") }, { key: "month", label: l("Mois", "Month") }, { key: "custom", label: l("Personnalisé", "Custom") }]} value={f.period} onChange={(p) => f.set({ period: p, at: f.period === "custom" ? todayISO() : null, from: null, to: null })} />
@@ -114,13 +114,14 @@ export default function ApprovalsPage() {
                   <div key={key} className="ml-4 border-l border-white/10 pl-3">
                     {k.id && <button className="flex w-full items-center gap-2 py-1.5 text-left text-sm text-muted" onClick={() => toggle(key)}>{kopen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}{k.name}<span className="ml-auto text-xs">{k.items.length} · {money(k.items.reduce((a, i) => a + tot(i), 0), loc)}</span></button>}
                     {kopen && (
-                      <table className="grid"><thead><tr>{manage && f.tab !== "invoiced" && <th style={{ width: 32 }} />}<th>{l("Date", "Date")}</th><th>{l("Description", "Description")}</th><th>{l("Qté", "Qty")}</th><th>{l("Prix unitaire", "Unit price")}</th><th>{l("Montant", "Amount")}</th><th /></tr></thead>
+                      <table className="grid"><thead><tr>{manage && f.tab !== "invoiced" && <th style={{ width: 32 }} />}<th>{l("Date", "Date")}</th><th>{l("Description", "Description")}</th><th>{l("Employé", "Employee")}</th><th>{l("Qté", "Qty")}</th><th>{l("Prix unitaire", "Unit price")}</th><th>{l("Montant", "Amount")}</th><th /></tr></thead>
                         <tbody>{k.items.map((i) => {
                           const editable = manage && f.tab !== "invoiced";
                           return (
                             <tr key={i.id}>{manage && f.tab !== "invoiced" && <td><input type="checkbox" className="h-4 w-4 accent-[var(--brand)]" checked={sel.includes(i.id)} onChange={(e) => pick([i.id], e.target.checked)} aria-label="select" /></td>}
                               <td className="whitespace-nowrap text-muted">{fmtDate(i.workDate, loc)}</td>
                               <td>{i.taskId && !editable ? <button className="text-left hover:underline" onClick={() => setTask(i.taskId!)}>{i.description}</button> : <EditCell value={i.description} editable={editable} onSave={(v) => patch(i.id, { description: v })} />} {i.taskId && <TaskLink id={i.taskId} title={i.taskTitle} onOpen={setTask} />} <Chip>{i.source}</Chip>{i.excludedReason && i.status === "excluded" && <> <Chip tone="warn">{i.excludedReason === "billed" ? l("Déjà facturé", "Already invoiced") : l("Mis de côté", "Set aside")}</Chip></>}</td>
+                              <td className="whitespace-nowrap text-xs text-muted">{i.createdByName || "—"}</td>
                               <td><EditCell value={String(i.quantity)} number editable={editable} onSave={(v) => patch(i.id, { quantity: Number(v) })} /></td>
                               <td><EditCell value={String(i.unitPrice)} number format={(v) => money(Number(v), loc)} editable={editable} onSave={(v) => patch(i.id, { unitPrice: Number(v) })} /></td>
                               <td>{money(tot(i), loc)}</td>
@@ -136,7 +137,7 @@ export default function ApprovalsPage() {
 
       {adding && <FormDialog title={l("Ligne à facturer", "Line to bill")} fields={fields} initial={{ quantity: 1, unitPrice: 0, workDate: from <= todayISO() && todayISO() <= to ? todayISO() : from }} onSubmit={async (v) => { await api("/api/accounting/billing-items", { body: { clientId: v.clientId, description: v.description, quantity: Number(v.quantity), unitPrice: Number(v.unitPrice), workDate: v.workDate || null } }); await refresh(); }} onClose={() => setAdding(false)} />}
       {task && <TaskDialog taskId={task} onClose={() => { setTask(null); void refresh(); }} />}
-      {invoicing && <ItemsToInvoice from={from} to={to} onClose={() => setInvoicing(false)} onDone={refresh} />}
+      {invoicing && <ItemsToInvoice mode={invoicing} from={from} to={to} onClose={() => setInvoicing(null)} onDone={refresh} />}
     </>
   );
 }
@@ -159,37 +160,70 @@ function EditCell({ value, editable, number, format, onSave }: { value: string; 
   );
 }
 
-interface Prev { clientId: string; name: string; count: number; subtotal: number; gst: number; qst: number; total: number; dueDate: string; poRequired: boolean; defaultNotes: string }
-/** Draft invoices from the approved lines of the time frame: one per client, with date, due day, PO number and notes. */
-function ItemsToInvoice({ from, to, onClose, onDone }: { from: string; to: string; onClose: () => void; onDone: () => Promise<unknown> }) {
+interface Prev { clientId: string; name: string; count: number; subtotal: number; gst: number; qst: number; total: number; dueDate: string; poRequired: boolean; defaultNotes: string; deliver: null | "no_billing_contact" | "mailjet_not_configured"; recipient: string | null }
+interface Res { clientId: string; name: string; invoiceId: string; number: string; status: "sent" | "created"; to?: string; reason?: string; quickbooks?: "synced" | "off" | "error" }
+interface Skip { clientId: string; name: string; reason: string }
+/** Invoices from the approved lines of the time frame: one per client; "send" also finalizes, emails the PDF to the billing contact and syncs QuickBooks. */
+function ItemsToInvoice({ mode, from, to, onClose, onDone }: { mode: "send" | "draft"; from: string; to: string; onClose: () => void; onDone: () => Promise<unknown> }) {
   const l = useL();
   const loc = useLocale();
   const nav = useNavigate();
-  const q = useQuery({ queryKey: ["invoice-preview", from, to], queryFn: () => api<{ clients: Prev[]; skipped: { clientId: string; name: string; reason: string }[] }>("/api/accounting/invoices/from-items", { body: { from, to, preview: true } }) });
+  const lang = l("fr", "en") as "fr" | "en";
+  const send = mode === "send";
+  const q = useQuery({ queryKey: ["invoice-preview", from, to], queryFn: () => api<{ clients: Prev[]; skipped: Skip[] }>("/api/accounting/invoices/from-items", { body: { from, to, preview: true } }) });
   const [o, setO] = useState<Record<string, { issueDate?: string; dueDate?: string; poNumber?: string; notes?: string }>>({});
+  const [unchecked, setUnchecked] = useState<string[]>([]);
   const [error, setError] = useState("");
-  const [skipped, setSkipped] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState<null | { created: string[]; skipped: Skip[]; results: Res[] }>(null);
   const set = (id: string, p: object) => setO({ ...o, [id]: { ...o[id], ...p } });
-  const rows = (q.data?.clients ?? []).concat();
-  const blocked = (q.data?.skipped ?? []).map((s) => s.clientId);
-  const all = [...rows, ...(q.data?.skipped ?? []).map((s) => ({ clientId: s.clientId, name: s.name, count: 0, subtotal: 0, gst: 0, qst: 0, total: 0, dueDate: "", poRequired: true, defaultNotes: "" }))];
+  const rows = q.data?.clients ?? [];
+  const blockedRow = (c: Prev) => send && c.deliver !== null;
+  const isOn = (c: Prev) => !blockedRow(c) && !unchecked.includes(c.clientId);
+  const checked = rows.filter(isOn);
+  const toggleAll = (on: boolean) => setUnchecked(on ? [] : rows.map((c) => c.clientId));
+  const reasonText = (r: string, id: string) => r === "po_required" ? l("Numéro de bon de commande requis", "PO number required") : r === "no_billing_contact" ? <>{l("Aucune personne ressource pour la facturation", "No billing contact")} · <ContactsLink id={id} /></> : r === "mailjet_not_configured" ? l("Mailjet n'est pas configuré", "Mailjet is not configured") : r === "mail_failed" ? l("Le courriel n'a pas pu être envoyé", "The email could not be sent") : r;
   const create = async () => {
-    setError("");
+    setError(""); setBusy(true);
     try {
-      const r = await api<{ created: string[]; skipped: { name: string }[] }>("/api/accounting/invoices/from-items", { body: { from, to, clients: all.map((c) => ({ clientId: c.clientId, issueDate: o[c.clientId]?.issueDate || undefined, dueDate: o[c.clientId]?.dueDate || undefined, poNumber: o[c.clientId]?.poNumber || undefined, notes: o[c.clientId]?.notes ?? (c.defaultNotes || undefined) })) } });
+      const r = await api<{ created: string[]; skipped: Skip[]; results?: Res[] }>("/api/accounting/invoices/from-items", { body: { from, to, mode, lang, clientIds: checked.map((c) => c.clientId), clients: checked.map((c) => ({ clientId: c.clientId, issueDate: o[c.clientId]?.issueDate || undefined, dueDate: o[c.clientId]?.dueDate || undefined, poNumber: o[c.clientId]?.poNumber || undefined, notes: o[c.clientId]?.notes ?? (c.defaultNotes || undefined) })) } });
       await onDone();
-      if (r.skipped.length) setSkipped(r.skipped.map((s) => s.name));
-      else { onClose(); nav(r.created.length === 1 ? `/accounting/invoices?open=${r.created[0]}` : "/accounting/invoices"); }
-    } catch (e) { setError(errMsg(e, "Error")); }
+      if (!send && !r.skipped.length) { onClose(); nav(r.created.length === 1 ? `/accounting/invoices?open=${r.created[0]}` : "/accounting/invoices"); }
+      else setDone({ created: r.created, skipped: r.skipped, results: r.results ?? [] });
+    } catch (e) { setError(errMsg(e, "Error")); } finally { setBusy(false); }
   };
-  void blocked;
+  if (done) {
+    return (
+      <Modal title={l("Résultat de la facturation", "Invoicing result")} onClose={onClose} wide>
+        <div className="space-y-2 text-sm">
+          {done.results.map((r) => (
+            <div key={r.clientId} className="glass-flat p-3">
+              <b>{r.name}</b> · <Link className="text-[var(--brand)] hover:underline" to={`/accounting/invoices?open=${r.invoiceId}`} onClick={onClose}>{r.number}</Link>
+              {r.status === "sent" ? <p style={{ color: "var(--ok)" }}>{l("Envoyée à", "Sent to")} {r.to}</p> : <p className="text-warn">{l("Facture finalisée, mais courriel non envoyé", "Invoice finalized, but the email was not sent")}{r.reason ? ` : ${r.reason}` : ""}</p>}
+              {r.quickbooks === "error" && <p className="text-warn">{l("QuickBooks : à réessayer", "QuickBooks: retry needed")}</p>}
+            </div>))}
+          {!send && done.created.length > 0 && <p className="text-muted">{done.created.length} {l("brouillon(s) créé(s).", "draft(s) created.")}</p>}
+          {done.skipped.map((s) => <div key={s.clientId} className="glass-flat p-3"><b>{s.name}</b><p className="text-warn">{reasonText(s.reason, s.clientId)}</p></div>)}
+          {!done.results.length && !done.created.length && !done.skipped.length && <Empty>{l("Rien n'a été facturé.", "Nothing was invoiced.")}</Empty>}
+        </div>
+        <div className="mt-4 flex justify-end gap-2">{!send && done.created.length > 0 && <button className="btn" onClick={() => { onClose(); nav("/accounting/invoices"); }}>{l("Voir les factures", "View invoices")}</button>}<button className="btn btn-primary" onClick={onClose}>{l("Fermer", "Close")}</button></div>
+      </Modal>
+    );
+  }
   return (
-    <Modal title={l("Facturer le travail approuvé", "Invoice approved work")} onClose={onClose} wide>
-      <p className="mb-3 text-xs text-muted">{l(`Seules les lignes approuvées du ${fmtDate(from, loc)} au ${fmtDate(to, loc)} sont facturées. L'échéance part du jour où la facture est envoyée (+ délai du client + 1 jour).`, `Only approved lines from ${fmtDate(from, loc)} to ${fmtDate(to, loc)} are invoiced. The due day counts from the day the invoice is sent (+ client terms + 1 day).`)}</p>
-      {!all.length ? <Empty>{l("Aucune ligne approuvée dans cette période.", "No approved lines in this period.")}</Empty> : (
-        <div className="space-y-3">{all.map((c) => (
-          <div key={c.clientId} className="glass-flat p-3">
-            <div className="mb-2 flex items-center justify-between"><b>{c.name}</b><span className="text-sm">{c.count} {l("ligne(s)", "line(s)")} · <b>{money(c.total, loc)}</b> <span className="text-xs text-muted">({l("taxes incluses", "taxes included")})</span></span></div>
+    <Modal title={send ? l("Facturer et envoyer", "Invoice and send") : l("Créer des brouillons", "Create drafts")} onClose={onClose} wide>
+      <p className="mb-2 text-xs text-muted">{l(`Seules les lignes approuvées du ${fmtDate(from, loc)} au ${fmtDate(to, loc)} sont facturées. L'échéance part du jour où la facture est envoyée (+ délai du client + 1 jour).`, `Only approved lines from ${fmtDate(from, loc)} to ${fmtDate(to, loc)} are invoiced. The due day counts from the day the invoice is sent (+ client terms + 1 day).`)}</p>
+      <p className="mb-3 text-xs">{send ? l("« Facturer et envoyer » finalise les factures, envoie le PDF par courriel à la personne ressource de facturation du client et synchronise QuickBooks.", "“Invoice and send” finalizes the invoices, emails the PDF to the client's billing contact and syncs QuickBooks.") : l("Les factures sont créées en brouillon : rien n'est envoyé.", "Invoices are created as drafts: nothing is sent.")}</p>
+      {rows.length > 0 && <div className="mb-2 flex items-center gap-2 text-xs"><button className="btn !py-1" onClick={() => toggleAll(true)}>{l("Tout sélectionner", "Select all")}</button><button className="btn !py-1" onClick={() => toggleAll(false)}>{l("Tout désélectionner", "Select none")}</button><span className="text-muted">{checked.length} / {rows.length}</span></div>}
+      {!rows.length && !(q.data?.skipped.length) ? <Empty>{l("Aucune ligne approuvée dans cette période.", "No approved lines in this period.")}</Empty> : (
+        <div className="space-y-3">{rows.map((c) => (
+          <div key={c.clientId} className={`glass-flat p-3 ${isOn(c) ? "" : "opacity-60"}`}>
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <label className="flex items-center gap-2"><input type="checkbox" className="h-4 w-4 accent-[var(--brand)]" checked={isOn(c)} disabled={blockedRow(c)} onChange={(e) => setUnchecked(e.target.checked ? unchecked.filter((x) => x !== c.clientId) : [...unchecked, c.clientId])} /><b>{c.name}</b></label>
+              <span className="text-sm">{c.count} {l("ligne(s)", "line(s)")} · <b>{money(c.total, loc)}</b> <span className="text-xs text-muted">({l("taxes incluses", "taxes included")})</span></span></div>
+            {send && (c.deliver === "no_billing_contact" ? <p className="mb-2 text-xs text-danger">{l("Aucune personne ressource pour la facturation", "No billing contact")} · <ContactsLink id={c.clientId} /></p>
+              : c.deliver === "mailjet_not_configured" ? <p className="mb-2 text-xs text-danger">{l("Mailjet n'est pas configuré : envoi impossible.", "Mailjet is not configured: cannot send.")}</p>
+              : c.recipient && <p className="mb-2 text-xs text-muted">{l("Destinataire", "Recipient")}: {c.recipient}</p>)}
             <div className="grid gap-2 sm:grid-cols-4">
               <label><span className="label">{l("Date de la facture", "Invoice date")}</span><input className="input" type="date" value={o[c.clientId]?.issueDate ?? ""} onChange={(e) => set(c.clientId, { issueDate: e.target.value })} /></label>
               <label><span className="label">{l("Échéance exacte (option)", "Exact due date (optional)")}</span><input className="input" type="date" value={o[c.clientId]?.dueDate ?? ""} onChange={(e) => set(c.clientId, { dueDate: e.target.value })} /></label>
@@ -198,9 +232,13 @@ function ItemsToInvoice({ from, to, onClose, onDone }: { from: string; to: strin
             </div>
             {c.dueDate && <p className="mt-1 text-xs text-muted">{l("Échéance prévue si envoyée aujourd'hui", "Due day if sent today")}: {fmtDate(c.dueDate, loc)}</p>}
           </div>))}</div>)}
-      {skipped.length > 0 && <p role="alert" className="mt-3 text-sm text-warn">{l("Sans numéro de bon de commande (requis), non facturé :", "No PO number (required), not invoiced:")} {skipped.join(", ")}</p>}
       {error && <p role="alert" className="mt-3 text-sm text-danger">{error}</p>}
-      <div className="mt-4 flex justify-end gap-2"><button className="btn" onClick={onClose}>{l("Fermer", "Close")}</button><button className="btn btn-primary" disabled={!all.length} onClick={() => void create()}>{l("Créer les factures", "Create the invoices")}</button></div>
+      <div className="mt-4 flex justify-end gap-2"><button className="btn" onClick={onClose}>{l("Fermer", "Close")}</button><button className="btn btn-primary" disabled={!checked.length || busy} onClick={() => void create()}>{send ? l("Facturer et envoyer", "Invoice and send") : l("Créer les brouillons", "Create the drafts")}</button></div>
     </Modal>
   );
+}
+
+function ContactsLink({ id }: { id: string }) {
+  const l = useL();
+  return <Link className="text-[var(--brand)] underline" to={`/clients/${id}?tab=contacts`}>{l("Ajouter une personne ressource", "Add a contact")}</Link>;
 }

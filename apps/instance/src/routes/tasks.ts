@@ -6,7 +6,7 @@ import { requirePermission, type Env } from "../auth/session.ts";
 import { autoApproveClients, billTimeEntries, unbillTaskTime } from "../lib/timeBilling.ts";
 import { stopTimer } from "./taskTimer.ts";
 import { audit } from "../auth/access.ts";
-import { ASSIGNEES_JSON, MAX_ASSIGNEES, invalidAssignees, isAssigneeSql, normalizeAssignees, setAssignees, taskVisibleSql } from "../lib/taskAssignees.ts";
+import { ASSIGNEES_JSON, MAX_ASSIGNEES, invalidAssignees, isAssigneeSql, normalizeAssignees, parseAssigneeFilter, setAssignees, taskVisibleSql } from "../lib/taskAssignees.ts";
 import { copyAttachments, mailForTask, MAIL_ID } from "../lib/mailTask.ts";
 import { ServiceError } from "../lib/services.ts";
 import { auth, body, buildUpdate, camel, camelRows, can, isUuid } from "./util.ts";
@@ -55,10 +55,13 @@ taskRoutes.get("/", requirePermission(...VIEW), async (c) => {
   const args: unknown[] = [me];
   const arg = (v: unknown) => { args.push(v); return `$${args.length}`; };
 
-  const assignee = q.assignee;
-  if (assignee === "me") where.push(isAssigneeSql(arg(me)));
-  else if (assignee === "none") where.push("not exists (select 1 from task_assignees x where x.task_id = t.id)");
-  else if (assignee && isUuid(assignee)) where.push(isAssigneeSql(arg(assignee)));
+  const af = parseAssigneeFilter(q.assignee, me);
+  if (af) {
+    const parts: string[] = [];
+    if (af.ids.length) parts.push(`exists (select 1 from task_assignees ta where ta.task_id = t.id and ta.user_id = any(${arg(af.ids)}::uuid[]))`);
+    if (af.none) parts.push("not exists (select 1 from task_assignees x where x.task_id = t.id)");
+    where.push(`(${parts.join(" or ")})`);
+  }
   if (q.status === "open") where.push("t.status <> 'done'");
   else if (q.status && ["todo", "taken", "doing", "blocked", "done"].includes(q.status)) where.push(`t.status = ${arg(q.status)}`);
   if (q.client && isUuid(q.client)) where.push(`t.client_id = ${arg(q.client)}`);
@@ -109,7 +112,12 @@ taskRoutes.get("/day", requirePermission(...VIEW), async (c) => {
 taskRoutes.post("/", requirePermission(...EDIT), async (c) => {
   const d = await body(c, TaskInput);
   const me = auth(c).user.id;
-  const people = normalizeAssignees(d.assigneeIds, d.assigneeId) ?? [me];
+  let people = normalizeAssignees(d.assigneeIds, d.assigneeId);
+  if (!people) {
+    // Nobody given: the client's resource person (active staff), else the creator.
+    const rp = d.clientId ? (await pool.query("select u.id from client_tracking ct join users u on u.id = ct.resource_id and u.kind = 'staff' and u.active where ct.client_id = $1", [d.clientId])).rows[0] : undefined;
+    people = [rp?.id ?? me];
+  }
   const bad = await invalidAssignees(pool, people);
   if (bad.length) return c.json({ error: "invalid assignee" }, 400);
   const r = await pool.query(

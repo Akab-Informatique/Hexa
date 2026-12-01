@@ -35,3 +35,20 @@ export async function invalidAssignees(db: Pool | PoolClient, ids: string[]): Pr
   const ok = (await db.query("select id from users where kind = 'staff' and active and id = any($1::uuid[])", [ids])).rows.map((r) => r.id as string);
   return ids.filter((i) => !ok.includes(i));
 }
+
+export const MAX_ASSIGNEE_FILTER = 30;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Parse the `assignee` query value: comma-separated user ids, `me`, `none`. Invalid entries are dropped. null = no filter. */
+export function parseAssigneeFilter(raw: string | undefined, me: string): { ids: string[]; none: boolean } | null {
+  if (!raw) return null;
+  const ids = new Set<string>();
+  let none = false;
+  for (const part of raw.split(",").slice(0, MAX_ASSIGNEE_FILTER)) {
+    const v = part.trim();
+    if (v === "none") none = true;
+    else if (v === "me") ids.add(me);
+    else if (UUID_RE.test(v)) ids.add(v.toLowerCase());
+  }
+  return ids.size || none ? { ids: [...ids], none } : null;
+}

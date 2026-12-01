@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, CircleDot, Plus, Search, Zap } from "lucide-react";
+import { Check, ChevronDown, CircleDot, Plus, Search, Zap } from "lucide-react";
 import { api } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { fmtDate, todayISO, useL, useLocale } from "../../lib/l";
@@ -28,6 +28,49 @@ export const priorityTone = (p: string) => (p === "urgent" ? "danger" : p === "h
 export const statusLabel = (l: ReturnType<typeof useL>, s: string) => ({ todo: l("Nouvelle", "New"), taken: l("Prise en charge", "Taken over"), doing: l("En cours", "In progress"), blocked: l("En attente du client", "Waiting for customer"), done: l("Terminée", "Completed") }[s] ?? s);
 export const priorityLabel = (l: ReturnType<typeof useL>, p: string) => ({ low: l("Basse", "Low"), normal: l("Normale", "Normal"), high: l("Haute", "High"), urgent: l("Urgente", "Urgent") }[p] ?? p);
 
+/** Compact multi-select for the "assigned to" filter. `value` is the comma-separated query value (me, none, user ids). */
+function AssigneeFilter({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  const l = useL();
+  const users = useUsers();
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState("");
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const h = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
+    const k = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    document.addEventListener("mousedown", h); document.addEventListener("keydown", k);
+    return () => { document.removeEventListener("mousedown", h); document.removeEventListener("keydown", k); };
+  }, [open]);
+  const sel = value ? value.split(",").filter(Boolean) : [];
+  const toggle = (k: string) => onChange((sel.includes(k) ? sel.filter((x) => x !== k) : [...sel, k]).join(","));
+  const people = users.data ?? [];
+  const nameOf = (k: string) => (k === "me" ? l("Moi", "Me") : k === "none" ? l("Non assignée", "Unassigned") : (people.find((u) => u.id === k)?.name.split(" ")[0] ?? "…"));
+  const names = sel.map(nameOf);
+  const label = !names.length ? l("Tout le monde", "Everyone") : names.length <= 2 ? names.join(", ") : `${names.slice(0, 2).join(", ")} +${names.length - 2}`;
+  const shown = people.filter((u) => u.name.toLowerCase().includes(search.trim().toLowerCase()));
+  const row = (k: string, text: string) => (
+    <label key={k} className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-sm hover:bg-black/5"><input type="checkbox" checked={sel.includes(k)} onChange={() => toggle(k)} />{text}</label>
+  );
+  return (
+    <div className="relative" ref={box}>
+      <button type="button" className="input flex !w-auto items-center gap-2" onClick={() => setOpen(!open)} aria-haspopup="listbox" aria-expanded={open} aria-label="assignee">
+        <span className="text-muted">{l("Assignée à :", "Assigned to:")}</span><span>{label}</span><ChevronDown size={14} />
+      </button>
+      {open && (
+        <div className="glass solid absolute left-0 top-full z-50 mt-2 w-64 max-w-[85vw] p-2">
+          {people.length > 8 && <input className="input mb-2" autoFocus placeholder={l("Rechercher…", "Search…")} value={search} onChange={(e) => setSearch(e.target.value)} />}
+          <div className="max-h-64 overflow-auto">
+            {row("me", l("Moi", "Me"))}{row("none", l("Non assignée", "Unassigned"))}
+            {shown.map((u) => row(u.id, u.name))}
+          </div>
+          <div className="mt-1 flex justify-end border-t border-black/10 pt-1"><button type="button" className="btn !py-1 text-xs" disabled={!sel.length} onClick={() => onChange("")}>{l("Effacer", "Clear")}</button></div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** The big view of all tasks: filters on top, one row per task, click to open the editor. */
 export default function TasksPage() {
   const l = useL();
@@ -41,7 +84,10 @@ export default function TasksPage() {
   const [f, setF] = useState({ q: "", assignee: params.get("assignee") ?? "", status: params.get("status") ?? "open", client: params.get("client") ?? "", priority: "", due: params.get("due") ?? "" });
   const [dialog, setDialog] = useState<{ id: string | null } | null>(null);
   const [rules, setRules] = useState(false);
-  const set = (k: keyof typeof f, v: string) => setF((x) => ({ ...x, [k]: v }));
+  const set = (k: keyof typeof f, v: string) => {
+    setF((x) => ({ ...x, [k]: v }));
+    if (k === "assignee") setParams((p) => { const n = new URLSearchParams(p); if (v) n.set("assignee", v); else n.delete("assignee"); return n; }, { replace: true });
+  };
 
   useEffect(() => { const o = params.get("open"); if (o) { setDialog({ id: o }); setParams({}, { replace: true }); } }, [params, setParams]);
 
@@ -61,7 +107,7 @@ export default function TasksPage() {
         <div className="relative min-w-[200px] flex-1"><Search size={15} className="pointer-events-none absolute left-3 top-3 text-muted" /><input className="input !pl-9" placeholder={l("Rechercher…", "Search…")} value={f.q} onChange={(e) => set("q", e.target.value)} /></div>
         <select className="input !w-auto" value={f.status} onChange={(e) => set("status", e.target.value)} aria-label="status">
           <option value="open">{l("Ouvertes", "Open")}</option><option value="all">{l("Toutes", "All")}</option><option value="todo">{l("Nouvelles", "New")}</option><option value="taken">{l("Prises en charge", "Taken over")}</option><option value="doing">{l("En cours", "In progress")}</option><option value="blocked">{l("En attente du client", "Waiting for customer")}</option><option value="done">{l("Terminées", "Done")}</option></select>
-        <select className="input !w-auto" value={f.assignee} onChange={(e) => set("assignee", e.target.value)} aria-label="assignee"><option value="">{l("Tous", "Everyone")}</option><option value="me">{l("Moi", "Me")}</option><option value="none">{l("Non assignées", "Unassigned")}</option>{users.data?.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select>
+        <AssigneeFilter value={f.assignee} onChange={(v) => set("assignee", v)} />
         <select className="input !w-auto" value={f.client} onChange={(e) => set("client", e.target.value)} aria-label="client"><option value="">{l("Tous les clients", "All clients")}</option>{clients.data?.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
         <select className="input !w-auto" value={f.priority} onChange={(e) => set("priority", e.target.value)} aria-label="priority"><option value="">{l("Priorité", "Priority")}</option><option value="urgent">{l("Urgente", "Urgent")}</option><option value="high">{l("Haute", "High")}</option><option value="normal">{l("Normale", "Normal")}</option><option value="low">{l("Basse", "Low")}</option></select>
         <select className="input !w-auto" value={f.due} onChange={(e) => set("due", e.target.value)} aria-label="due"><option value="">{l("Échéance", "Due")}</option><option value="overdue">{l("En retard", "Overdue")}</option><option value="today">{l("Aujourd'hui", "Today")}</option><option value="week">{l("Cette semaine", "This week")}</option><option value="month">{l("Mensuel", "This month")}</option>{f.due === "friday" && <option value="friday">{l("D'ici vendredi", "By Friday")}</option>}</select>

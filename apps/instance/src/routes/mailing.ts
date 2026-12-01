@@ -6,6 +6,8 @@ import { audit } from "../auth/access.ts";
 import { requirePermission, type Env } from "../auth/session.ts";
 import * as license from "../license.ts";
 import { boardMail, invoiceMail, mailReady, sendMail, statementMail, validEmail } from "../lib/mail.ts";
+import { billingRecipient } from "../lib/billingContact.ts";
+import { emailInvoice, requireRecipient } from "../lib/invoiceDelivery.ts";
 import { ServiceError } from "../lib/services.ts";
 import { auth, body, isUuid } from "./util.ts";
 
@@ -20,13 +22,6 @@ mailingRoutes.onError((e, c) => {
 const Lang = z.enum(["fr", "en"]).default("fr");
 const firm = () => license.current().branding.appName;
 
-/** Where a client's invoices go: the billing email (the billing contact's), else the client's own email. */
-async function clientAddress(clientId: string): Promise<{ name: string; email: string | null }> {
-  const r = (await pool.query("select name, billing_email, email from clients where id = $1", [clientId])).rows[0];
-  const email = [r?.billing_email, r?.email].find((x) => validEmail(x)) ?? null;
-  return { name: r?.name ?? "", email };
-}
-
 async function invoiceData(id: string) {
   if (!isUuid(id)) throw new ServiceError(404, "not_found");
   const r = (await pool.query(
@@ -37,44 +32,34 @@ async function invoiceData(id: string) {
 }
 
 mailingRoutes.post("/invoices/:id/email", requirePermission("accounting.invoices.manage"), async (c) => {
-  const d = await body(c, z.object({ to: z.string().email().optional(), note: z.string().max(2000).optional(), lang: Lang }));
-  const { row, balance, daysLate } = await invoiceData(c.req.param("id"));
-  if (row.status === "draft" || row.status === "void") throw new ServiceError(409, "invoice_not_sent");
-  const addr = await clientAddress(row.client_id);
-  const to = d.to ?? addr.email;
-  if (!to) throw new ServiceError(409, "no_billing_email");
-  if (!(await mailReady())) throw new ServiceError(409, "mailjet_not_configured");
-  const m = invoiceMail({ firm: firm(), number: row.number, client: addr.name, total: Number(row.total), balance, issueDate: row.issue_date, dueDate: row.due_date, poNumber: row.po_number, daysLate: 0, note: d.note }, d.lang, "sent");
-  const r = await sendMail({ to: [{ email: to, name: addr.name }], ...m });
-  if (!r.sent) throw new ServiceError(502, "mail_failed", r.failed[0]?.error);
-  await pool.query("update invoices set emailed_at = now() where id = $1", [row.id]);
-  await audit("invoice.emailed", { userId: auth(c).user.id, target: row.number, detail: { to } });
-  void daysLate;
-  return c.json({ ok: true, to });
+  const d = await body(c, z.object({ note: z.string().max(2000).optional(), lang: Lang }));
+  const id = c.req.param("id");
+  if (!isUuid(id)) throw new ServiceError(404, "not_found");
+  // The recipient is always the client's billing contact; the PDF goes along.
+  const r = await emailInvoice(id, { lang: d.lang, note: d.note, userId: auth(c).user.id });
+  return c.json({ ok: true, to: r.to });
 });
 
 mailingRoutes.post("/invoices/:id/reminder", requirePermission("accounting.invoices.manage"), async (c) => {
-  const d = await body(c, z.object({ to: z.string().email().optional(), lang: Lang }));
+  const d = await body(c, z.object({ lang: Lang }));
   const { row, balance, daysLate } = await invoiceData(c.req.param("id"));
   if (row.status !== "sent" || balance <= 0 || daysLate < 1) throw new ServiceError(409, "nothing_due");
-  const addr = await clientAddress(row.client_id);
-  const to = d.to ?? addr.email;
-  if (!to) throw new ServiceError(409, "no_billing_email");
+  const addr = await requireRecipient(row.client_id);
+  const to = addr.email;
   if (!(await mailReady())) throw new ServiceError(409, "mailjet_not_configured");
   const m = invoiceMail({ firm: firm(), number: row.number, client: addr.name, total: Number(row.total), balance, issueDate: row.issue_date, dueDate: row.due_date, poNumber: row.po_number, daysLate }, d.lang, "reminder");
-  const r = await sendMail({ to: [{ email: to, name: addr.name }], ...m });
+  const r = await sendMail({ to: [{ email: to, name: addr.contactName ?? addr.name }], ...m });
   if (!r.sent) throw new ServiceError(502, "mail_failed", r.failed[0]?.error);
   await audit("invoice.reminder", { userId: auth(c).user.id, target: row.number, detail: { to, daysLate } });
   return c.json({ ok: true, to });
 });
 
 mailingRoutes.post("/clients/:id/statement/email", requirePermission("accounting.invoices.manage"), async (c) => {
-  const d = await body(c, z.object({ to: z.string().email().optional(), lang: Lang }));
+  const d = await body(c, z.object({ lang: Lang }));
   const id = c.req.param("id");
   if (!isUuid(id)) throw new ServiceError(404, "not_found");
-  const addr = await clientAddress(id);
-  const to = d.to ?? addr.email;
-  if (!to) throw new ServiceError(409, "no_billing_email");
+  const addr = await requireRecipient(id);
+  const to = addr.email;
   const today = todayISO();
   const r = await pool.query(
     `select i.number, i.due_date, round(i.total * 100) - coalesce((select sum(p.amount_cents) from invoice_payments p where p.invoice_id = i.id), 0) as bal from invoices i where i.client_id = $1 and i.status = 'sent' order by i.due_date`, [id]);
@@ -83,7 +68,7 @@ mailingRoutes.post("/clients/:id/statement/email", requirePermission("accounting
   if (!(await mailReady())) throw new ServiceError(409, "mailjet_not_configured");
   const total = roundCents(rows.reduce((a, x) => a + x.balance, 0));
   const m = statementMail({ firm: firm(), client: addr.name, total, pastDue: roundCents(rows.filter((x) => x.daysLate > 0).reduce((a, x) => a + x.balance, 0)), rows }, d.lang);
-  const s = await sendMail({ to: [{ email: to, name: addr.name }], ...m });
+  const s = await sendMail({ to: [{ email: to, name: addr.contactName ?? addr.name }], ...m });
   if (!s.sent) throw new ServiceError(502, "mail_failed", s.failed[0]?.error);
   await audit("statement.emailed", { userId: auth(c).user.id, target: addr.name, detail: { to } });
   return c.json({ ok: true, to });
@@ -122,7 +107,7 @@ export async function runReminders(): Promise<{ sent: number; skipped: number }>
     const daysLate = aging(String(inv.due_date).slice(0, 10), today).daysLate;
     const level = [...s.levels].sort((a, b) => b - a).find((l) => daysLate >= l);
     if (balance <= 0 || !level || (inv.last_level !== null && level <= inv.last_level)) { skipped++; continue; }
-    const addr = await clientAddress(inv.client_id);
+    const addr = await billingRecipient(inv.client_id);
     if (!addr.email) { skipped++; continue; }
     // Claim the level before sending, so a second run (or a second server) can never send it twice.
     const claim = await pool.query("insert into invoice_reminders (invoice_id, level) values ($1,$2) on conflict do nothing returning level", [inv.id, level]);

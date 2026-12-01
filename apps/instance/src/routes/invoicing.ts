@@ -8,6 +8,11 @@ import { requirePermission, type Env } from "../auth/session.ts";
 import { taskVisibleSql } from "../lib/taskAssignees.ts";
 import { applyAutoApprove } from "../lib/autoApprove.ts";
 import { voidInvoice } from "../lib/quickbooks.ts";
+import { autoSyncInvoice } from "../lib/qbSync.ts";
+import { canDeliver, emailInvoice } from "../lib/invoiceDelivery.ts";
+import { billingRecipient } from "../lib/billingContact.ts";
+import { invoicePdf, pdfHeaders } from "../lib/documentPdf.ts";
+import { onInvoiceSent } from "../lib/firmPayTask.ts";
 import { ServiceError } from "../lib/services.ts";
 import { settings } from "./accounting.ts";
 import { auth, body, buildUpdate, camel, camelRows, isUuid } from "./util.ts";
@@ -22,6 +27,7 @@ export const invoicingRoutes = new Hono<Env>();
 export class Fail extends Error { constructor(public status: number, public code: string, public extra?: object) { super(code); } }
 invoicingRoutes.onError((e, c) => {
   if (e instanceof Fail) return c.json({ error: e.code, ...e.extra }, e.status as 400);
+  if (e instanceof ServiceError) return c.json({ error: e.code, detail: e.detail }, e.status as 400);
   throw e;
 });
 type Ctx = Context<Env>;
@@ -114,6 +120,21 @@ async function termsOf(clientId: string): Promise<number> {
   return k?.terms_days ?? (await settings()).paymentTermsDays;
 }
 
+/**
+ * Finalizes a draft: it goes out today (due day = today + terms + 1 unless typed). Then, never blocking the caller: the
+ * "paid by the firm" task is made (first send only) and, when QuickBooks is connected, the invoice is pushed there.
+ */
+export async function finalizeInvoice(id: string, userId: string | null): Promise<{ quickbooks: "synced" | "off" | "error" }> {
+  const inv = (await pool.query("select status, client_id, due_manual from invoices where id = $1", [id])).rows[0];
+  if (!inv) throw new Fail(404, "not_found");
+  const due = inv.due_manual ? null : dueAfterSent(todayISO(), await termsOf(inv.client_id));
+  const r = await pool.query("update invoices set status = 'sent', sent_at = now(), due_date = coalesce($2, due_date) where id = $1 and status = 'draft' returning number", [id, due]);
+  if (!r.rowCount) throw new Fail(409, "cannot send an invoice that is " + inv.status);
+  await audit("invoice.send", { userId, target: id });
+  await onInvoiceSent(id, userId).catch((e) => console.error("[firm-pay]", id, e));
+  return { quickbooks: await autoSyncInvoice(id, userId) };
+}
+
 interface Dates { issueDate?: string; dueDate?: string; poNumber?: string }
 /** `tx` runs it on one transaction connection; then `pre` (settings and the client's terms, read beforehand) keeps it off the pool. */
 async function newInvoice(clientId: string, userId: string, lines: z.infer<typeof LineInput>[], o: Dates & { notes?: string } = {}, tx: Db = pool, pre?: { s: Settings; terms: number }): Promise<string> {
@@ -179,10 +200,18 @@ export async function invoiceDetail(id: string, viewerId?: string) {
       : pool.query("select l.*, k.name as contract_name from invoice_lines l left join billing_items b on b.id = l.billing_item_id left join client_contracts k on k.id = b.contract_id where l.invoice_id = $1 order by l.position", [id]),
     pool.query("select p.id, p.paid_on, p.amount_cents, p.method, p.reference, p.note, u.name as by_name from invoice_payments p left join users u on u.id = p.created_by where p.invoice_id = $1 order by p.paid_on, p.created_at", [id]),
   ]);
-  return { ...camel<Record<string, unknown>>(r), paid: dollars(Number(r.paid_cents)), balance: roundCents(Number(r.total) - dollars(Number(r.paid_cents))), lines: camelRows(lines), payments: camelRows(payments), rates: await settings() };
+  return { ...camel<Record<string, unknown>>(r), paid: dollars(Number(r.paid_cents)), balance: roundCents(Number(r.total) - dollars(Number(r.paid_cents))), lines: camelRows(lines), payments: camelRows(payments), rates: await settings(), recipient: await billingRecipient(r.client_id) };
 }
 
 invoicingRoutes.get("/invoices/:id", requirePermission(...INV_VIEW), async (c) => c.json(await invoiceDetail(c.req.param("id"), auth(c).user.id)));
+
+/** The invoice as a PDF (staff with the invoice view right). The client portal has its own, limited to the client's invoices. */
+invoicingRoutes.get("/invoices/:id/pdf", requirePermission(...INV_VIEW), async (c) => {
+  const id = c.req.param("id");
+  if (!isUuid(id)) throw new Fail(404, "not_found");
+  const p = await invoicePdf(id);
+  return new Response(new Uint8Array(p.buffer), { headers: pdfHeaders(p.filename) });
+});
 
 invoicingRoutes.post("/invoices", requirePermission("accounting.invoices.edit", "accounting.invoices.manage"), async (c) => {
   const d = await body(c, z.object({ clientId: z.string().uuid(), lines: z.array(LineInput).min(1).max(200), issueDate: Day.optional(), dueDate: Day.optional(), poNumber: z.string().max(60).optional(), notes: z.string().max(2000).optional() }));
@@ -198,6 +227,8 @@ invoicingRoutes.post("/invoices/from-items", requirePermission("accounting.invoi
   const d = await body(c, z.object({
     from: Day.nullable().optional(), to: Day.nullable().optional(), ids: z.array(z.string().uuid()).max(2000).optional(), preview: z.boolean().optional(),
     clientId: z.string().uuid().optional(),
+    // 'draft' (default): drafts to review. 'send': finalize, email the PDF to the billing contact and push to QuickBooks.
+    mode: z.enum(["draft", "send"]).optional(), lang: z.enum(["fr", "en"]).optional(), clientIds: z.array(z.string().uuid()).max(500).optional(),
     clients: z.array(z.object({ clientId: z.string().uuid(), issueDate: Day.optional(), dueDate: Day.optional(), poNumber: z.string().max(60).optional(), notes: z.string().max(2000).optional() })).max(500).optional(),
   }));
   const items = (await pool.query(
@@ -206,9 +237,11 @@ invoicingRoutes.post("/invoices/from-items", requirePermission("accounting.invoi
         and ($3::date is null or b.work_date is null or b.work_date >= $3) and ($4::date is null or b.work_date is null or b.work_date <= $4)
       order by b.client_id, b.work_date nulls last, b.created_at`, [d.clientId ?? null, d.ids ?? [], d.from ?? null, d.to ?? null])).rows;
   const byClient = new Map<string, typeof items>();
-  for (const it of items) byClient.set(it.client_id, [...(byClient.get(it.client_id) ?? []), it]);
+  for (const it of items) { if (d.clientIds && !d.clientIds.includes(it.client_id)) continue; byClient.set(it.client_id, [...(byClient.get(it.client_id) ?? []), it]); }
   const s = await settings();
   const created: string[] = [], skipped: { clientId: string; name: string; reason: string }[] = [], preview: object[] = [];
+  const results: { clientId: string; name: string; invoiceId: string; number: string; status: "sent" | "created"; to?: string; reason?: string; quickbooks?: string }[] = [];
+  const send = d.mode === "send" && !d.preview;
   for (const [clientId, rows] of byClient) {
     const cl = (await pool.query("select name, po_required, invoice_notes from clients where id = $1", [clientId])).rows[0];
     const o = d.clients?.find((x) => x.clientId === clientId) ?? { clientId };
@@ -218,14 +251,18 @@ invoicingRoutes.post("/invoices/from-items", requirePermission("accounting.invoi
       quantity: Number(it.quantity), unitPrice: Number(it.unit_price), taxable: it.taxable !== false, billingItemId: it.id as string,
     }));
     const terms = await termsOf(clientId);
+    // Sending needs somewhere to send to: checked before anything is claimed, so a skipped client keeps its approved work.
+    const can = d.preview || send ? await canDeliver(clientId) : { ok: true as const };
+    if (send && !can.ok) { skipped.push({ clientId, name: cl.name, reason: can.reason }); continue; }
     if (d.preview) {
       const calc = computeInvoice(toLines(rows).map((l) => ({ quantity: l.quantity, unitPrice: l.unitPrice, taxable: l.taxable })), s);
-      preview.push({ clientId, name: cl.name, count: rows.length, subtotal: calc.subtotal, gst: calc.gst, qst: calc.qst, total: calc.total, dueDate: o.dueDate ?? dueAfterSent(todayISO(), terms), poRequired: cl.po_required, defaultNotes: cl.invoice_notes });
+      preview.push({ clientId, name: cl.name, count: rows.length, subtotal: calc.subtotal, gst: calc.gst, qst: calc.qst, total: calc.total, dueDate: o.dueDate ?? dueAfterSent(todayISO(), terms), poRequired: cl.po_required, defaultNotes: cl.invoice_notes, deliver: can.ok ? null : can.reason, recipient: (await billingRecipient(clientId)).email });
       continue;
     }
     // Claim, invoice and mark in one transaction on one connection. The conditional update takes the row locks: a concurrent
     // request waits, then finds the items no longer 'approved', claims nothing and skips. Any failure rolls everything back.
     const db = await pool.connect();
+    let newId = "";
     try {
       await db.query("begin");
       const claimed = (await db.query("update billing_items set status = 'invoiced' where id = any($1::uuid[]) and status = 'approved' returning id", [rows.map((r) => r.id)])).rows.map((r: { id: string }) => r.id);
@@ -238,14 +275,28 @@ invoicingRoutes.post("/invoices/from-items", requirePermission("accounting.invoi
       await db.query("update billing_items set invoice_id = $2 where id = any($1::uuid[])", [claimed, id]);
       await db.query("commit");
       created.push(id);
+      newId = id;
     } catch (e) {
       await db.query("rollback").catch(() => {});
       throw e;
     } finally {
       db.release();
     }
+    // The transaction connection is released first: delivery (PDF, email, QuickBooks) uses the pool.
+    if (send && newId) {
+      const id = newId;
+      const number = (await pool.query("select number from invoices where id = $1", [id])).rows[0].number as string;
+      const res: (typeof results)[number] = { clientId, name: cl.name, invoiceId: id, number, status: "created" };
+      try {
+        const fin = await finalizeInvoice(id, auth(c).user.id);
+        res.quickbooks = fin.quickbooks;
+        res.to = (await emailInvoice(id, { lang: d.lang, userId: auth(c).user.id })).to;
+        res.status = "sent";
+      } catch (e) { res.reason = e instanceof Error ? e.message : "failed"; }
+      results.push(res);
+      }
   }
-  return c.json(d.preview ? { clients: preview, skipped } : { created, skipped });
+  return c.json(d.preview ? { clients: preview, skipped } : { created, skipped, results });
 });
 
 invoicingRoutes.put("/invoices/:id", requirePermission("accounting.invoices.edit", "accounting.invoices.manage"), async (c) => {
@@ -272,9 +323,8 @@ invoicingRoutes.post("/invoices/:id/action", requirePermission("accounting.invoi
   const allowed: Record<string, string[]> = { send: ["draft"], pay: ["sent"], void: ["draft", "sent"] };
   if (!allowed[action]!.includes(inv.status)) return c.json({ error: `cannot ${action} an invoice that is ${inv.status}` }, 409);
   if (action === "send") {
-    // Finalizing sends it today: the due day is today + terms + 1, unless someone typed one.
-    const due = inv.due_manual ? null : dueAfterSent(todayISO(), await termsOf(inv.client_id));
-    await pool.query("update invoices set status = 'sent', sent_at = now(), due_date = coalesce($2, due_date) where id = $1", [id, due]);
+    const fin = await finalizeInvoice(id, auth(c).user.id);
+    return c.json({ ok: true, quickbooks: fin.quickbooks });
   }
   if (action === "pay") {
     const balance = Math.round(Number(inv.total) * 100) - (await paidCents(id));
@@ -320,7 +370,7 @@ invoicingRoutes.post("/invoices/:id/payments", requirePermission("accounting.inv
 
 invoicingRoutes.delete("/invoices/:id/payments/:pid", requirePermission("accounting.invoices.manage"), async (c) => {
   const id = c.req.param("id");
-  const r = await pool.query("delete from invoice_payments where id::text = $2 and invoice_id = $1 returning amount_cents", [id, c.req.param("pid")]);
+  const r = await pool.query("delete from invoice_payments where id::text = $2 and invoice_id = $1 and credit_note_id is null returning amount_cents", [id, c.req.param("pid")]);
   if (!r.rowCount) return c.json({ ok: true });
   // A paid invoice that loses a payment is open again.
   await pool.query("update invoices set status = 'sent', paid_at = null where id = $1 and status = 'paid'", [id]);
@@ -352,5 +402,6 @@ export async function statementOf(id: string) {
     return { id: x.id, number: x.number, issueDate: x.issueDate, dueDate: x.dueDate, poNumber: x.poNumber, total: Number(x.total), balance, daysLate: a.daysLate, bucket: a.bucket };
   });
   const total = roundCents(rows.reduce((a, x) => a + x.balance, 0));
-  return { client: camel(cl), today, rows, buckets, total, pastDue: roundCents(total - buckets.notDue) };
+  const credits = roundCents(Number((await pool.query("select coalesce(sum(total),0) as t from credit_notes where client_id = $1 and status = 'issued' and invoice_id is null", [id])).rows[0].t));
+  return { client: camel(cl), today, rows, buckets, total, pastDue: roundCents(total - buckets.notDue), credits };
 }

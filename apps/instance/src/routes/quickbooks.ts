@@ -1,13 +1,13 @@
-import { Hono, type Context } from "hono";
+import { Hono } from "hono";
 import { z } from "zod";
 import { roundCents } from "@hexa/shared/billing";
 import { pool } from "../db.ts";
 import { audit } from "../auth/access.ts";
 import { requirePermission, requireReady, type Env } from "../auth/session.ts";
 import { config } from "../config.ts";
-import { allCustomers, authorizeUrl, completeConnect, createCustomer, disconnect, invoiceBalance, normName, pushInvoice, QB_CALLBACK, qbConn, qbState, taxCodes } from "../lib/quickbooks.ts";
+import { allCustomers, authorizeUrl, completeConnect, createCustomer, disconnect, invoiceBalance, normName, QB_CALLBACK, qbConn, qbState, taxCodes } from "../lib/quickbooks.ts";
 import { loadIntegration, patchIntegration, redirectUri, ServiceError } from "../lib/services.ts";
-import { settings } from "./accounting.ts";
+import { retryPendingSyncs, syncCreditNote, syncInvoice } from "../lib/qbSync.ts";
 import { auth, body, isUuid } from "./util.ts";
 
 // QuickBooks Online: connect with the firm's Intuit app, match clients with customers (reviewed first), send invoices
@@ -106,41 +106,8 @@ quickbooksRoutes.post("/invoices/:id", BILL, async (c) => {
   if (!isUuid(id)) throw new ServiceError(404, "not_found");
   if (sending.has(id)) throw new ServiceError(409, "already_sending"); // a double click never races itself
   sending.add(id);
-  try { return await sendInvoice(c, id); } finally { sending.delete(id); }
+  try { return c.json(await syncInvoice(id, auth(c).user.id)); } finally { sending.delete(id); }
 });
-
-async function sendInvoice(c: Context<Env>, id: string) {
-  const inv = (await pool.query("select i.*, cl.name as client_name, cl.quickbooks_id as customer_id, cl.billing_email, cl.email as client_email, cl.address, cl.city, cl.province, cl.postal_code, cl.phone from invoices i join clients cl on cl.id = i.client_id where i.id = $1", [id])).rows[0];
-  if (!inv) throw new ServiceError(404, "not_found");
-  if (inv.status === "draft" || inv.status === "void") throw new ServiceError(409, "invoice_not_sent");
-  let customerId = inv.customer_id as string | null;
-  if (!customerId) {
-    // The client is not a QuickBooks customer yet: make it (or tie it to the customer of the same name).
-    const found = (await allCustomers()).find((x) => normName(x.DisplayName) === normName(inv.client_name));
-    const cu = found ?? await createCustomer({ name: inv.client_name, email: inv.billing_email || inv.client_email, address: inv.address, city: inv.city, province: inv.province, postalCode: inv.postal_code, phone: inv.phone });
-    customerId = cu.Id;
-    await pool.query("update clients set quickbooks_id = $2 where id = $1", [inv.client_id, customerId]);
-  }
-  const lines = (await pool.query("select description, quantity, unit_price from invoice_lines where invoice_id = $1 order by position", [id])).rows;
-  const rates = await settings();
-  try {
-    const r = await pushInvoice({
-      number: inv.number, customerId, issueDate: String(inv.issue_date).slice(0, 10), dueDate: String(inv.due_date).slice(0, 10), note: [inv.po_number ? `PO: ${inv.po_number}` : "", inv.notes].filter(Boolean).join("\n"),
-      email: inv.billing_email || inv.client_email || "", lines: lines.map((l) => ({ description: l.description, quantity: Number(l.quantity), unitPrice: Number(l.unit_price) })),
-      gst: Number(inv.gst), qst: Number(inv.qst), gstRate: rates.gst, qstRate: rates.qst, existing: inv.quickbooks_id ? { id: inv.quickbooks_id } : undefined,
-    });
-    // After each send the totals are compared: a difference keeps the link but is shown, never hidden.
-    const mismatch = Math.abs(r.total - Number(inv.total)) > 0.005;
-    await pool.query("update invoices set quickbooks_id = $2, quickbooks_synced_at = now(), quickbooks_error = $3 where id = $1", [id, r.id, mismatch ? `total_mismatch: QuickBooks ${r.total.toFixed(2)} vs ${Number(inv.total).toFixed(2)}` : ""]);
-    await audit("quickbooks.invoice", { userId: auth(c).user.id, target: inv.number, detail: { qbId: r.id, updated: Boolean(inv.quickbooks_id) } });
-    return c.json({ ok: true, quickbooksId: r.id, updated: Boolean(inv.quickbooks_id), warning: mismatch ? "total_mismatch" : null });
-  } catch (e) {
-    const why = e instanceof ServiceError ? `${e.code}${e.detail ? `: ${e.detail}` : ""}`.slice(0, 300) : "failed";
-    await pool.query("update invoices set quickbooks_error = $2 where id = $1", [id, why]);
-    await audit("quickbooks.invoice_failed", { userId: auth(c).user.id, target: inv.number, detail: { reason: why } }).catch(() => {});
-    throw e;
-  }
-}
 
 /** A payment entered in QuickBooks becomes a payment here (the difference between the two balances). */
 export async function pullPayments(userId: string | null): Promise<{ checked: number; recorded: number; cents: number; errors: number }> {
@@ -172,10 +139,18 @@ quickbooksRoutes.post("/payments/pull", BILL, async (c) => {
   return c.json({ ...r, amount: roundCents(r.cents / 100) });
 });
 
-/** Every 15 minutes when connected and automatic sync is on. */
+/** A credit note (re)sent to QuickBooks by hand: the "Retry" button. */
+quickbooksRoutes.post("/credit-notes/:id", BILL, async (c) => {
+  const id = c.req.param("id");
+  if (!isUuid(id)) throw new ServiceError(404, "not_found");
+  return c.json(await syncCreditNote(id, auth(c).user.id));
+});
+
+/** Every 15 minutes when connected: documents still waiting are pushed; payments are pulled when automatic sync is on. */
 export async function quickbooksTick(): Promise<void> {
   const conn = await qbConn();
   if (!conn?.connected || conn.needsReauth) return;
+  await retryPendingSyncs();
   if ((await loadIntegration("quickbooks")).config.autoSync !== "1") return;
   await pullPayments(null);
 }

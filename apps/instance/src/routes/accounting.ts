@@ -9,14 +9,14 @@ import { auth, body, buildUpdate, camel, camelRows, isUuid } from "./util.ts";
 
 export const accountingRoutes = new Hono<Env>();
 
-export interface AccountingSettings extends TaxRates { paymentTermsDays: number; invoicePrefix: string }
-const DEFAULTS: AccountingSettings = { ...DEFAULT_RATES, paymentTermsDays: 30, invoicePrefix: "F-" };
+export interface AccountingSettings extends TaxRates { paymentTermsDays: number; invoicePrefix: string; creditPrefix: string; firmAddress: string; gstNumber: string; qstNumber: string; invoiceFooter: string }
+const DEFAULTS: AccountingSettings = { ...DEFAULT_RATES, paymentTermsDays: 30, invoicePrefix: "F-", creditPrefix: "NC-", firmAddress: "", gstNumber: "", qstNumber: "", invoiceFooter: "" };
 export const settings = async (): Promise<AccountingSettings> => ({ ...DEFAULTS, ...((await getSetting<Partial<AccountingSettings>>("accounting")) ?? {}) });
 
 accountingRoutes.get("/settings", requirePermission("accounting.invoices.view", "accounting.approvals.view"), async (c) => c.json(await settings()));
 accountingRoutes.put("/settings", requirePermission("accounting.invoices.manage"), async (c) => {
-  const d = await body(c, z.object({ gst: z.number().min(0).max(30), qst: z.number().min(0).max(30), paymentTermsDays: z.number().int().min(0).max(365), invoicePrefix: z.string().max(10) }));
-  await setSetting("accounting", d);
+  const d = await body(c, z.object({ gst: z.number().min(0).max(30), qst: z.number().min(0).max(30), paymentTermsDays: z.number().int().min(0).max(365), invoicePrefix: z.string().max(10), creditPrefix: z.string().max(10).optional(), firmAddress: z.string().max(300).optional(), gstNumber: z.string().max(40).optional(), qstNumber: z.string().max(40).optional(), invoiceFooter: z.string().max(600).optional() }));
+  await setSetting("accounting", { ...(await settings()), ...d });
   await audit("accounting.settings", { userId: auth(c).user.id });
   return c.json({ ok: true });
 });

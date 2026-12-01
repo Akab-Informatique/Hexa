@@ -69,6 +69,8 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
     void acts.start(taskId).catch(() => undefined);
   }, [detail.data, timer.loaded]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const newClientId = !taskId && typeof (values ?? defaults)?.clientId === "string" ? String((values ?? defaults)?.clientId) : "";
+  const resourceQ = useQuery({ queryKey: ["client-resource", newClientId], queryFn: () => api<{ resource?: { id: string | null; name: string | null } }>(`/api/clients/${newClientId}`), enabled: Boolean(newClientId), retry: false });
   const t = detail.data;
   if (taskId && !t) return null;
   const form = values ?? (t
@@ -76,7 +78,10 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
     : { status: "todo", priority: "normal", kind: "normal", visibility: "team", assigneeId: me.user?.id, recUnit: "week", ...defaults });
   const editable = !t || can("tasks.manage", "command.pipeline.manage") || t.createdBy === me.user?.id || Boolean(t.assignees?.some((a) => a.id === me.user?.id)) || t.assigneeId === me.user?.id;
   const selViewers = viewerIds ?? t?.viewers.map((v) => v.id) ?? [];
-  const selAssignees = assigneeIds ?? (t ? (t.assignees ?? []).map((a) => a.id) : defaultAssignees(defaults, me.user?.id));
+  // New task with a client: the client's resource person is the default assignee, until the user picks people.
+  const defaultsGive = Boolean(defaults && ("assigneeIds" in defaults || "assigneeId" in defaults));
+  const resourceId = !defaultsGive && assigneeIds === null && newClientId ? resourceQ.data?.resource?.id ?? null : null;
+  const selAssignees = assigneeIds ?? (t ? (t.assignees ?? []).map((a) => a.id) : resourceId ? [resourceId] : defaultAssignees(defaults, me.user?.id));
   const refresh = async () => { await qc.invalidateQueries({ queryKey: ["task", taskId] }); await qc.invalidateQueries({ queryKey: ["tasks"] }); await qc.invalidateQueries({ queryKey: ["pipeline"] }); await qc.invalidateQueries({ queryKey: ["tasks-open-list"] }); };
 
   const fields: FieldDef[] = [
@@ -202,7 +207,7 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
             </div>)}
         </div>
         <FormFields fields={fields.slice(2)} values={form} onChange={setValues} />
-        <div className="mb-4"><span className="label">{l("Assignée à", "Assigned to")}</span>
+        <div className="mb-4"><span className="label">{l("Assignée à", "Assigned to")}{resourceId && <span className="ml-2 text-xs font-normal text-muted">{l("Personne ressource du client", "Client resource person")}</span>}</span>
           <div className="flex flex-wrap gap-2">{users.data?.map((u) => {
             const on = selAssignees.includes(u.id);
             return <button key={u.id} type="button" aria-pressed={on} disabled={!editable} className="chip cursor-pointer" onClick={() => setAssigneeIds(on ? selAssignees.filter((x) => x !== u.id) : [...selAssignees, u.id])} style={on ? { background: "linear-gradient(135deg, var(--brand), var(--brand-2))", color: "#fff", borderColor: "transparent" } : undefined}>{u.name}</button>;

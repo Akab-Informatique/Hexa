@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { BellRing, Eye, Mail, Pencil, Plus, Printer, Send, Trash2 } from "lucide-react";
+import { Link } from "react-router-dom";
+import { BellRing, Download, Eye, Mail, Pencil, Plus, Printer, Send, Trash2 } from "lucide-react";
 import { computeInvoice } from "@hexa/shared/billing";
 import { api } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
@@ -10,6 +11,7 @@ import { Chip, errMsg, useClients } from "../../components/kit";
 import { Modal } from "../../components/ui";
 import TaskDialog from "../tasks/TaskDialog";
 import { TaskLink } from "./ApprovalsPage";
+import { CreditNoteDialog } from "./CreditNoteDialog";
 import { codeText as igCode } from "../../admin/IntegrationPanels";
 
 interface Line { description: string; quantity: number; unitPrice: number; taxable: boolean; billingItemId?: string | null; contractName?: string | null; amount?: number; taskId?: string | null; taskTitle?: string | null }
@@ -18,7 +20,7 @@ interface Detail {
   id: string; number: string; clientId: string; clientName: string; status: "draft" | "sent" | "paid" | "void"; view: string; issueDate: string; dueDate: string; sentAt: string | null; total: number; subtotal: number; gst: number; qst: number;
   notes: string; poNumber: string; emailedAt: string | null; paid: number; balance: number; lines: Line[]; payments: Pay[]; rates: { gst: number; qst: number };
   address: string; city: string; province: string; postalCode: string; billingEmail: string; clientEmail: string;
-  quickbooksId: string | null; quickbooksError: string;
+  quickbooksId: string | null; quickbooksError: string; firmPayTaskId: string | null; recipient: { name: string; email: string | null; contactName: string | null };
 }
 
 export const viewTone = (v: string) => (v === "paid" ? "ok" : v === "overdue" ? "danger" : v === "partial" || v === "open" ? "warn" : "off") as "ok" | "warn" | "danger" | "off";
@@ -27,6 +29,9 @@ export const viewLabel = (v: string, l: (a: string, b: string) => string) => ({ 
 function codeText(code: string, l: (a: string, b: string) => string) {
   const m: Record<string, [string, string]> = {
     invoice_has_payments: ["Une facture avec des paiements ne peut pas être annulée : retirez d'abord les paiements.", "An invoice with payments cannot be voided: remove the payments first."],
+    no_billing_contact: ["Aucune personne ressource pour la facturation.", "No billing contact."],
+    mailjet_not_configured: ["Mailjet n'est pas configuré.", "Mailjet is not configured."],
+    mail_failed: ["Le courriel n'a pas pu être envoyé.", "The email could not be sent."],
     payment_exceeds_balance: ["Le paiement dépasse le solde.", "The payment is more than the balance."], invoice_not_sent: ["Envoyez la facture avant d'enregistrer un paiement.", "Send the invoice before recording a payment."],
   };
   return m[code] ? l(...m[code]!) : code;
@@ -51,6 +56,8 @@ export function InvoiceDialog({ id, onClose, onChanged, onStatement }: { id: str
   const [pay, setPay] = useState<null | { amount: string; method: string; reference: string; paidOn: string }>(null);
   const [error, setError] = useState("");
   const [send, setSend] = useState<null | "sent" | "reminder">(null);
+  const [pdfBusy, setPdfBusy] = useState(false);
+  const [credit, setCredit] = useState(false);
   const qb = useQuery({ queryKey: ["qb-status"], queryFn: () => api<{ connected: boolean }>("/api/accounting/quickbooks/status"), enabled: can("accounting.invoices.manage") });
   const d = detail.data;
   useEffect(() => { setLines(null); setSheet(false); }, [id]);
@@ -70,6 +77,17 @@ export function InvoiceDialog({ id, onClose, onChanged, onStatement }: { id: str
     const payload = { lines: rows.filter((r) => r.description.trim()).map((r) => ({ description: r.description, quantity: Number(r.quantity), unitPrice: Number(r.unitPrice), taxable: r.taxable, billingItemId: r.billingItemId ?? null })), issueDate: issueDate ?? d?.issueDate, dueDate: dueDate ?? d?.dueDate, poNumber: po ?? d?.poNumber ?? "", notes: notes ?? d?.notes };
     if (id) await api(`/api/accounting/invoices/${id}`, { method: "PUT", body: payload }); else await api("/api/accounting/invoices", { body: { clientId, ...payload } });
   }, true);
+  const downloadPdf = async () => {
+    if (!d) return;
+    setError(""); setPdfBusy(true);
+    try {
+      const r = await fetch(`/api/accounting/invoices/${d.id}/pdf`, { credentials: "same-origin" });
+      if (!r.ok) throw new Error(String(r.status));
+      const url = URL.createObjectURL(await r.blob());
+      const a = document.createElement("a"); a.href = url; a.download = `Facture-${d.number}.pdf`; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch { setError(l("Le PDF n'a pas pu être téléchargé.", "The PDF could not be downloaded.")); } finally { setPdfBusy(false); }
+  };
   const action = (a: "send" | "pay" | "void") => run(() => api(`/api/accounting/invoices/${id}/action`, { body: { action: a } }), a === "void");
 
   return (
@@ -80,7 +98,8 @@ export function InvoiceDialog({ id, onClose, onChanged, onStatement }: { id: str
         {manage && d.status !== "draft" && d.status !== "void" && <button className="btn !py-1 text-xs" onClick={() => void run(() => api(`/api/accounting/invoices/${id}/emailed`, { body: { emailed: !d.emailedAt } }))}><Mail size={13} color={d.emailedAt ? "var(--ok)" : undefined} />{d.emailedAt ? l("Marquée envoyée par courriel", "Marked as emailed") : l("Marquer envoyée par courriel", "Mark as emailed")}</button>}
         {manage && d.status === "sent" && <button className="btn !py-1 text-xs" onClick={() => setSend("sent")}><Send size={13} />{l("Envoyer par courriel", "Email it")}</button>}
         {manage && d.status === "sent" && d.balance > 0 && d.dueDate < todayISO() && <button className="btn !py-1 text-xs" onClick={() => setSend("reminder")}><BellRing size={13} />{l("Rappel", "Reminder")}</button>}
-        {manage && qb.data?.connected && d.status === "sent" && <button className="btn !py-1 text-xs" title={d.quickbooksError || undefined} onClick={() => void run(async () => { await api(`/api/accounting/quickbooks/invoices/${d.id}`, { body: {} }); })}>QuickBooks{d.quickbooksId ? " ✓" : ""}{d.quickbooksError ? " ⚠" : ""}</button>}
+        {manage && qb.data?.connected && d.status === "sent" && <button className="btn !py-1 text-xs" title={d.quickbooksError || undefined} onClick={() => void run(async () => { await api(`/api/accounting/quickbooks/invoices/${d.id}`, { body: {} }); })}>{d.quickbooksError ? l("Réessayer QuickBooks", "Retry QuickBooks") : "QuickBooks"}{d.quickbooksId ? " ✓" : ""}{d.quickbooksError ? " ⚠" : ""}</button>}
+        {(d.status === "sent" || d.status === "paid") && can("accounting.invoices.edit", "accounting.invoices.manage") && <button className="btn !py-1 text-xs" onClick={() => setCredit(true)}>{l("Note de crédit", "Credit note")}</button>}
         <button className="btn !py-1 text-xs" onClick={() => onStatement(d.clientId)}>{l("Relevé du client", "Client statement")}</button></div>}
 
       {showSheet && d ? (
@@ -139,8 +158,8 @@ export function InvoiceDialog({ id, onClose, onChanged, onStatement }: { id: str
             {manage && d.balance > 0 && <button className="btn !py-1 text-xs" onClick={() => setPay({ amount: String(d.balance), method: "cheque", reference: "", paidOn: todayISO() })}><Plus size={13} />{l("Paiement", "Payment")}</button>}</div>
           {!d.payments.length ? <p className="text-xs text-muted">{l("Aucun paiement.", "No payments.")}</p> : (
             <table className="grid"><tbody>{d.payments.map((p) => (
-              <tr key={p.id}><td>{fmtDate(p.paidOn, loc)}</td><td>{money(p.amountCents / 100, loc)}</td><td className="text-muted">{p.method}{p.reference ? ` · ${p.reference}` : ""}</td><td className="text-xs text-muted">{p.byName}</td>
-                <td className="text-right">{manage && <button className="btn btn-danger !p-1.5" aria-label="remove payment" onClick={() => { if (window.confirm(l("Retirer ce paiement ?", "Remove this payment?"))) void run(() => api(`/api/accounting/invoices/${d.id}/payments/${p.id}`, { method: "DELETE" })); }}><Trash2 size={13} /></button>}</td></tr>))}</tbody></table>)}
+              <tr key={p.id}><td>{fmtDate(p.paidOn, loc)}</td><td>{money(p.amountCents / 100, loc)}</td><td className="text-muted">{p.method === "credit_note" ? l("Note de crédit", "Credit note") : p.method}{p.reference ? ` · ${p.reference}` : ""}</td><td className="text-xs text-muted">{p.byName}</td>
+                <td className="text-right">{manage && p.method !== "credit_note" && <button className="btn btn-danger !p-1.5" aria-label="remove payment" onClick={() => { if (window.confirm(l("Retirer ce paiement ?", "Remove this payment?"))) void run(() => api(`/api/accounting/invoices/${d.id}/payments/${p.id}`, { method: "DELETE" })); }}><Trash2 size={13} /></button>}</td></tr>))}</tbody></table>)}
           {pay && (
             <div className="mt-3 flex flex-wrap items-end gap-2">
               <label><span className="label">{l("Montant", "Amount")}</span><input className="input !w-28" type="number" step="0.01" value={pay.amount} onChange={(e) => setPay({ ...pay, amount: e.target.value })} /></label>
@@ -155,42 +174,50 @@ export function InvoiceDialog({ id, onClose, onChanged, onStatement }: { id: str
       {error && <p role="alert" className="mb-3 mt-3 text-sm text-danger">{error}</p>}
       <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
         <div className="flex gap-2">
-          {d && <button className="btn" onClick={() => window.print()}><Printer size={15} />{l("Imprimer / PDF", "Print / PDF")}</button>}
+          {d && <button className="btn" disabled={pdfBusy} onClick={() => void downloadPdf()}><Download size={15} />{l("Télécharger le PDF", "Download PDF")}</button>}
+          {d && <button className="btn" onClick={() => window.print()}><Printer size={15} />{l("Imprimer", "Print")}</button>}
           {d && manage && d.paid === 0 && (d.status === "draft" || d.status === "sent") && <button className="btn btn-danger" onClick={() => { if (window.confirm(l("Annuler cette facture ? Le travail sera remis à facturer.", "Void this invoice? The work goes back to be billed."))) void action("void"); }}>{l("Annuler la facture", "Void")}</button>}
         </div>
         <div className="flex gap-2"><button className="btn" onClick={onClose}>{l("Fermer", "Close")}</button>
           {draft && !sheet && <button className="btn" disabled={!d && !clientId} onClick={() => void save()}>{l("Enregistrer", "Save")}</button>}
           {d && manage && d.status === "draft" && <button className="btn btn-primary" onClick={() => void action("send")}>{l("Envoyer (finaliser)", "Send (finalize)")}</button>}</div>
       </div>
+      {d?.firmPayTaskId && <p className="mt-3 text-xs text-muted">{l("Tâche de paiement créée", "Payment task created")} → <Link className="text-[var(--brand)] underline" to={`/tasks?open=${d.firmPayTaskId}`} onClick={onClose}>{l("Ouvrir la tâche", "Open the task")}</Link></p>}
       {d?.quickbooksError && <p className="mt-3 text-xs text-warn">QuickBooks : {d.quickbooksError}</p>}
+      {credit && d && <CreditNoteDialog id={null} prefill={{ clientId: d.clientId, invoiceId: d.id, lines: d.lines.map((r) => ({ description: r.description, quantity: r.quantity, unitPrice: r.unitPrice, taxable: r.taxable })) }} onClose={() => setCredit(false)} onChanged={async () => { await refreshAll(); }} />}
       {task && <TaskDialog taskId={task} onClose={() => { setTask(null); void detail.refetch(); }} />}
-      {send && d && <SendDialog kind={send} invoiceId={d.id} number={d.number} defaultTo={d.billingEmail || d.clientEmail} onClose={() => setSend(null)} onSent={refreshAll} />}
+      {send && d && <SendDialog kind={send} invoiceId={d.id} number={d.number} clientId={d.clientId} recipient={d.recipient} onClose={() => setSend(null)} onSent={refreshAll} />}
     </Modal>
   );
 }
 
-/** Emails the invoice (or a reminder) with its figures in the body; the address can be changed. */
-function SendDialog({ kind, invoiceId, number, defaultTo, onClose, onSent }: { kind: "sent" | "reminder"; invoiceId: string; number: string; defaultTo: string; onClose: () => void; onSent: () => Promise<unknown> }) {
+function NoContact({ clientId }: { clientId: string }) {
   const l = useL();
-  const [to, setTo] = useState(defaultTo ?? "");
+  return <p role="alert" className="text-sm text-danger">{l("Aucune personne ressource pour la facturation", "No billing contact")} · <Link className="underline" to={`/clients/${clientId}?tab=contacts`}>{l("Ajouter une personne ressource", "Add a contact")}</Link></p>;
+}
+
+/** Emails the invoice (or a reminder) with its PDF attached; the recipient is always the client's billing contact. */
+function SendDialog({ kind, invoiceId, number, clientId, recipient, onClose, onSent }: { kind: "sent" | "reminder"; invoiceId: string; number: string; clientId: string; recipient: Detail["recipient"]; onClose: () => void; onSent: () => Promise<unknown> }) {
+  const l = useL();
   const [lang, setLang] = useState<"fr" | "en">(l("fr", "en") as "fr" | "en");
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
+  const [noContact, setNoContact] = useState(!recipient.email);
   const [busy, setBusy] = useState(false);
   const go = async () => {
     setBusy(true); setError("");
-    try { await api(`/api/accounting/invoices/${invoiceId}/${kind === "sent" ? "email" : "reminder"}`, { body: { to: to || undefined, lang, ...(kind === "sent" && note ? { note } : {}) } }); await onSent(); onClose(); }
-    catch (e) { const c = errMsg(e, "Error"); setError(c === "no_billing_email" ? l("Ce client n'a pas de courriel de facturation : saisissez une adresse.", "This client has no billing email: type an address.") : c === "nothing_due" ? l("Cette facture n'est pas en retard.", "This invoice is not late.") : igCode(c, l)); }
+    try { await api(`/api/accounting/invoices/${invoiceId}/${kind === "sent" ? "email" : "reminder"}`, { body: { lang, ...(kind === "sent" && note ? { note } : {}) } }); await onSent(); onClose(); }
+    catch (e) { const c = errMsg(e, "Error"); if (c === "no_billing_contact") setNoContact(true); else setError(c === "nothing_due" ? l("Cette facture n'est pas en retard.", "This invoice is not late.") : codeText(c, l) === c ? igCode(c, l) : codeText(c, l)); }
     finally { setBusy(false); }
   };
   return (
     <Modal title={kind === "sent" ? `${l("Envoyer la facture", "Email invoice")} ${number}` : `${l("Rappel de paiement", "Payment reminder")} · ${number}`} onClose={onClose}>
-      <label className="mb-4 block"><span className="label">{l("Destinataire", "Recipient")}</span><input className="input" type="email" value={to} onChange={(e) => setTo(e.target.value)} placeholder={l("Courriel de facturation du client", "The client's billing email")} /></label>
+      <div className="mb-4"><span className="label">{l("Destinataire", "Recipient")}</span>{noContact || !recipient.email ? <NoContact clientId={clientId} /> : <div className="py-1 text-sm">{recipient.contactName ? `${recipient.contactName} · ` : ""}{recipient.email}</div>}</div>
       <label className="mb-4 block"><span className="label">{l("Langue du message", "Message language")}</span><select className="input" value={lang} onChange={(e) => setLang(e.target.value as "fr" | "en")}><option value="fr">Français</option><option value="en">English</option></select></label>
       {kind === "sent" && <label className="mb-4 block"><span className="label">{l("Mot personnel (option)", "Personal note (optional)")}</span><textarea className="input" rows={3} value={note} onChange={(e) => setNote(e.target.value)} /></label>}
-      <p className="mb-3 text-xs text-muted">{l("Le message contient le détail de la facture (échéance, solde). Le PDF en pièce jointe viendra plus tard : imprimez la facture au besoin.", "The message holds the invoice's details (due date, balance). The PDF attachment comes later: print the invoice if needed.")}</p>
+      <p className="mb-3 text-xs text-muted">{l("Le message contient le détail de la facture (échéance, solde) et le PDF est joint.", "The message holds the invoice's details (due date, balance) and the PDF is attached.")}</p>
       {error && <p role="alert" className="mb-3 text-sm text-danger">{error}</p>}
-      <div className="flex justify-end gap-2"><button className="btn" onClick={onClose}>{l("Annuler", "Cancel")}</button><button className="btn btn-primary" disabled={busy} onClick={() => void go()}><Send size={14} />{l("Envoyer", "Send")}</button></div>
+      <div className="flex justify-end gap-2"><button className="btn" onClick={onClose}>{l("Annuler", "Cancel")}</button><button className="btn btn-primary" disabled={busy || noContact || !recipient.email} onClick={() => void go()}><Send size={14} />{l("Envoyer", "Send")}</button></div>
     </Modal>
   );
 }

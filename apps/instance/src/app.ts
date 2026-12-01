@@ -31,6 +31,7 @@ import { expenseRoutes } from "./routes/expenses.ts";
 import { timeAdminRoutes } from "./routes/timeAdmin.ts";
 import { serviceRoutes } from "./routes/services.ts";
 import { invoicingRoutes } from "./routes/invoicing.ts";
+import { creditNoteRoutes } from "./routes/creditNotes.ts";
 import { meetingRoutes } from "./routes/meeting.ts";
 import { pipelineRoutes } from "./routes/pipeline.ts";
 import { vendorPaymentRoutes } from "./routes/vendorPayments.ts";
@@ -130,6 +131,7 @@ export function buildApp(): Hono<Env> {
   app.route("/api/accounting/quickbooks", quickbooksRoutes);
   app.route("/api/accounting", mailingRoutes);
   app.route("/api/accounting", vendorPaymentRoutes);
+  app.route("/api/accounting", creditNoteRoutes);
   app.route("/api/accounting", invoicingRoutes);
   app.route("/api/accounting", accountingRoutes);
   app.route("/api/hr", hrRoutes);

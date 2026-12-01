@@ -1,10 +1,11 @@
 import { PortalAccess } from "./PortalAccess";
 import { useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowDown, ArrowLeft, ArrowUp, Pencil, Plus, Receipt, Star, Trash2 } from "lucide-react";
 import { api } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
+import { useBranding } from "../../lib/theme";
 import { fmtDate, money, useL, useLocale } from "../../lib/l";
 import { Chip, confirmDo, Empty, errMsg, FormDialog, Tabs, useUsers, type FieldDef } from "../../components/kit";
 import { Modal, PageHeader } from "../../components/ui";
@@ -20,7 +21,7 @@ interface Contact { id: string; name: string; email: string; phone: string; titl
 interface Contract { id: string; name: string; kind: string; amount: number; hourlyRate: number | null; cycle: string; startsOn: string | null; endsOn: string | null; status: string; billingPeriod: string; supportDefault: boolean; serviceCount: number }
 interface Detail {
   id: string; name: string; legalName: string; status: "active" | "inactive" | "prospect"; parentId: string | null; parentName: string | null; classKey: string | null; classLabelFr: string | null; classLabelEn: string | null; classColor: string | null;
-  billingEmail: string; billingContactId: string | null; termsDays?: number | null; poRequired?: boolean; autoApproveKinds?: string[]; invoiceNotes?: string;
+  billingEmail: string; billingContactId: string | null; termsDays?: number | null; poRequired?: boolean; invoicesPaidByFirm?: boolean; autoApproveKinds?: string[]; invoiceNotes?: string;
   resource?: { id: string | null; name: string | null; email: string | null; phone: string; label: string }; contacts: Contact[]; contracts: Contract[]; children: { id: string; name: string }[];
   clientType: string; parent: { id: string; name: string } | null; relations: Relation[];
   referralSource: string; referralName: string; referralClientId: string | null; referralClientName: string | null; referralDetail: string; hourlyRate?: number | null; defaultHourlyRate?: number; [k: string]: unknown;
@@ -31,11 +32,13 @@ type Tab = "info" | "contacts" | "contracts" | "tasks" | "invoices" | "billing" 
 export default function ClientDetail() {
   const { id = "" } = useParams();
   const l = useL();
+  const brand = useBranding();
   const loc = useLocale();
   const nav = useNavigate();
   const { can } = useAuth();
   const qc = useQueryClient();
-  const [tab, setTab] = useState<Tab | "">("");
+  const [sp] = useSearchParams();
+  const [tab, setTab] = useState<Tab | "">(() => { const t = sp.get("tab"); return t && ["info", "contacts", "contracts", "tasks", "invoices", "billing", "tracking"].includes(t) ? (t as Tab) : ""; });
   const [dialog, setDialog] = useState<null | { kind: "client" } | { kind: "contact"; row?: Contact } | { kind: "newContract" } | { kind: "order" }>(null);
   const [openContract, setOpenContract] = useState<string | null>(null);
   const [error, setError] = useState("");
@@ -114,6 +117,7 @@ export default function ClientDetail() {
               })}
               {c.defaultHourlyRate != null && <div className="flex justify-between gap-3"><dt className="text-muted">{l("Taux horaire", "Hourly rate")}</dt><dd>{c.hourlyRate != null ? `${money(c.hourlyRate, loc)}/h` : `${money(c.defaultHourlyRate, loc)}/h ${l("(par défaut)", "(default)")}`}</dd></div>}
               <div className="flex justify-between gap-3"><dt className="text-muted">{l("Courriel de facturation", "Billing email")}</dt><dd>{c.billingEmail || <span style={{ color: "var(--danger)" }}>{l("Aucun", "None")}</span>}</dd></div>
+              {c.invoicesPaidByFirm && <div className="flex justify-between gap-3"><dt className="text-muted">{l("Paiement des factures", "Invoice payment")}</dt><dd><Chip tone="ok">{l(`Facture payée par ${brand.appName}`, `Invoice paid by ${brand.appName}`)}</Chip></dd></div>}
               <div className="flex items-center justify-between gap-3"><dt className="text-muted">{l("Classification", "Classification")}</dt>
                 <dd>{can("clients.edit") ? <select className="input !w-auto !py-1" value={c.classKey ?? ""} onChange={(e) => void run(() => api(`/api/clients/${id}`, { method: "PATCH", body: { classKey: e.target.value || null } }))}><option value="">—</option>{classes.data?.map((k) => <option key={k.key} value={k.key}>{l(k.labelFr, k.labelEn)}</option>)}</select> : <ClassChip fr={c.classLabelFr} en={c.classLabelEn} color={c.classColor} />}</dd></div>
               <div className="flex justify-between gap-3"><dt className="text-muted">{l("Adresse", "Address")}</dt><dd className="text-right">{[c.address, c.city, c.province, c.postalCode].filter(Boolean).join(", ") || "—"}</dd></div>
@@ -211,14 +215,15 @@ export default function ClientDetail() {
 
 function BillingTab({ c, editable, onSaved }: { c: Detail; editable: boolean; onSaved: () => Promise<unknown> }) {
   const l = useL();
-  const [v, setV] = useState({ billingEmail: c.billingEmail, termsDays: c.termsDays != null ? String(c.termsDays) : "", poRequired: Boolean(c.poRequired), autoApproveKinds: c.autoApproveKinds ?? [], invoiceNotes: c.invoiceNotes ?? "" });
+  const brand = useBranding();
+  const [v, setV] = useState({ invoicesPaidByFirm: Boolean(c.invoicesPaidByFirm), billingEmail: c.billingEmail, termsDays: c.termsDays != null ? String(c.termsDays) : "", poRequired: Boolean(c.poRequired), autoApproveKinds: c.autoApproveKinds ?? [], invoiceNotes: c.invoiceNotes ?? "" });
   const [msg, setMsg] = useState("");
   const [error, setError] = useState("");
   const kinds = [["contract", l("Lignes de contrat", "Contract lines")], ["time", l("Temps", "Time")], ["expense", l("Dépenses", "Expenses")], ["manual", l("Lignes manuelles", "Manual lines")]] as const;
   const save = async () => {
     setError(""); setMsg("");
     try {
-      await api(`/api/clients/${c.id}`, { method: "PATCH", body: { billingEmail: v.billingEmail, termsDays: v.termsDays === "" ? null : Number(v.termsDays), poRequired: v.poRequired, autoApproveKinds: v.autoApproveKinds, invoiceNotes: v.invoiceNotes } });
+      await api(`/api/clients/${c.id}`, { method: "PATCH", body: { billingEmail: v.billingEmail, termsDays: v.termsDays === "" ? null : Number(v.termsDays), poRequired: v.poRequired, invoicesPaidByFirm: v.invoicesPaidByFirm, autoApproveKinds: v.autoApproveKinds, invoiceNotes: v.invoiceNotes } });
       await onSaved(); setMsg(l("Enregistré", "Saved"));
     } catch (e) { setError(codeText(errMsg(e, "Error"), l)); }
   };
@@ -229,6 +234,8 @@ function BillingTab({ c, editable, onSaved }: { c: Detail; editable: boolean; on
           <span className="mt-1 block text-xs text-muted">{c.billingContactId ? l("Suit le courriel du contact de facturation.", "Follows the billing contact's email.") : l("Saisi à la main. Choisissez un contact de facturation (reçu) pour le lier.", "Typed by hand. Pick a billing contact (receipt) to link it.")}</span></label>
         <label className="mb-4 block"><span className="label">{l("Délai de paiement (jours)", "Payment terms (days)")}</span><input className="input" type="number" min="0" disabled={!editable} placeholder={l("Défaut du cabinet", "Firm default")} value={v.termsDays} onChange={(e) => setV({ ...v, termsDays: e.target.value })} /></label>
         <label className="mb-4 flex items-center gap-2 pt-6 text-sm"><input type="checkbox" className="h-4 w-4 accent-[var(--brand)]" disabled={!editable} checked={v.poRequired} onChange={(e) => setV({ ...v, poRequired: e.target.checked })} />{l("Numéro de bon de commande requis", "Purchase order number required")}</label>
+        <div className="mb-4 sm:col-span-2"><label className="flex items-center gap-2 text-sm"><input type="checkbox" className="h-4 w-4 accent-[var(--brand)]" disabled={!editable} checked={v.invoicesPaidByFirm} onChange={(e) => setV({ ...v, invoicesPaidByFirm: e.target.checked })} />{l(`Facture payée par ${brand.appName}`, `Invoice paid by ${brand.appName}`)}</label>
+          <span className="mt-1 block text-xs text-muted">{l("Quand une facture est envoyée, une tâche (avec le PDF) est créée pour la personne ressource du client afin qu'elle la paie.", "When an invoice is sent, a task (with the PDF) is created for the client's resource person so they pay it.")}</span></div>
         <div className="mb-4 sm:col-span-2"><span className="label">{l("Approuver automatiquement le travail à facturer", "Auto-approve work to bill")}</span>
           <div className="flex flex-wrap gap-3">{kinds.map(([k, label]) => <label key={k} className="flex items-center gap-2 text-sm"><input type="checkbox" className="h-4 w-4 accent-[var(--brand)]" disabled={!editable} checked={v.autoApproveKinds.includes(k)} onChange={(e) => setV({ ...v, autoApproveKinds: e.target.checked ? [...v.autoApproveKinds, k] : v.autoApproveKinds.filter((x) => x !== k) })} />{label}</label>)}</div></div>
         <label className="mb-4 block sm:col-span-2"><span className="label">{l("Notes sur les factures", "Invoice notes")}</span><textarea className="input" rows={3} disabled={!editable} value={v.invoiceNotes} onChange={(e) => setV({ ...v, invoiceNotes: e.target.value })} /></label>

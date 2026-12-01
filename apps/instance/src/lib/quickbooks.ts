@@ -245,3 +245,56 @@ export async function invoiceBalance(id: string): Promise<{ balance: number; tot
   try { const r = (await qbo<{ Invoice: { Balance: number; TotalAmt: number } }>("GET", `/invoice/${encodeURIComponent(id)}`)).Invoice; return { balance: Number(r.Balance), total: Number(r.TotalAmt) }; }
   catch (e) { if (e instanceof ServiceError && e.code === "not_found") return null; throw e; }
 }
+
+// ---------------------------------------------------------------- Credit memos (notes de crédit)
+export interface PushCredit { number: string; customerId: string; issueDate: string; note: string; email: string; lines: { description: string; quantity: number; unitPrice: number }[]; gst: number; qst: number; gstRate: number; qstRate: number; existing?: { id: string } }
+
+/**
+ * Creates the credit memo in QuickBooks (or updates it, sparse, when it was sent before: never doubled). Same duplicate rules
+ * as invoices: request id by content, look-up by document number before creating, saved QuickBooks id on the credit note.
+ * Taxes follow the invoice rule: the chosen tax code on the lines, or GST/QST as their own lines.
+ */
+export async function pushCreditMemo(i: PushCredit): Promise<{ id: string; total: number }> {
+  const item = await serviceItemId();
+  const taxCode = (await loadIntegration("quickbooks")).config.taxCodeId?.trim() || "";
+  const line = (description: string, qty: number, price: number) => ({ Amount: money(qty, price), DetailType: "SalesItemLineDetail", Description: description.slice(0, 4000), SalesItemLineDetail: { ItemRef: { value: item }, Qty: qty, UnitPrice: price, ...(taxCode ? { TaxCodeRef: { value: taxCode } } : {}) } });
+  const lines = [...i.lines.map((l) => line(l.description, l.quantity, l.unitPrice)), ...(!taxCode && i.gst ? [line(`TPS/GST (${i.gstRate}%)`, 1, i.gst)] : []), ...(!taxCode && i.qst ? [line(`TVQ/QST (${i.qstRate}%)`, 1, i.qst)] : [])];
+  const body: Record<string, unknown> = { CustomerRef: { value: i.customerId }, TxnDate: i.issueDate, DocNumber: i.number.slice(0, 21), PrivateNote: i.note.slice(0, 4000), Line: lines, ...(taxCode ? { GlobalTaxCalculation: "TaxExcluded" } : {}), ...(i.email ? { BillEmail: { Address: i.email } } : {}) };
+  let existingId = i.existing?.id;
+  if (!existingId) existingId = (await qboQuery<{ Id: string }>(`select Id from CreditMemo where DocNumber = '${q(String(body.DocNumber))}' and CustomerRef = '${q(i.customerId)}'`))[0]?.Id;
+  if (existingId) {
+    const cur = (await qbo<{ CreditMemo: { SyncToken: string } }>("GET", `/creditmemo/${encodeURIComponent(existingId)}`)).CreditMemo;
+    const upd = { ...body, Id: existingId, SyncToken: cur.SyncToken, sparse: true };
+    const r = await qbo<{ CreditMemo: { Id: string; TotalAmt: number } }>("POST", "/creditmemo", upd, requestIdFor("creditmemo-update", existingId, upd));
+    return { id: r.CreditMemo.Id, total: Number(r.CreditMemo.TotalAmt) };
+  }
+  const r = await qbo<{ CreditMemo: { Id: string; TotalAmt: number } }>("POST", "/creditmemo", body, requestIdFor("creditmemo", i.number, body));
+  return { id: r.CreditMemo.Id, total: Number(r.CreditMemo.TotalAmt) };
+}
+
+/** Voids the credit memo (read first for its SyncToken). Gone or already voided counts as done; any other failure throws. */
+export async function voidCreditMemo(id: string): Promise<{ alreadyVoid: boolean }> {
+  let cur: { SyncToken: string; TotalAmt?: number; PrivateNote?: string };
+  try { cur = (await qbo<{ CreditMemo: typeof cur }>("GET", `/creditmemo/${encodeURIComponent(id)}`)).CreditMemo; }
+  catch (e) { if (e instanceof ServiceError && e.code === "not_found") return { alreadyVoid: true }; throw e; }
+  if (Number(cur.TotalAmt) === 0 && /void/i.test(cur.PrivateNote ?? "")) return { alreadyVoid: true };
+  const b = { Id: id, SyncToken: cur.SyncToken };
+  await qbo("POST", "/creditmemo?operation=void", b, requestIdFor("void-creditmemo", id, b));
+  return { alreadyVoid: false };
+}
+
+/** Applies a credit memo to an invoice in QuickBooks: a zero-amount Payment that links the two (so the invoice balance drops there too). */
+export async function linkCreditToInvoice(i: { customerId: string; invoiceId: string; creditId: string; amount: number; date: string }): Promise<{ id: string }> {
+  const body = { CustomerRef: { value: i.customerId }, TotalAmt: 0, TxnDate: i.date, Line: [{ Amount: i.amount, LinkedTxn: [{ TxnId: i.invoiceId, TxnType: "Invoice" }, { TxnId: i.creditId, TxnType: "CreditMemo" }] }] };
+  const r = await qbo<{ Payment: { Id: string } }>("POST", "/payment", body, requestIdFor("credit-link", `${i.invoiceId}|${i.creditId}`, body));
+  return { id: r.Payment.Id };
+}
+
+/** Voids the linking payment (already gone counts as done). */
+export async function voidLinkPayment(id: string): Promise<void> {
+  let cur: { SyncToken: string };
+  try { cur = (await qbo<{ Payment: typeof cur }>("GET", `/payment/${encodeURIComponent(id)}`)).Payment; }
+  catch (e) { if (e instanceof ServiceError && e.code === "not_found") return; throw e; }
+  const b = { Id: id, SyncToken: cur.SyncToken };
+  await qbo("POST", "/payment?operation=void", b, requestIdFor("void-payment", id, b));
+}

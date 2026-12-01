@@ -8,6 +8,7 @@ import { requirePermission, type Env } from "../auth/session.ts";
 import { config } from "../config.ts";
 import * as license from "../license.ts";
 import { mailReady, sendMail, validEmail, welcomeMail } from "../lib/mail.ts";
+import { invoicePdf, pdfHeaders } from "../lib/documentPdf.ts";
 import { Fail, invoiceDetail, statementOf, WITH_PAID } from "./invoicing.ts";
 import { auth, body, camel, camelRows, isUuid } from "./util.ts";
 
@@ -78,6 +79,16 @@ portalRoutes.get("/invoices/:id", clientGuard("clientportal.invoices.view"), asy
     lines: d.lines.map((l) => pick(l, ["id", "description", "quantity", "unitPrice", "taxable", "amount"])),
     payments: d.payments.map((p) => pick(p, ["id", "paidOn", "amountCents", "method", "reference"])),
   });
+});
+
+/** The PDF of the client's own invoice (same ownership rule as the detail: sent or paid, and theirs). */
+portalRoutes.get("/invoices/:id/pdf", clientGuard("clientportal.invoices.view"), async (c) => {
+  const id = c.req.param("id");
+  if (!isUuid(id)) throw new Fail(404, "not_found");
+  const own = (await pool.query("select 1 from invoices where id = $1 and client_id = $2 and status in ('sent','paid')", [id, clientOf(c)])).rowCount;
+  if (!own) throw new Fail(404, "not_found");
+  const p = await invoicePdf(id);
+  return new Response(new Uint8Array(p.buffer), { headers: pdfHeaders(p.filename) });
 });
 
 portalRoutes.get("/statement", clientGuard("clientportal.invoices.view"), async (c) => c.json(await statementOf(clientOf(c))));

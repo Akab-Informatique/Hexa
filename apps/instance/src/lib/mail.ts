@@ -3,7 +3,8 @@ import { http, loadIntegration, ServiceError, URLS } from "./services.ts";
 // Sending email through the firm's own Mailjet account (Send API v3.1). Nothing is ever sent unless the integration
 // is saved and switched on; callers check `mailReady()` and keep the message "pending" otherwise.
 export interface Recipient { email: string; name?: string }
-export interface Mail { to: Recipient[]; subject: string; html: string; text?: string; replyTo?: Recipient; from?: Recipient }
+export interface Attachment { filename: string; contentType: string; base64: string }
+export interface Mail { to: Recipient[]; subject: string; html: string; text?: string; replyTo?: Recipient; from?: Recipient; attachments?: Attachment[] }
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export const validEmail = (s: string | null | undefined): s is string => Boolean(s && EMAIL.test(s.trim()));
@@ -31,6 +32,7 @@ export async function sendMail(mail: Mail): Promise<{ sent: number; failed: { em
         From: { Email: from.email, ...(from.name ? { Name: from.name } : {}) }, To: [{ Email: r.email, ...(r.name ? { Name: r.name } : {}) }],
         ...(mail.replyTo ? { ReplyTo: { Email: mail.replyTo.email, ...(mail.replyTo.name ? { Name: mail.replyTo.name } : {}) } } : {}),
         Subject: mail.subject, HTMLPart: mail.html, ...(mail.text ? { TextPart: mail.text } : {}),
+        ...(mail.attachments?.length ? { Attachments: mail.attachments.map((a) => ({ ContentType: a.contentType, Filename: a.filename.replace(/[^\w.\- ]+/g, "_").slice(0, 120), Base64Content: a.base64 })) } : {}),
       })) }),
     });
     if (res.status === 401 || res.status === 403) throw new ServiceError(502, "mailjet_refused", "the API key or secret key was refused");
@@ -94,4 +96,14 @@ export function welcomeMail(d: { firm: string; name: string; link: string; hours
   const intro = fr ? `Un accès au portail client de ${d.firm} a été créé pour vous. Choisissez votre mot de passe avec le lien ci-dessous (valide ${d.hours} h).` : `A ${d.firm} client portal account was created for you. Choose your password with the link below (valid for ${d.hours} h).`;
   const html = wrap(d.firm, `<p>${fr ? "Bonjour" : "Hello"} ${esc(d.name)},</p><p>${esc(intro)}</p><p><a href="${esc(d.link)}" style="display:inline-block;padding:10px 18px;border-radius:8px;background:#6d4aff;color:#fff;text-decoration:none">${fr ? "Choisir mon mot de passe" : "Choose my password"}</a></p><p style="color:#666;font-size:13px">${esc(d.link)}</p>`);
   return { subject, html, text: `${intro}\n\n${d.link}` };
+}
+
+export interface CreditMailData { firm: string; number: string; client: string; total: number; issueDate: string; invoiceNumber: string | null; reason: string; note?: string }
+export function creditNoteMail(d: CreditMailData, lang: "fr" | "en"): { subject: string; html: string; text: string } {
+  const fr = lang === "fr";
+  const subject = fr ? `Note de crédit ${d.number}` : `Credit note ${d.number}`;
+  const intro = fr ? "Veuillez trouver ci-joint votre note de crédit (PDF)." : "Please find your credit note attached (PDF).";
+  const rows: [string, string][] = [[fr ? "Note de crédit" : "Credit note", d.number], ["Date", day(d.issueDate, lang)], ...(d.invoiceNumber ? [[fr ? "Facture visée" : "Invoice", d.invoiceNumber] as [string, string]] : []), ...(d.reason ? [[fr ? "Motif" : "Reason", d.reason] as [string, string]] : []), ["Total", money(d.total, lang)]];
+  const html = wrap(d.firm, `<p>${fr ? "Bonjour" : "Hello"} ${esc(d.client)},</p><p>${intro}</p><table style="border-collapse:collapse">${rows.map(([k, v]) => `<tr><td style="padding:4px 14px 4px 0;color:#666">${esc(k)}</td><td style="padding:4px 0">${esc(v)}</td></tr>`).join("")}</table>${d.note ? `<p>${esc(d.note).replace(/\n/g, "<br>")}</p>` : ""}`);
+  return { subject, html, text: `${intro}\n\n${rows.map(([k, v]) => `${k}: ${v}`).join("\n")}${d.note ? `\n\n${d.note}` : ""}` };
 }

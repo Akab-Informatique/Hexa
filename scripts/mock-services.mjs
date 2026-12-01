@@ -8,12 +8,14 @@ const MS = { clientId: "ms-client-id", secret: "ms-secret", code: "MSCODE" };
 const QB = { clientId: "qb-client-id", secret: "qb-secret", code: "QBCODE", realm: "9130000000000001" };
 const MJ = { auth: "Basic " + Buffer.from("mock-key:mock-secret").toString("base64") };
 
-const state = { mails: [], seq: 1, msAccess: new Set(), msRefresh: new Set(), qbAccess: new Set(), qbRefresh: new Set(), customers: [], items: [], invoices: [], nextId: 100, rids: new Map() };
+const state = { mails: [], seq: 1, msAccess: new Set(), msRefresh: new Set(), qbAccess: new Set(), qbRefresh: new Set(), customers: [], items: [], invoices: [], creditMemos: [], payments: [], nextId: 100, rids: new Map() };
 const reset = () => {
   Object.assign(state, { mails: [], msAccess: new Set(), msRefresh: new Set(), qbAccess: new Set(), qbRefresh: new Set(), nextId: 100 });
   state.customers = [{ Id: "58", DisplayName: "Boulangerie Dupont", SyncToken: "0" }, { Id: "59", DisplayName: "Autre Client Ltée", SyncToken: "0" }];
   state.items = [];
   state.invoices = [];
+  state.creditMemos = [];
+  state.payments = [];
 };
 reset();
 
@@ -35,16 +37,19 @@ const server = http.createServer(async (req, res) => {
   if (p === "/_mock/expire") { state.msAccess.clear(); state.qbAccess.clear(); return send(res, 200, { ok: true }); }
   if (p === "/_mock/revoke") { state.msRefresh.clear(); state.msAccess.clear(); state.qbRefresh.clear(); state.qbAccess.clear(); return send(res, 200, { ok: true }); }
   if (p === "/_mock/qbo/pay") { const b = json(); const inv = state.invoices.find((i) => i.Id === b.invoiceId); if (inv) inv.Balance = Math.max(0, Math.round((inv.Balance - Number(b.amount)) * 100) / 100); return send(res, 200, { ok: Boolean(inv), balance: inv?.Balance }); }
-  if (p === "/_mock/qbo/state") return send(res, 200, { customers: state.customers, invoices: state.invoices, items: state.items });
+  if (p === "/_mock/qbo/state") return send(res, 200, { customers: state.customers, invoices: state.invoices, items: state.items, creditMemos: state.creditMemos, payments: state.payments });
 
   // ---------------- Mailjet
   if (p === "/v3.1/send" && req.method === "POST") {
     if (req.headers.authorization !== MJ.auth) return send(res, 401, { ErrorMessage: "API key authentication/authorization failure" });
     const b = json();
     const out = (b.Messages ?? []).map((m) => {
-      const bad = !m.From?.Email || !m.To?.[0]?.Email || !m.Subject || !(m.HTMLPart || m.TextPart);
+      // Attachments must carry ContentType, Filename and Base64Content (like Mailjet v3.1).
+      const badAtt = (m.Attachments ?? []).some((a) => !a.ContentType || !a.Filename || typeof a.Base64Content !== "string" || !a.Base64Content);
+      const bad = badAtt || !m.From?.Email || !m.To?.[0]?.Email || !m.Subject || !(m.HTMLPart || m.TextPart);
       if (bad || String(m.To[0].Email).startsWith("reject@")) return { Status: "error", Errors: [{ ErrorMessage: bad ? "Missing field" : "Recipient rejected" }] };
-      state.mails.push({ id: state.seq++, from: m.From, to: m.To, replyTo: m.ReplyTo ?? null, subject: m.Subject, html: m.HTMLPart ?? "", text: m.TextPart ?? "" });
+      state.mails.push({ id: state.seq++, from: m.From, to: m.To, replyTo: m.ReplyTo ?? null, subject: m.Subject, html: m.HTMLPart ?? "", text: m.TextPart ?? "",
+        attachments: (m.Attachments ?? []).map((a) => { const buf = Buffer.from(a.Base64Content, "base64"); return { filename: a.Filename, contentType: a.ContentType, size: buf.length, head: buf.subarray(0, 5).toString("latin1") }; }) });
       return { Status: "success", To: m.To.map((t) => ({ Email: t.Email, MessageID: 1000 + state.seq })) };
     });
     return send(res, out.some((o) => o.Status === "error") ? 400 : 200, { Messages: out });
@@ -140,6 +145,7 @@ const server = http.createServer(async (req, res) => {
       }
       if (/from Item/i.test(sql)) return send(res, 200, { QueryResponse: { Item: state.items.filter((i) => /Name = 'Services'/.test(sql) ? i.Name === "Services" : true) } });
       if (/from Invoice/i.test(sql)) { const dn = /DocNumber = '((?:[^'\\]|\\.)*)'/i.exec(sql)?.[1]?.replace(/\\'/g, "'"); return send(res, 200, { QueryResponse: { Invoice: state.invoices.filter((i) => i.DocNumber === dn) } }); }
+      if (/from CreditMemo/i.test(sql)) { const dn = /DocNumber = '((?:[^'\\]|\\.)*)'/i.exec(sql)?.[1]?.replace(/\\'/g, "'"); return send(res, 200, { QueryResponse: { CreditMemo: state.creditMemos.filter((i) => i.DocNumber === dn) } }); }
       if (/from TaxCode/i.test(sql)) return send(res, 200, { QueryResponse: { TaxCode: [{ Id: "5", Name: "GST/QST QC - 9.975", Active: true }] } });
       if (/from Account/i.test(sql)) return send(res, 200, { QueryResponse: { Account: [{ Id: "1", Name: "Services", AccountType: "Income" }] } });
       return send(res, 200, { QueryResponse: {} });
@@ -177,6 +183,69 @@ const server = http.createServer(async (req, res) => {
       state.invoices.push(inv);
       return send(res, 200, { Invoice: inv });
     }
+    if (path === "/creditmemo" && req.method === "POST") {
+      const b = json();
+      if (url.searchParams.get("operation") === "void") {
+        const cur = state.creditMemos.find((i) => i.Id === b.Id);
+        if (!cur) return fault(res, 400, "610", "Object Not Found");
+        if (b.SyncToken !== cur.SyncToken) return fault(res, 400, "5010", "Stale Object Error");
+        // Like Intuit: a credit memo that is still applied to an invoice must be unlinked (its payment voided) first.
+        if (cur.Balance < cur.TotalAmt) return fault(res, 400, "6000", "Business Validation Error", "Credit memo is applied to a transaction");
+        Object.assign(cur, { TotalAmt: 0, Balance: 0, PrivateNote: "Voided", SyncToken: String(Number(cur.SyncToken) + 1) });
+        return send(res, 200, { CreditMemo: cur });
+      }
+      if (!b.CustomerRef?.value || !state.customers.some((c) => c.Id === b.CustomerRef.value)) return fault(res, 400, "2500", "Invalid Reference Id", "CustomerRef");
+      if (!Array.isArray(b.Line) || !b.Line.length || b.Line.some((l) => !l.SalesItemLineDetail?.ItemRef?.value)) return fault(res, 400, "2020", "Line with ItemRef required");
+      if (b.DueDate) return fault(res, 400, "2020", "DueDate is not a CreditMemo field");
+      const total = Math.round(b.Line.reduce((a, l) => a + Number(l.Amount), 0) * 100) / 100;
+      if (b.Id) {
+        const cur = state.creditMemos.find((i) => i.Id === b.Id);
+        if (!cur) return fault(res, 400, "610", "Object Not Found");
+        if (b.SyncToken !== cur.SyncToken) return fault(res, 400, "5010", "Stale Object Error");
+        const used = Math.round((cur.TotalAmt - cur.Balance) * 100) / 100;
+        Object.assign(cur, b, { TotalAmt: total, Balance: Math.round((total - used) * 100) / 100, SyncToken: String(Number(cur.SyncToken) + 1) });
+        return send(res, 200, { CreditMemo: cur });
+      }
+      const cm = { Id: String(state.nextId++), SyncToken: "0", TotalAmt: total, Balance: total, ...b };
+      state.creditMemos.push(cm);
+      return send(res, 200, { CreditMemo: cm });
+    }
+    const cmOne = /^\/creditmemo\/(.+)$/.exec(path);
+    if (cmOne && req.method === "GET") { const cm = state.creditMemos.find((i) => i.Id === cmOne[1]); return cm ? send(res, 200, { CreditMemo: cm }) : fault(res, 400, "610", "Object Not Found"); }
+    // A zero-amount payment that links a credit memo to an invoice: both balances drop by the linked amount.
+    if (path === "/payment" && req.method === "POST") {
+      const b = json();
+      if (url.searchParams.get("operation") === "void") {
+        const cur = state.payments.find((x) => x.Id === b.Id);
+        if (!cur) return fault(res, 400, "610", "Object Not Found");
+        if (b.SyncToken !== cur.SyncToken) return fault(res, 400, "5010", "Stale Object Error");
+        if (!cur.voided) {
+          for (const l of cur.Line ?? []) {
+            const inv = state.invoices.find((i) => i.Id === l.LinkedTxn?.find((t) => t.TxnType === "Invoice")?.TxnId);
+            const cm = state.creditMemos.find((i) => i.Id === l.LinkedTxn?.find((t) => t.TxnType === "CreditMemo")?.TxnId);
+            if (inv) inv.Balance = Math.round((inv.Balance + Number(l.Amount)) * 100) / 100;
+            if (cm) cm.Balance = Math.round((cm.Balance + Number(l.Amount)) * 100) / 100;
+          }
+          Object.assign(cur, { voided: true, SyncToken: String(Number(cur.SyncToken) + 1) });
+        }
+        return send(res, 200, { Payment: cur });
+      }
+      if (!b.CustomerRef?.value || !Array.isArray(b.Line) || !b.Line.length) return fault(res, 400, "2020", "CustomerRef and Line required");
+      const links = [];
+      for (const l of b.Line) {
+        const inv = state.invoices.find((i) => i.Id === l.LinkedTxn?.find((t) => t.TxnType === "Invoice")?.TxnId);
+        const cm = state.creditMemos.find((i) => i.Id === l.LinkedTxn?.find((t) => t.TxnType === "CreditMemo")?.TxnId);
+        if (!inv || !cm) return fault(res, 400, "2500", "Invalid Reference Id", "LinkedTxn");
+        if (Number(l.Amount) > inv.Balance + 0.001 || Number(l.Amount) > cm.Balance + 0.001) return fault(res, 400, "6000", "Business Validation Error", "Amount exceeds balance");
+        links.push({ inv, cm, amount: Number(l.Amount) });
+      }
+      for (const k of links) { k.inv.Balance = Math.round((k.inv.Balance - k.amount) * 100) / 100; k.cm.Balance = Math.round((k.cm.Balance - k.amount) * 100) / 100; }
+      const pay = { Id: String(state.nextId++), SyncToken: "0", ...b };
+      state.payments.push(pay);
+      return send(res, 200, { Payment: pay });
+    }
+    const payOne = /^\/payment\/(.+)$/.exec(path);
+    if (payOne && req.method === "GET") { const x = state.payments.find((i) => i.Id === payOne[1]); return x ? send(res, 200, { Payment: x }) : fault(res, 400, "610", "Object Not Found"); }
     const one = /^\/invoice\/(.+)$/.exec(path);
     if (one && req.method === "GET") { const inv = state.invoices.find((i) => i.Id === one[1]); return inv ? send(res, 200, { Invoice: inv }) : fault(res, 400, "610", "Object Not Found"); }
     return send(res, 404, { Fault: { Error: [{ Message: "Not found" }] } });

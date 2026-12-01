@@ -611,20 +611,68 @@ const tm = await post("/api/admin/integrations/mailjet/test", { to: "dest@exampl
 ok("the test email goes out with the right credentials", tm.status === 200 && (await mockMails()).some((m) => m.subject.startsWith("Test Hexa") && m.to[0].Email === "dest@example.com" && m.from.Email === "firme@acme.test"));
 const draftInv = (await post("/api/accounting/invoices", { clientId: bid, lines: [{ description: "SMOKE draft", quantity: 1, unitPrice: 10 }] })).body.id;
 ok("a draft invoice cannot be emailed", (await post(`/api/accounting/invoices/${draftInv}/email`, { to: "x@example.com" })).body?.error === "invoice_not_sent");
-ok("an invoice with no billing address asks for one", (await post(`/api/accounting/invoices/${madeInv.created[0]}/email`, {})).body?.error === "no_billing_email");
-const ie = await post(`/api/accounting/invoices/${madeInv.created[0]}/email`, { to: "compta@client.example", lang: "en", note: "SMOKE merci" });
+const noBc = (await post(`/api/accounting/invoices/${madeInv.created[0]}/email`, {})).body;
+ok("an invoice for a client with no billing contact is not sent (no_billing_contact, with the client id)", noBc?.error === "no_billing_contact" && noBc.detail === bid, JSON.stringify(noBc));
+await call("PATCH", `/api/clients/${bid}`, { billingEmail: "compta@client.example" });
+const ie = await post(`/api/accounting/invoices/${madeInv.created[0]}/email`, { lang: "en", note: "SMOKE merci" });
 const ieMail = (await mockMails()).find((m) => m.to[0].Email === "compta@client.example");
 ok("the invoice email carries its figures and marks the invoice as emailed", ie.status === 200 && ieMail.subject.startsWith("Invoice F-") && ieMail.html.includes("SMOKE merci") && ieMail.text.includes("Balance due") && (await call("GET", `/api/accounting/invoices/${madeInv.created[0]}`)).body.emailedAt !== null);
 ok("staff cannot email invoices", (await post(`/api/accounting/invoices/${madeInv.created[0]}/email`, { to: "x@example.com" }, uc)).status === 403);
 const lateInv = (await post("/api/accounting/invoices", { clientId: ccid, lines: [{ description: "SMOKE en retard", quantity: 1, unitPrice: 200 }], dueDate: plus(-20) })).body.id;
 await post(`/api/accounting/invoices/${lateInv}/action`, { action: "send" });
 ok("a reminder only for an invoice that is late", (await post(`/api/accounting/invoices/${bi.id}/reminder`, { to: "x@example.com" })).body?.error === "nothing_due");
-ok("the reminder says how late it is", (await post(`/api/accounting/invoices/${lateInv}/reminder`, { to: "rappel@client.example" })).status === 200 && (await mockMails()).some((m) => m.to[0].Email === "rappel@client.example" && /Rappel/.test(m.subject) && /20/.test(m.subject)));
+ok("the reminder says how late it is", (await post(`/api/accounting/invoices/${lateInv}/reminder`, {})).status === 200 && (await mockMails()).some((m) => m.to[0].Email === "other@smoke.example" && /Rappel/.test(m.subject) && /20/.test(m.subject)));
 ok("account statement by email", (await post(`/api/accounting/clients/${ccid}/statement/email`, {})).status === 200 && (await mockMails()).some((m) => m.to[0].Email === "other@smoke.example" && m.subject.startsWith("Relevé")));
 await call("PUT", "/api/accounting/reminders/settings", { enabled: true, from: null, levels: [5, 15], lang: "fr" });
 const run1 = (await post("/api/accounting/reminders/run", {})).body, run2 = (await post("/api/accounting/reminders/run", {})).body;
 ok("automatic reminders: the first run sends, a second run sends nothing more (once per level)", run1.sent >= 1 && run2.sent === 0, JSON.stringify([run1, run2]));
-ok("…to the client's billing address", (await mockMails()).filter((m) => m.to[0].Email === "other@smoke.example" && /^Rappel/.test(m.subject)).length === 1);
+ok("…to the client's billing address", (await mockMails()).filter((m) => m.to[0].Email === "other@smoke.example" && /^Rappel/.test(m.subject)).length === 2);
+
+// ---- Facturer et envoyer: PDF, billing contact required, email with the PDF attached ----
+const rawGet = async (path, as = cookie) => { const r = await fetch(BASE + path, { headers: { cookie: as } }); return { status: r.status, type: r.headers.get("content-type") ?? "", buf: Buffer.from(await r.arrayBuffer()) }; };
+const fsA = (await post("/api/clients", { name: "SMOKE Send A" })).body.id;
+const fsB = (await post("/api/clients", { name: "SMOKE Send B" })).body.id;
+await post(`/api/clients/${fsA}/contacts`, { name: "Alice Compta", email: "alice@senda.example" });
+for (const cl of [fsA, fsB]) { const it = (await post("/api/accounting/billing-items", { clientId: cl, description: "SMOKE à facturer éà", quantity: 2, unitPrice: 50 })).body.id; await post("/api/accounting/billing-items/decision", { ids: [it], decision: "approve" }); }
+const fsPrev = (await post("/api/accounting/invoices/from-items", { preview: true, mode: "send", clientIds: [fsA, fsB] })).body;
+ok("preview: A can be sent to its billing contact, B cannot", fsPrev.clients.find((x) => x.clientId === fsA)?.recipient === "alice@senda.example" && fsPrev.clients.find((x) => x.clientId === fsA)?.deliver === null && fsPrev.clients.find((x) => x.clientId === fsB)?.deliver === "no_billing_contact", JSON.stringify(fsPrev));
+const fsSend = (await post("/api/accounting/invoices/from-items", { mode: "send", lang: "fr", clientIds: [fsA, fsB] })).body;
+ok("facturer et envoyer: client A invoiced, finalized and emailed", fsSend.results?.length === 1 && fsSend.results[0].clientId === fsA && fsSend.results[0].status === "sent" && fsSend.results[0].to === "alice@senda.example", JSON.stringify(fsSend));
+ok("client B has no billing contact: no_billing_contact, nothing invoiced, work stays approved", fsSend.skipped.some((x) => x.clientId === fsB && x.reason === "no_billing_contact") && (await call("GET", `/api/accounting/billing-items?status=approved&client=${fsB}`)).body.length === 1);
+const fsInv = (await call("GET", `/api/accounting/invoices/${fsSend.results[0].invoiceId}`)).body;
+ok("the invoice is sent and marked emailed", fsInv.status === "sent" && fsInv.emailedAt !== null);
+const fsPdf = await rawGet(`/api/accounting/invoices/${fsInv.id}/pdf`);
+ok("the PDF endpoint returns application/pdf", fsPdf.status === 200 && fsPdf.type.startsWith("application/pdf") && fsPdf.buf.subarray(0, 5).toString() === "%PDF-");
+ok("the PDF needs a signed-in user", (await rawGet(`/api/accounting/invoices/${fsInv.id}/pdf`, "")).status === 401);
+const fsMail = (await mockMails()).find((m) => m.to[0].Email === "alice@senda.example");
+ok("the email carries the PDF as an attachment", fsMail?.attachments?.length === 1 && fsMail.attachments[0].contentType === "application/pdf" && fsMail.attachments[0].head === "%PDF-" && fsMail.attachments[0].filename.startsWith("Facture-"), JSON.stringify(fsMail?.attachments));
+const fsManual = (await post("/api/accounting/invoices", { clientId: fsB, lines: [{ description: "x", quantity: 1, unitPrice: 1 }] })).body.id;
+await post(`/api/accounting/invoices/${fsManual}/action`, { action: "send" });
+const fsManualMail = await post(`/api/accounting/invoices/${fsManual}/email`, {});
+ok("emailing by hand also refuses when there is no billing contact", fsManualMail.status === 409 && fsManualMail.body.error === "no_billing_contact" && fsManualMail.body.detail === fsB);
+
+// ---- Invoice paid by the firm: a task with the PDF and a notification for the resource person, once ----
+const fpMe = (await call("GET", "/api/hr/staff")).body.find((x) => x.email === email).id;
+const fpOn = (await post("/api/clients", { name: "SMOKE Paid By Firm" })).body.id, fpOff = (await post("/api/clients", { name: "SMOKE Not By Firm" })).body.id;
+await post(`/api/clients/${fpOn}/contacts`, { name: "Bob", email: "bob@fp.example" });
+await call("PATCH", `/api/clients/${fpOn}`, { invoicesPaidByFirm: true });
+await call("PUT", `/api/tracking/${fpOn}/settings`, { resourceId: fpMe });
+ok("the client carries the paid-by-firm flag", (await call("GET", `/api/clients/${fpOn}`)).body.invoicesPaidByFirm === true && (await call("GET", `/api/clients/${fpOff}`)).body.invoicesPaidByFirm === false);
+const fpInvOn = (await post("/api/accounting/invoices", { clientId: fpOn, lines: [{ description: "SMOKE paid by firm", quantity: 1, unitPrice: 100 }] })).body.id;
+const fpInvOff = (await post("/api/accounting/invoices", { clientId: fpOff, lines: [{ description: "SMOKE not by firm", quantity: 1, unitPrice: 100 }] })).body.id;
+await post(`/api/accounting/invoices/${fpInvOn}/action`, { action: "send" });
+await post(`/api/accounting/invoices/${fpInvOff}/action`, { action: "send" });
+const fpDet = (await call("GET", `/api/accounting/invoices/${fpInvOn}`)).body;
+const fpTask = fpDet.firmPayTaskId ? (await call("GET", `/api/tasks/${fpDet.firmPayTaskId}`)).body : null;
+ok("sending creates one payment task for the resource person, due on the invoice due date", Boolean(fpTask) && fpTask.title.startsWith(`Payer la facture ${fpDet.number}`) && fpTask.clientId === fpOn && String(fpTask.dueDate).slice(0, 10) === String(fpDet.dueDate).slice(0, 10) && (fpTask.assignees ?? []).map((x) => x.id).join() === fpMe, JSON.stringify(fpTask));
+const fpFiles = fpTask ? (await call("GET", `/api/pipeline/tasks/${fpTask.id}/files`)).body : [];
+ok("the task holds the invoice PDF", fpFiles.length === 1 && (fpFiles[0].contentType ?? fpFiles[0].content_type) === "application/pdf", JSON.stringify(fpFiles));
+const fpNotes = async () => (await call("GET", "/api/notifications")).body.items.filter((n) => n.kind === "invoice_to_pay" && n.taskId === fpTask?.id);
+ok("the resource person is notified", (await fpNotes()).length === 1);
+await post(`/api/accounting/invoices/${fpInvOn}/email`, {});
+const fpAgain = (await call("GET", `/api/tasks?client=${fpOn}&status=all`)).body;
+ok("sending again does not duplicate the task or the notification", fpAgain.filter((t) => t.title.startsWith("Payer la facture")).length === 1 && (await fpNotes()).length === 1);
+ok("a client without the flag gets no payment task", !(await call("GET", `/api/accounting/invoices/${fpInvOff}`)).body.firmPayTaskId && !(await call("GET", `/api/tasks?client=${fpOff}&status=all`)).body.some((t) => t.title.startsWith("Payer la facture")));
 
 // Microsoft 365
 await igPut("o365", { tenantId: "tenant-1", clientId: "ms-client-id", clientSecret: "ms-secret" });
@@ -705,6 +753,62 @@ await mockPost("/_mock/revoke");
 ok("a refused QuickBooks token asks to connect again", (await post(`/api/accounting/quickbooks/invoices/${qbInv}`, {})).body?.error === "qb_reauth" && (await call("GET", "/api/accounting/quickbooks/status")).body.needsReauth === true);
 await dance("/api/accounting/quickbooks/connect");
 ok("connecting again fixes it", (await call("GET", "/api/accounting/quickbooks/status")).body.needsReauth === false);
+const roundTo = (n) => Math.round(n * 100) / 100;
+
+// ---- Credit notes (notes de crédit), mirrored to QuickBooks (connected here) ----
+const cnClient = (await post("/api/clients", { name: "SMOKE Credit Client" })).body.id;
+await post(`/api/clients/${cnClient}/contacts`, { name: "Carl Credit", email: "carl@credit.example" });
+const cnInv = (await post("/api/accounting/invoices", { clientId: cnClient, lines: [{ description: "SMOKE CN base", quantity: 2, unitPrice: 100 }] })).body.id;
+await post(`/api/accounting/invoices/${cnInv}/action`, { action: "send" });
+const cnInvQb = (await call("GET", `/api/accounting/invoices/${cnInv}`)).body;
+ok("sending an invoice while QuickBooks is connected pushes it by itself", Boolean(cnInvQb.quickbooksId) && cnInvQb.quickbooksError === "" && (await mockQb()).invoices.some((i) => i.Id === cnInvQb.quickbooksId), JSON.stringify([cnInvQb.quickbooksId, cnInvQb.quickbooksError]));
+const cnNew = await post("/api/accounting/credit-notes", { clientId: cnClient, invoiceId: cnInv, reason: "SMOKE remise", lines: [{ description: "SMOKE crédit partiel", quantity: 1, unitPrice: 100 }] });
+const cnDraft = (await call("GET", `/api/accounting/credit-notes/${cnNew.body.id}`)).body;
+ok("a credit note is a draft with its own number and taxes like an invoice", cnNew.status === 201 && /^NC-\d+$/.test(cnDraft.number) && cnDraft.status === "draft" && Number(cnDraft.gst) === 5 && Number(cnDraft.qst) === 9.98 && Number(cnDraft.total) === 114.98, JSON.stringify(cnDraft));
+const cnBig = (await post("/api/accounting/credit-notes", { clientId: cnClient, invoiceId: cnInv, lines: [{ description: "SMOKE too much", quantity: 1, unitPrice: 500 }] })).body.id;
+const cnBigTry = await post(`/api/accounting/credit-notes/${cnBig}/action`, { action: "issue" });
+ok("a credit above the invoice balance is refused", cnBigTry.status === 409 && cnBigTry.body.error === "credit_exceeds_balance", JSON.stringify(cnBigTry.body));
+ok("staff cannot issue credit notes", (await post(`/api/accounting/credit-notes/${cnNew.body.id}/action`, { action: "issue" }, uc)).status === 403);
+const cnIssue = (await post(`/api/accounting/credit-notes/${cnNew.body.id}/action`, { action: "issue", email: true, lang: "fr" })).body;
+ok("issuing: applied to QuickBooks and emailed to the billing contact", cnIssue.ok === true && cnIssue.quickbooks === "synced" && cnIssue.emailed?.to === "carl@credit.example", JSON.stringify(cnIssue));
+const cnAfter = (await call("GET", `/api/accounting/invoices/${cnInv}`)).body;
+ok("the issued credit reduces the invoice balance (partial)", cnAfter.view === "partial" && Math.abs(cnAfter.balance - (Number(cnAfter.total) - 114.98)) < 0.005 && cnAfter.payments.some((p) => p.method === "credit_note"), JSON.stringify([cnAfter.view, cnAfter.balance]));
+const cnIss = (await call("GET", `/api/accounting/credit-notes/${cnNew.body.id}`)).body;
+const cnMemo = (await mockQb()).creditMemos.find((m) => m.Id === cnIss.quickbooksId);
+ok("the credit memo exists in QuickBooks with the same total, linked to the invoice", Boolean(cnMemo) && cnMemo.TotalAmt === 114.98 && cnMemo.DocNumber === cnDraft.number && Boolean(cnIss.quickbooksLinkId) && (await mockQb()).invoices.find((i) => i.Id === cnInvQb.quickbooksId).Balance === roundTo(Number(cnAfter.total) - 114.98), JSON.stringify([cnMemo, cnIss.quickbooksLinkId]));
+const cnPdf = await rawGet(`/api/accounting/credit-notes/${cnNew.body.id}/pdf`);
+const cnMail = (await mockMails()).find((m) => m.to[0].Email === "carl@credit.example" && /Note de crédit/.test(m.subject));
+ok("the credit note PDF and its email attachment", cnPdf.type.startsWith("application/pdf") && cnPdf.buf.subarray(0, 5).toString() === "%PDF-" && cnMail?.attachments?.[0]?.head === "%PDF-" && cnMail.attachments[0].filename.startsWith("Note-de-credit-"), JSON.stringify(cnMail?.attachments));
+ok("an issued credit note cannot be edited", (await call("PUT", `/api/accounting/credit-notes/${cnNew.body.id}`, { lines: [{ description: "x", quantity: 1, unitPrice: 1 }] })).status === 409);
+ok("a payment made by a credit note cannot be deleted by hand", await (async () => { await call("DELETE", `/api/accounting/invoices/${cnInv}/payments/${cnAfter.payments.find((p) => p.method === "credit_note").id}`); return (await call("GET", `/api/accounting/invoices/${cnInv}`)).body.payments.some((p) => p.method === "credit_note"); })());
+// A credit for the rest closes the invoice.
+const cnRest = Math.round((Number(cnAfter.balance)) * 100) / 100;
+const cnRestId = (await post("/api/accounting/credit-notes", { clientId: cnClient, invoiceId: cnInv, lines: [{ description: "SMOKE solde", quantity: 1, unitPrice: cnRest, taxable: false }] })).body.id;
+await post(`/api/accounting/credit-notes/${cnRestId}/action`, { action: "issue" });
+ok("a credit that reaches the balance makes the invoice paid", (await call("GET", `/api/accounting/invoices/${cnInv}`)).body.view === "paid");
+const cnVoid = (await post(`/api/accounting/credit-notes/${cnRestId}/action`, { action: "void" })).body;
+const cnRestDet = (await call("GET", `/api/accounting/credit-notes/${cnRestId}`)).body;
+ok("voiding a credit note reopens the invoice and voids the QuickBooks credit memo", cnVoid.quickbooks === "voided" && (await call("GET", `/api/accounting/invoices/${cnInv}`)).body.view === "partial" && (await mockQb()).creditMemos.find((m) => m.Id === cnRestDet.quickbooksId)?.TotalAmt === 0, JSON.stringify([cnVoid, cnRestDet.status]));
+// An unlinked credit: a client credit shown on the statement, applied later to an invoice.
+const cnFree = (await post("/api/accounting/credit-notes", { clientId: cnClient, reason: "SMOKE sans facture", lines: [{ description: "SMOKE crédit libre", quantity: 1, unitPrice: 40, taxable: false }] })).body.id;
+await post(`/api/accounting/credit-notes/${cnFree}/action`, { action: "issue" });
+ok("an unlinked credit is a client credit on the statement", Number((await call("GET", `/api/accounting/clients/${cnClient}/statement`)).body.credits) === 40);
+const cnInv2 = (await post("/api/accounting/invoices", { clientId: cnClient, lines: [{ description: "SMOKE CN second", quantity: 1, unitPrice: 100, taxable: false }] })).body.id;
+await post(`/api/accounting/invoices/${cnInv2}/action`, { action: "send" });
+ok("applying it to an invoice lowers that balance", (await post(`/api/accounting/credit-notes/${cnFree}/apply`, { invoiceId: cnInv2 })).body.ok === true && (await call("GET", `/api/accounting/invoices/${cnInv2}`)).body.balance === 60 && Number((await call("GET", `/api/accounting/clients/${cnClient}/statement`)).body.credits) === 0);
+// QuickBooks down: the local action works, the failure is stored, "retry" fixes it.
+await mockPost("/_mock/revoke");
+const cnOff = (await post("/api/accounting/credit-notes", { clientId: cnClient, lines: [{ description: "SMOKE hors ligne", quantity: 1, unitPrice: 10, taxable: false }] })).body.id;
+const cnOffIssue = (await post(`/api/accounting/credit-notes/${cnOff}/action`, { action: "issue" })).body;
+const cnOffDet = (await call("GET", `/api/accounting/credit-notes/${cnOff}`)).body;
+ok("QuickBooks failing never blocks the credit note: issued here, error stored", cnOffIssue.ok === true && cnOffIssue.quickbooks === "error" && cnOffDet.status === "issued" && cnOffDet.quickbooksError !== "" && !cnOffDet.quickbooksId, JSON.stringify([cnOffIssue, cnOffDet.quickbooksError]));
+await dance("/api/accounting/quickbooks/connect");
+const cnRetry = await post(`/api/accounting/quickbooks/credit-notes/${cnOff}`, {});
+ok("retry sends it to QuickBooks and clears the error", cnRetry.status === 200 && (await call("GET", `/api/accounting/credit-notes/${cnOff}`)).body.quickbooksId && (await call("GET", `/api/accounting/credit-notes/${cnOff}`)).body.quickbooksError === "");
+const cnNoContact = (await post("/api/clients", { name: "SMOKE Credit NoContact" })).body.id;
+const cnNc = (await post("/api/accounting/credit-notes", { clientId: cnNoContact, lines: [{ description: "x", quantity: 1, unitPrice: 5, taxable: false }] })).body.id;
+const cnNcIssue = (await post(`/api/accounting/credit-notes/${cnNc}/action`, { action: "issue", email: true })).body;
+ok("a credit note for a client with no billing contact is issued but not emailed (no_billing_contact)", cnNcIssue.ok === true && cnNcIssue.emailed?.error === "no_billing_contact" && (await post(`/api/accounting/credit-notes/${cnNc}/email`, {})).body.error === "no_billing_contact");
 await post("/api/accounting/quickbooks/disconnect", {});
 ok("disconnecting forgets the company", (await call("GET", "/api/accounting/quickbooks/status")).body.connected === false);
 ok("tokens never come back from the integrations list", !/qb-access|qb-refresh|ms-access|ms-refresh/.test(JSON.stringify((await call("GET", "/api/admin/integrations")).body)));
@@ -865,6 +969,17 @@ const tmD = (await post("/api/tasks", { title: "SMOKE timer mistake D" })).body.
 await post("/api/tasks/timer/start", { taskId: tmD });
 ok("a timer started by mistake leaves nothing", (await post("/api/tasks/timer/cancel", {})).body.kept === false && (await call("GET", "/api/tasks/timer")).body.running === null && !(await weekOf()).some((e) => e.taskId === tmD));
 ok("a client user has no timer", [401, 403].includes((await call("GET", "/api/tasks/timer", undefined, poCc)).status) && [401, 403].includes((await post("/api/tasks/timer/start", { taskId: tmA }, poCc)).status));
+
+// Default assignee: the client's resource person; explicit assignees win; no client = the creator.
+const rpMe = (await call("GET", "/api/hr/staff")).body.find((x) => x.email === email).id;
+const rpOther = ((await call("GET", "/api/directory/users")).body ?? []).find((u) => u.id !== rpMe)?.id ?? rpMe;
+const rpClient = (await call("POST", "/api/clients", { name: "SMOKE Resource Client" })).body.id;
+await call("PUT", `/api/tracking/${rpClient}/settings`, { resourceId: rpOther });
+const rpAssignees = async (id) => ((await call("GET", `/api/tasks/${id}`)).body.assignees ?? []).map((x) => x.id);
+ok("new task takes the client's resource person", (await rpAssignees((await call("POST", "/api/tasks", { title: "SMOKE rp default", clientId: rpClient })).body.id)).join() === rpOther);
+ok("explicit assignee is kept over the resource person", (await rpAssignees((await call("POST", "/api/tasks", { title: "SMOKE rp explicit", clientId: rpClient, assigneeIds: [rpMe] })).body.id)).join() === rpMe);
+ok("task without client defaults to its creator", (await rpAssignees((await call("POST", "/api/tasks", { title: "SMOKE rp none" })).body.id)).join() === rpMe);
+ok("assignee filter accepts several people", (await call("GET", `/api/tasks?assignee=${rpMe},${rpOther},none`)).status === 200);
 
 console.log(failures ? `\n${failures} FAILED` : "\nall passed");
 process.exit(failures ? 1 : 0);
