@@ -74,8 +74,8 @@ creditNoteRoutes.get("/credit-notes/:id", VIEW, async (c) => c.json(await credit
 creditNoteRoutes.get("/credit-notes/:id/pdf", VIEW, async (c) => {
   const id = c.req.param("id");
   if (!isUuid(id)) throw new ServiceError(404, "not_found");
-  const p = await creditNotePdf(id);
-  return new Response(new Uint8Array(p.buffer), { headers: pdfHeaders(p.filename) });
+  const p = await creditNotePdf(id, c.req.query("final") === "1");
+  return new Response(new Uint8Array(p.buffer), { headers: pdfHeaders(p.filename, c.req.query("inline") === "1") });
 });
 
 creditNoteRoutes.post("/credit-notes", EDIT, async (c) => {

@@ -209,8 +209,29 @@ invoicingRoutes.get("/invoices/:id", requirePermission(...INV_VIEW), async (c) =
 invoicingRoutes.get("/invoices/:id/pdf", requirePermission(...INV_VIEW), async (c) => {
   const id = c.req.param("id");
   if (!isUuid(id)) throw new Fail(404, "not_found");
-  const p = await invoicePdf(id);
-  return new Response(new Uint8Array(p.buffer), { headers: pdfHeaders(p.filename) });
+  const p = await invoicePdf(id, c.req.query("final") === "1"); // drafts too (staff preview before sending); ?inline=1 shows it in the browser
+  return new Response(new Uint8Array(p.buffer), { headers: pdfHeaders(p.filename, c.req.query("inline") === "1") });
+});
+
+/** Sends drafts: finalize (sent, QuickBooks), then email the PDF to the billing contact. Delivery runs after the DB work, on the pool. */
+invoicingRoutes.post("/invoices/send", requirePermission("accounting.invoices.manage"), async (c) => {
+  const d = await body(c, z.object({ ids: z.array(z.string().uuid()).min(1).max(200), lang: z.enum(["fr", "en"]).optional() }));
+  const results: { invoiceId: string; number: string; status: "sent" | "failed"; to?: string; reason?: string; quickbooks?: string }[] = [];
+  for (const id of [...new Set(d.ids)]) {
+    const inv = (await pool.query("select number, status, client_id from invoices where id = $1", [id])).rows[0];
+    if (!inv) { results.push({ invoiceId: id, number: "", status: "failed", reason: "not_found" }); continue; }
+    const res: (typeof results)[number] = { invoiceId: id, number: inv.number, status: "failed" };
+    results.push(res);
+    if (inv.status !== "draft") { res.reason = "not_draft"; continue; }
+    const can = await canDeliver(inv.client_id);
+    if (!can.ok) { res.reason = can.reason; continue; }
+    try {
+      res.quickbooks = (await finalizeInvoice(id, auth(c).user.id)).quickbooks;
+      res.to = (await emailInvoice(id, { lang: d.lang, userId: auth(c).user.id })).to;
+      res.status = "sent";
+    } catch (e) { res.reason = e instanceof Error ? e.message : "failed"; }
+  }
+  return c.json({ results });
 });
 
 invoicingRoutes.post("/invoices", requirePermission("accounting.invoices.edit", "accounting.invoices.manage"), async (c) => {
@@ -225,7 +246,7 @@ invoicingRoutes.post("/invoices", requirePermission("accounting.invoices.edit", 
  */
 invoicingRoutes.post("/invoices/from-items", requirePermission("accounting.invoices.edit", "accounting.invoices.manage"), async (c) => {
   const d = await body(c, z.object({
-    from: Day.nullable().optional(), to: Day.nullable().optional(), ids: z.array(z.string().uuid()).max(2000).optional(), preview: z.boolean().optional(),
+    from: Day.nullable().optional(), to: Day.nullable().optional(), ids: z.array(z.string().uuid()).max(2000).optional(), itemIds: z.array(z.string().uuid()).max(2000).optional(), preview: z.boolean().optional(),
     clientId: z.string().uuid().optional(),
     // 'draft' (default): drafts to review. 'send': finalize, email the PDF to the billing contact and push to QuickBooks.
     mode: z.enum(["draft", "send"]).optional(), lang: z.enum(["fr", "en"]).optional(), clientIds: z.array(z.string().uuid()).max(500).optional(),
@@ -235,7 +256,9 @@ invoicingRoutes.post("/invoices/from-items", requirePermission("accounting.invoi
     `select b.*, k.name as contract_name from billing_items b left join client_contracts k on k.id = b.contract_id
       where b.status = 'approved' and ($1::uuid is null or b.client_id = $1) and (cardinality($2::uuid[]) = 0 or b.id = any($2::uuid[]))
         and ($3::date is null or b.work_date is null or b.work_date >= $3) and ($4::date is null or b.work_date is null or b.work_date <= $4)
-      order by b.client_id, b.work_date nulls last, b.created_at`, [d.clientId ?? null, d.ids ?? [], d.from ?? null, d.to ?? null])).rows;
+      order by b.client_id, b.work_date nulls last, b.created_at`, [d.clientId ?? null, [...new Set([...(d.ids ?? []), ...(d.itemIds ?? [])])], d.from ?? null, d.to ?? null])).rows;
+  // Ticked lines that are no longer approved (billed, set aside, voided meanwhile) are not invoiced: reported as `unavailable`.
+  const unavailable = d.itemIds ? d.itemIds.filter((x) => !items.some((it) => it.id === x)).length : 0;
   const byClient = new Map<string, typeof items>();
   for (const it of items) { if (d.clientIds && !d.clientIds.includes(it.client_id)) continue; byClient.set(it.client_id, [...(byClient.get(it.client_id) ?? []), it]); }
   const s = await settings();
@@ -296,7 +319,7 @@ invoicingRoutes.post("/invoices/from-items", requirePermission("accounting.invoi
       results.push(res);
       }
   }
-  return c.json(d.preview ? { clients: preview, skipped } : { created, skipped, results });
+  return c.json(d.preview ? { clients: preview, skipped, unavailable } : { created, skipped, results, unavailable });
 });
 
 invoicingRoutes.put("/invoices/:id", requirePermission("accounting.invoices.edit", "accounting.invoices.manage"), async (c) => {

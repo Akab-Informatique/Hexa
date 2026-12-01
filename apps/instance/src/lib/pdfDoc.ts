@@ -3,7 +3,7 @@ import PDFDocument from "pdfkit";
 // Invoice and credit note PDFs, drawn server side with pdfkit (MIT; pure JS, no browser engine). The standard Helvetica font
 // is used, so every text goes through `clean` first: only characters that font can show (Latin-1 and a few typographic ones)
 // are kept, control characters are dropped and long texts are cut. Nothing from the data is ever interpreted as markup.
-export interface PdfFirm { name: string; color: string; address: string; gstNumber: string; qstNumber: string; footer: string; logo: { type: string; data: Buffer } | null }
+export interface PdfFirm { name: string; color: string; address: string; gstNumber: string; qstNumber: string; footer: string; phone: string; email: string; website: string; paymentInstructions: string; logo: { type: string; data: Buffer } | null }
 export interface PdfLine { description: string; quantity: number; unitPrice: number; amount: number }
 export interface PdfDoc {
   kind: "invoice" | "credit";
@@ -42,107 +42,150 @@ export function clean(s: unknown, max = 600): string {
   return out.slice(0, max);
 }
 const fmt = (n: number) => { const [i, d] = Math.abs(n).toFixed(2).split("."); return `${n < 0 ? "-" : ""}${i!.replace(/\B(?=(\d{3})+(?!\d))/g, " ")},${d} $`; };
-const fdate = (s: string | undefined) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(s ?? "")); return m ? `${m[1]}-${m[2]}-${m[3]}` : ""; };
+const MONTHS = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
+/** "1 déc. 2026", like the rest of the app. */
+const fdate = (s: string | undefined) => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(s ?? "")); return m ? `${Number(m[3])} ${MONTHS[Number(m[2]) - 1] ?? ""} ${m[1]}` : ""; };
+const qty = (n: number) => String(Math.round(n * 1000) / 1000).replace(".", ",");
+const rate = (n: number) => String(n).replace(".", ",");
 const hex = (c: string) => (/^#[0-9a-fA-F]{6}$/.test(c) ? c : "#6d4aff");
 
-const STATUS: Record<string, string> = { draft: "BROUILLON", void: "ANNULEE" };
+const STATUS: Record<string, string> = { draft: "BROUILLON", void: "ANNULÉE" };
 
 export function renderPdf(d: PdfDoc): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    const doc = new PDFDocument({ size: "LETTER", margin: 48, info: { Title: clean(`${d.kind === "credit" ? "Note de credit" : "Facture"} ${d.number}`, 100), Producer: "Hexa", Creator: "Hexa" } });
+    const doc = new PDFDocument({ size: "LETTER", margin: 48, bufferPages: true, info: { Title: clean(`${d.kind === "credit" ? "Note de crédit" : "Facture"} ${d.number}`, 100), Producer: "Hexa", Creator: "Hexa" } });
     const chunks: Buffer[] = [];
     doc.on("data", (c: Buffer) => chunks.push(c));
     doc.on("end", () => resolve(Buffer.concat(chunks)));
     doc.on("error", reject);
-    try { draw(doc, d); doc.end(); } catch (e) { reject(e); }
+    try { draw(doc, d); pageNumbers(doc); doc.end(); } catch (e) { reject(e); }
   });
 }
 
 function draw(doc: PDFKit.PDFDocument, d: PdfDoc) {
-  const color = hex(d.firm.color), L = 48, R = 612 - 48, W = R - L;
-  const title = d.kind === "credit" ? "NOTE DE CREDIT" : "FACTURE";
-  // ---- Header: logo or firm name on the left, document box on the right
-  let y = 48, leftY = y;
+  // Layout of the Akab client portal invoice (boxed date, bill-to box, ruled table, totals, conditions at the foot, page numbers),
+  // in the firm's own name, logo and color.
+  const color = hex(d.firm.color), L = 48, R = 612 - 48, BOTTOM = 742;
+  const credit = d.kind === "credit";
+  const ink = () => doc.fillColor("#000").strokeColor("#000").lineWidth(0.7);
+  const f = (bold = false, size = 8) => ink().font(bold ? "Helvetica-Bold" : "Helvetica").fontSize(size);
+
+  // ---- Header: logo (or firm name) and firm block on the left, boxed date on the right
+  let y = 40;
   if (d.firm.logo && /^image\/(png|jpeg)$/.test(d.firm.logo.type)) {
-    try { doc.image(d.firm.logo.data, L, y, { fit: [150, 50] }); leftY = y + 56; } catch { /* a logo the library cannot read is skipped */ }
+    try { doc.image(d.firm.logo.data, L, y, { fit: [200, 52] }); y += 60; } catch { /* a logo the library cannot read is skipped */ }
   }
-  doc.fillColor(color).font("Helvetica-Bold").fontSize(18).text(clean(d.firm.name, 80), L, leftY, { width: 290 });
-  leftY = doc.y;
-  doc.fillColor("#444").font("Helvetica").fontSize(9);
-  const firmLines = [clean(d.firm.address, 300), d.firm.gstNumber ? `TPS/GST : ${clean(d.firm.gstNumber, 40)}` : "", d.firm.qstNumber ? `TVQ/QST : ${clean(d.firm.qstNumber, 40)}` : ""].filter(Boolean);
-  for (const t of firmLines) { doc.text(t, L, leftY, { width: 290 }); leftY = doc.y; }
-  doc.fillColor(color).font("Helvetica-Bold").fontSize(22).text(title, 340, y, { width: R - 340, align: "right" });
-  doc.fillColor("#222").font("Helvetica").fontSize(10);
-  const meta: [string, string][] = [["Numero", clean(d.number, 40)], ["Date", fdate(d.issueDate)]];
-  if (d.kind === "invoice" && d.dueDate) meta.push(["Echeance", fdate(d.dueDate)]);
-  if (d.poNumber) meta.push(["Bon de commande", clean(d.poNumber, 60)]);
-  if (d.relatedNumber) meta.push(["Facture visee", clean(d.relatedNumber, 40)]);
-  let my = y + 30;
-  for (const [k, v] of meta) { doc.fillColor("#777").font("Helvetica").text(k, 340, my, { width: 100 }); doc.fillColor("#111").font("Helvetica-Bold").text(v, 440, my, { width: R - 440, align: "right" }); my += 15; }
-  doc.font("Helvetica");
+  doc.fillColor(color).font("Helvetica-Bold").fontSize(14).text(clean(d.firm.name, 80), L, y, { width: 280 });
+  y = doc.y + 3;
+  f();
+  const firmLines = [...clean(d.firm.address, 300).split("\n"), d.firm.gstNumber ? `TPS : ${clean(d.firm.gstNumber, 40)}` : "", d.firm.qstNumber ? `TVQ : ${clean(d.firm.qstNumber, 40)}` : ""].filter((x) => x.trim());
+  for (const t of firmLines) { doc.text(t, L, y, { width: 280 }); y += 10.5; }
+  const top = 40;
+  doc.fillColor(color).font("Helvetica-Bold").fontSize(16).text(credit ? "NOTE DE CRÉDIT" : "FACTURE", R - 220, top, { width: 220, align: "right" });
+  doc.rect(R - 96, top + 26, 96, 40).stroke();
+  f(true).text("Date", R - 96, top + 32, { width: 96, align: "center" });
+  f().text(fdate(d.issueDate), R - 96, top + 50, { width: 96, align: "center" });
   const st = STATUS[d.status];
-  if (st) { doc.fillColor("#b91c1c").font("Helvetica-Bold").fontSize(12).text(st, 340, my + 2, { width: R - 340, align: "right" }); my += 18; }
-  y = Math.max(leftY, my) + 14;
-  doc.moveTo(L, y).lineTo(R, y).lineWidth(1.5).strokeColor(color).stroke();
-  y += 14;
+  if (st) { doc.fillColor("#b91c1c").font("Helvetica-Bold").fontSize(12).text(st, R - 220, top + 72, { width: 220, align: "right" }); }
 
-  // ---- Bill to
-  doc.fillColor("#777").font("Helvetica").fontSize(9).text(d.kind === "credit" ? "CREDIT A" : "FACTURE A", L, y);
-  doc.fillColor("#111").font("Helvetica-Bold").fontSize(12).text(clean(d.client.name, 200), L, y + 12, { width: 300 });
-  doc.font("Helvetica").fontSize(10).fillColor("#333");
-  const addr = [clean(d.client.address, 200), [d.client.city, d.client.province, d.client.postalCode].map((x) => clean(x, 80)).filter(Boolean).join(", ")].filter(Boolean);
-  for (const a of addr) doc.text(a, L, doc.y, { width: 300 });
-  y = doc.y + 8;
-  if (d.reason) { doc.fillColor("#777").fontSize(9).text("MOTIF", L, y); doc.fillColor("#222").fontSize(10).text(clean(d.reason, 500), L, doc.y, { width: W }); y = doc.y + 8; }
-  y += 6;
+  // ---- Bill-to box on the left, document figures on the right
+  const boxY = Math.max(y, top + 96) + 12;
+  doc.rect(L, boxY, 220, 62).stroke();
+  doc.moveTo(L, boxY + 15).lineTo(L + 220, boxY + 15).stroke();
+  f(true).text(credit ? "Créditer à" : "Facturer à", L + 6, boxY + 4);
+  f();
+  const place = [d.client.city, d.client.province].map((x) => clean(x, 80)).filter(Boolean).join(", ");
+  const billTo = [clean(d.client.name, 120), clean(d.client.address, 120), [place, clean(d.client.postalCode, 20)].filter(Boolean).join(" ")].filter(Boolean);
+  let by = boxY + 21;
+  for (const t of billTo.slice(0, 4)) { doc.text(t, L + 6, by, { width: 208, height: 10, ellipsis: true }); by += 10; }
+  const info: [string, string][] = [[credit ? "# note de crédit" : "# facture", clean(d.number, 40)]];
+  if (!credit && d.dueDate) info.push(["Paiement dû", fdate(d.dueDate)]);
+  if (d.poNumber) info.push(["PO", clean(d.poNumber, 60)]);
+  if (d.relatedNumber) info.push(["Facture visée", clean(d.relatedNumber, 40)]);
+  let iy = boxY + 18;
+  for (const [k, v] of info) {
+    const label = `${k} : `;
+    f(true); const lw = doc.widthOfString(label);
+    f(); const vw = doc.widthOfString(v);
+    const x = R - lw - vw;
+    f(true).text(label, x, iy, { lineBreak: false });
+    f().text(v, x + lw, iy, { lineBreak: false });
+    iy += 13;
+  }
+  y = Math.max(boxY + 62, iy) + 12;
+  if (d.reason) {
+    f(true).text("Motif : ", L, y, { continued: true }); f().text(clean(d.reason, 500), { width: R - L });
+    y = doc.y + 10;
+  }
 
-  // ---- Lines table
-  const col = { desc: L, qty: L + 300, rate: L + 360, amt: L + 440 };
-  const header = (yy: number) => {
-    doc.rect(L, yy, W, 20).fill(color);
-    doc.fillColor("#fff").font("Helvetica-Bold").fontSize(9);
-    doc.text("Description", col.desc + 6, yy + 6, { width: 285 });
-    doc.text("Qte", col.qty, yy + 6, { width: 50, align: "right" });
-    doc.text("Taux", col.rate, yy + 6, { width: 70, align: "right" });
-    doc.text("Montant", col.amt, yy + 6, { width: R - col.amt - 6, align: "right" });
-    return yy + 24;
+  // ---- Ruled table
+  const cols = [{ w: 296, a: "left" as const, h: "Description" }, { w: 60, a: "right" as const, h: "Quantité" }, { w: 76, a: "right" as const, h: "Taux" }, { w: 84, a: "right" as const, h: "Montant" }];
+  const header = () => {
+    let x = L; f(true);
+    for (const c of cols) { doc.rect(x, y, c.w, 20).stroke(); doc.text(c.h, x + 3, y + 6, { width: c.w - 6, align: c.a }); x += c.w; }
+    y += 20; f();
   };
-  y = header(y);
-  doc.font("Helvetica").fontSize(9.5);
+  header();
   for (const l of d.lines) {
     const desc = clean(l.description, 500);
-    const h = Math.max(16, doc.heightOfString(desc, { width: 285 }) + 8);
-    if (y + h > 690) { doc.addPage(); y = header(48); doc.font("Helvetica").fontSize(9.5); }
-    doc.fillColor("#111").text(desc, col.desc + 6, y + 3, { width: 285 });
-    doc.text(String(l.quantity), col.qty, y + 3, { width: 50, align: "right" });
-    doc.text(fmt(l.unitPrice), col.rate, y + 3, { width: 70, align: "right" });
-    doc.text(fmt(l.amount), col.amt, y + 3, { width: R - col.amt - 6, align: "right" });
+    f();
+    const h = Math.max(16, doc.heightOfString(desc, { width: cols[0]!.w - 6 }) + 8);
+    if (y + h > BOTTOM - 20) { doc.addPage(); y = 40; header(); }
+    const cells = [desc, qty(l.quantity), fmt(l.unitPrice), fmt(l.amount)];
+    let x = L;
+    cols.forEach((c, i) => { doc.rect(x, y, c.w, h).stroke(); doc.text(cells[i]!, x + 3, y + 4, { width: c.w - 6, align: c.a }); x += c.w; });
     y += h;
-    doc.moveTo(L, y).lineTo(R, y).lineWidth(0.5).strokeColor("#ddd").stroke();
   }
 
-  // ---- Totals
-  if (y + 120 > 720) { doc.addPage(); y = 48; }
-  y += 10;
-  const row = (label: string, value: string, bold = false, big = false) => {
-    doc.font(bold ? "Helvetica-Bold" : "Helvetica").fontSize(big ? 12 : 10).fillColor("#111");
-    doc.text(label, 340, y, { width: 130 }); doc.text(value, 470, y, { width: R - 470, align: "right" });
-    y += big ? 20 : 15;
+  // ---- Conditions on the left, totals on the right
+  y += 12;
+  if (y + 150 > BOTTOM) { doc.addPage(); y = 40; }
+  const tTop = y;
+  let ly = y;
+  const pay = clean(d.firm.paymentInstructions, 1500).trim();
+  if (pay && !credit) { f().text(pay, L, ly, { width: 270, lineGap: 1 }); ly = doc.y + 8; }
+  if (d.notes) { f(true).text("Notes", L, ly); f().text(clean(d.notes, 2000), L, doc.y + 2, { width: 270, lineGap: 1 }); ly = doc.y + 8; }
+  const tx = 330, tw = R - tx;
+  let ty = tTop;
+  const pair = (label: string, value: string, bold = true, indent = 0, size = 8) => {
+    f(bold, size).text(label, tx + indent, ty, { width: tw - indent - 80, lineBreak: false });
+    f(false, size).text(value, tx, ty, { width: tw, align: "right", lineBreak: false });
+    ty += size + 6;
   };
-  row("Sous-total", fmt(d.subtotal));
-  row(`TPS/GST (${d.rates.gst}%)`, fmt(d.gst));
-  row(`TVQ/QST (${d.rates.qst}%)`, fmt(d.qst));
-  doc.moveTo(340, y).lineTo(R, y).lineWidth(1).strokeColor("#222").stroke(); y += 5;
-  row(d.kind === "credit" ? "Total du credit" : "Total", fmt(d.total), true, true);
-  if (d.kind === "invoice" && d.paid) row("Paye / credits appliques", `-${fmt(d.paid)}`);
-  if (d.kind === "invoice" && d.balance !== undefined && d.status !== "draft" && d.status !== "void") row("Solde du", fmt(d.balance), true, true);
-
-  // ---- Notes and footer
-  if (d.notes) {
-    y += 12;
-    if (y + 60 > 720) { doc.addPage(); y = 48; }
-    doc.fillColor("#777").font("Helvetica").fontSize(9).text("NOTES", L, y);
-    doc.fillColor("#333").fontSize(9.5).text(clean(d.notes, 2000), L, doc.y + 2, { width: W });
+  pair("Montant avant taxes", fmt(d.subtotal));
+  ty += 4;
+  f(true).text("Total Taxes", tx, ty); ty += 14;
+  if (d.gst === 0 && d.qst === 0) { f().text("Sans taxes", tx, ty); ty += 12; }
+  else { pair(`TPS (${rate(d.rates.gst)} %)`, fmt(d.gst), false, 12); pair(`TVQ (${rate(d.rates.qst)} %)`, fmt(d.qst), false, 12); }
+  ty += 6;
+  doc.fillColor(color).font("Helvetica-Bold").fontSize(12).text(credit ? "Total du crédit" : "Grand Total", tx, ty, { width: 140, lineBreak: false });
+  doc.text(fmt(d.total), tx, ty, { width: tw, align: "right", lineBreak: false });
+  ty += 22;
+  if (!credit && d.paid) { ty -= 6; pair("Payé / crédits appliqués", `-${fmt(d.paid)}`, false, 0, 9); }
+  if (!credit && d.balance !== undefined && d.status !== "draft" && d.status !== "void") {
+    f(true, 12).text("Solde à payer", tx, ty, { width: 140, lineBreak: false });
+    doc.text(fmt(d.balance), tx, ty, { width: tw, align: "right", lineBreak: false });
+    ty += 22;
   }
-  if (d.firm.footer) doc.fillColor("#666").font("Helvetica").fontSize(8.5).text(clean(d.firm.footer, 600), L, doc.page.height - 60, { width: W, align: "center", height: 40 });
+
+  // ---- Firm conditions at the foot
+  y = Math.max(ly, ty) + 10;
+  const foot = clean(d.firm.footer, 600).trim();
+  if (foot) {
+    f(false, 7.5);
+    const h = doc.heightOfString(foot, { width: R - L, lineGap: 1 });
+    if (y + h + 10 > BOTTOM) { doc.addPage(); y = 40; }
+    doc.lineWidth(0.5).strokeColor("#999").moveTo(L, y).lineTo(R, y).stroke();
+    doc.fillColor("#222").text(foot, L, y + 6, { width: R - L, lineGap: 1 });
+  }
+}
+
+/** Page numbers at the foot of every page (the bottom margin is dropped first: writing under it would add a blank page). */
+function pageNumbers(doc: PDFKit.PDFDocument) {
+  const r = doc.bufferedPageRange();
+  for (let i = 0; i < r.count; i++) {
+    doc.switchToPage(r.start + i);
+    doc.page.margins.bottom = 0;
+    doc.fillColor("#000").font("Helvetica").fontSize(9).text(String(i + 1), 48, 758, { width: 516, align: "center", lineBreak: false });
+  }
 }

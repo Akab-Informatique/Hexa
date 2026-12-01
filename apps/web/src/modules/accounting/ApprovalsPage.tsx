@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { InvoiceSendPreview } from "./PdfPreview";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, FileText, Pencil, Plus, RefreshCw, RotateCcw, X } from "lucide-react";
@@ -40,7 +41,7 @@ export default function ApprovalsPage() {
   const [sel, setSel] = useState<string[]>([]);
   const [opened, setOpened] = useState<string[]>(readOpen);
   const [adding, setAdding] = useState(false);
-  const [invoicing, setInvoicing] = useState<null | "send" | "draft">(null);
+  const [invoicing, setInvoicing] = useState<null | { mode: "send" | "draft"; itemIds?: string[] }>(null);
   const [task, setTask] = useState<string | null>(null);
   const [msg, setMsg] = useState("");
   const [error, setError] = useState("");
@@ -75,7 +76,7 @@ export default function ApprovalsPage() {
         actions={<div className="flex flex-wrap gap-2">
           {manage && <button className="btn" onClick={() => void run(async () => { const r = await api<{ created: number }>("/api/clients/contracts/refresh-billing", { method: "POST" }); setMsg(l(`${r.created} ligne(s) de contrat ajoutée(s).`, `${r.created} contract line(s) added.`)); })}><RefreshCw size={15} />{l("Rafraîchir", "Refresh")}</button>}
           {manage && <button className="btn" onClick={() => setAdding(true)}><Plus size={15} />{l("Ligne manuelle", "Manual line")}</button>}
-          {f.tab === "approved" && can("accounting.invoices.edit", "accounting.invoices.manage") && <><button className="btn" onClick={() => setInvoicing("draft")}>{l("Créer en brouillon seulement", "Create drafts only")}</button><button className="btn btn-primary" onClick={() => setInvoicing("send")}><FileText size={15} />{l("Facturer et envoyer", "Invoice and send")}</button></>}</div>} />
+          {f.tab === "approved" && can("accounting.invoices.edit", "accounting.invoices.manage") && <><button className="btn" onClick={() => setInvoicing({ mode: "draft" })}>{l("Créer en brouillon seulement", "Create drafts only")}</button><button className="btn btn-primary" onClick={() => setInvoicing({ mode: "send" })}><FileText size={15} />{l("Facturer et envoyer", "Invoice and send")}</button></>}</div>} />
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <Tabs tabs={[{ key: "day", label: l("Jour", "Day") }, { key: "week", label: l("Semaine", "Week") }, { key: "month", label: l("Mois", "Month") }, { key: "custom", label: l("Personnalisé", "Custom") }]} value={f.period} onChange={(p) => f.set({ period: p, at: f.period === "custom" ? todayISO() : null, from: null, to: null })} />
@@ -94,6 +95,7 @@ export default function ApprovalsPage() {
         <div className="glass mb-3 flex flex-wrap items-center gap-2 p-3 text-sm"><span>{sel.length} {l("sélectionné(s)", "selected")} · {money(selTotal, loc)}</span>
           {f.tab !== "approved" && <button className="btn" onClick={() => void decide(sel, "approve")}><Check size={14} color="var(--ok)" />{l("Approuver", "Approve")}</button>}
           {f.tab !== "excluded" && <><button className="btn" onClick={() => void decide(sel, "exclude", "billed")}><X size={14} color="var(--danger)" />{l("Exclure : déjà facturé", "Exclude: already invoiced")}</button><button className="btn" onClick={() => void decide(sel, "exclude", "aside")}>{l("Mettre de côté", "Set aside")}</button></>}
+          {f.tab === "approved" && can("accounting.invoices.edit", "accounting.invoices.manage") && <><button className="btn" onClick={() => setInvoicing({ mode: "draft", itemIds: sel })}>{l("Créer la facture", "Create invoice")}</button><button className="btn btn-primary" onClick={() => setInvoicing({ mode: "send", itemIds: sel })}><FileText size={15} />{l("Créer et envoyer", "Create and send")}</button></>}
           {f.tab !== "pending" && <button className="btn" onClick={() => void decide(sel, "restore")}><RotateCcw size={14} />{l("Remettre à approuver", "Back to approve")}</button>}</div>)}
 
       {!clients.length ? <div className="glass"><Empty>{l("Rien dans cette période.", "Nothing in this period.")}</Empty></div> : (
@@ -137,7 +139,7 @@ export default function ApprovalsPage() {
 
       {adding && <FormDialog title={l("Ligne à facturer", "Line to bill")} fields={fields} initial={{ quantity: 1, unitPrice: 0, workDate: from <= todayISO() && todayISO() <= to ? todayISO() : from }} onSubmit={async (v) => { await api("/api/accounting/billing-items", { body: { clientId: v.clientId, description: v.description, quantity: Number(v.quantity), unitPrice: Number(v.unitPrice), workDate: v.workDate || null } }); await refresh(); }} onClose={() => setAdding(false)} />}
       {task && <TaskDialog taskId={task} onClose={() => { setTask(null); void refresh(); }} />}
-      {invoicing && <ItemsToInvoice mode={invoicing} from={from} to={to} onClose={() => setInvoicing(null)} onDone={refresh} />}
+      {invoicing && <ItemsToInvoice mode={invoicing.mode} itemIds={invoicing.itemIds} from={from} to={to} onClose={() => setInvoicing(null)} onDone={refresh} />}
     </>
   );
 }
@@ -164,18 +166,19 @@ interface Prev { clientId: string; name: string; count: number; subtotal: number
 interface Res { clientId: string; name: string; invoiceId: string; number: string; status: "sent" | "created"; to?: string; reason?: string; quickbooks?: "synced" | "off" | "error" }
 interface Skip { clientId: string; name: string; reason: string }
 /** Invoices from the approved lines of the time frame: one per client; "send" also finalizes, emails the PDF to the billing contact and syncs QuickBooks. */
-function ItemsToInvoice({ mode, from, to, onClose, onDone }: { mode: "send" | "draft"; from: string; to: string; onClose: () => void; onDone: () => Promise<unknown> }) {
+function ItemsToInvoice({ mode, itemIds, from, to, onClose, onDone }: { mode: "send" | "draft"; itemIds?: string[]; from: string; to: string; onClose: () => void; onDone: () => Promise<unknown> }) {
   const l = useL();
   const loc = useLocale();
   const nav = useNavigate();
   const lang = l("fr", "en") as "fr" | "en";
   const send = mode === "send";
-  const q = useQuery({ queryKey: ["invoice-preview", from, to], queryFn: () => api<{ clients: Prev[]; skipped: Skip[] }>("/api/accounting/invoices/from-items", { body: { from, to, preview: true } }) });
+  const q = useQuery({ queryKey: ["invoice-preview", from, to, itemIds ?? null], queryFn: () => api<{ clients: Prev[]; skipped: Skip[] }>("/api/accounting/invoices/from-items", { body: itemIds ? { itemIds, preview: true } : { from, to, preview: true } }) });
   const [o, setO] = useState<Record<string, { issueDate?: string; dueDate?: string; poNumber?: string; notes?: string }>>({});
   const [unchecked, setUnchecked] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState<null | { created: string[]; skipped: Skip[]; results: Res[] }>(null);
+  const [previewIds, setPreviewIds] = useState<string[] | null>(null);
   const set = (id: string, p: object) => setO({ ...o, [id]: { ...o[id], ...p } });
   const rows = q.data?.clients ?? [];
   const blockedRow = (c: Prev) => send && c.deliver !== null;
@@ -186,12 +189,17 @@ function ItemsToInvoice({ mode, from, to, onClose, onDone }: { mode: "send" | "d
   const create = async () => {
     setError(""); setBusy(true);
     try {
-      const r = await api<{ created: string[]; skipped: Skip[]; results?: Res[] }>("/api/accounting/invoices/from-items", { body: { from, to, mode, lang, clientIds: checked.map((c) => c.clientId), clients: checked.map((c) => ({ clientId: c.clientId, issueDate: o[c.clientId]?.issueDate || undefined, dueDate: o[c.clientId]?.dueDate || undefined, poNumber: o[c.clientId]?.poNumber || undefined, notes: o[c.clientId]?.notes ?? (c.defaultNotes || undefined) })) } });
+      const r = await api<{ created: string[]; skipped: Skip[]; results?: Res[] }>("/api/accounting/invoices/from-items", { body: { ...(itemIds ? { itemIds } : { from, to }), mode: "draft", lang, clientIds: checked.map((c) => c.clientId), clients: checked.map((c) => ({ clientId: c.clientId, issueDate: o[c.clientId]?.issueDate || undefined, dueDate: o[c.clientId]?.dueDate || undefined, poNumber: o[c.clientId]?.poNumber || undefined, notes: o[c.clientId]?.notes ?? (c.defaultNotes || undefined) })) } });
       await onDone();
+      // "Facturer et envoyer": the invoices are first made as drafts, then shown as the exact PDF before anything is emailed.
+      if (send && r.created.length) { setDone({ created: r.created, skipped: r.skipped, results: [] }); setPreviewIds(r.created); return; }
       if (!send && !r.skipped.length) { onClose(); nav(r.created.length === 1 ? `/accounting/invoices?open=${r.created[0]}` : "/accounting/invoices"); }
       else setDone({ created: r.created, skipped: r.skipped, results: r.results ?? [] });
     } catch (e) { setError(errMsg(e, "Error")); } finally { setBusy(false); }
   };
+  if (done && previewIds) {
+    return <InvoiceSendPreview ids={previewIds} onClose={() => { setPreviewIds(null); if (!done.skipped.length) onClose(); }} onDone={onDone} />;
+  }
   if (done) {
     return (
       <Modal title={l("Résultat de la facturation", "Invoicing result")} onClose={onClose} wide>
@@ -202,18 +210,18 @@ function ItemsToInvoice({ mode, from, to, onClose, onDone }: { mode: "send" | "d
               {r.status === "sent" ? <p style={{ color: "var(--ok)" }}>{l("Envoyée à", "Sent to")} {r.to}</p> : <p className="text-warn">{l("Facture finalisée, mais courriel non envoyé", "Invoice finalized, but the email was not sent")}{r.reason ? ` : ${r.reason}` : ""}</p>}
               {r.quickbooks === "error" && <p className="text-warn">{l("QuickBooks : à réessayer", "QuickBooks: retry needed")}</p>}
             </div>))}
-          {!send && done.created.length > 0 && <p className="text-muted">{done.created.length} {l("brouillon(s) créé(s).", "draft(s) created.")}</p>}
+          {done.created.length > 0 && <p className="text-muted">{done.created.length} {l("brouillon(s) créé(s).", "draft(s) created.")}</p>}
           {done.skipped.map((s) => <div key={s.clientId} className="glass-flat p-3"><b>{s.name}</b><p className="text-warn">{reasonText(s.reason, s.clientId)}</p></div>)}
           {!done.results.length && !done.created.length && !done.skipped.length && <Empty>{l("Rien n'a été facturé.", "Nothing was invoiced.")}</Empty>}
         </div>
-        <div className="mt-4 flex justify-end gap-2">{!send && done.created.length > 0 && <button className="btn" onClick={() => { onClose(); nav("/accounting/invoices"); }}>{l("Voir les factures", "View invoices")}</button>}<button className="btn btn-primary" onClick={onClose}>{l("Fermer", "Close")}</button></div>
+        <div className="mt-4 flex justify-end gap-2">{done.created.length > 0 && <button className="btn" onClick={() => { onClose(); nav("/accounting/invoices"); }}>{l("Voir les factures", "View invoices")}</button>}<button className="btn btn-primary" onClick={onClose}>{l("Fermer", "Close")}</button></div>
       </Modal>
     );
   }
   return (
     <Modal title={send ? l("Facturer et envoyer", "Invoice and send") : l("Créer des brouillons", "Create drafts")} onClose={onClose} wide>
-      <p className="mb-2 text-xs text-muted">{l(`Seules les lignes approuvées du ${fmtDate(from, loc)} au ${fmtDate(to, loc)} sont facturées. L'échéance part du jour où la facture est envoyée (+ délai du client + 1 jour).`, `Only approved lines from ${fmtDate(from, loc)} to ${fmtDate(to, loc)} are invoiced. The due day counts from the day the invoice is sent (+ client terms + 1 day).`)}</p>
-      <p className="mb-3 text-xs">{send ? l("« Facturer et envoyer » finalise les factures, envoie le PDF par courriel à la personne ressource de facturation du client et synchronise QuickBooks.", "“Invoice and send” finalizes the invoices, emails the PDF to the client's billing contact and syncs QuickBooks.") : l("Les factures sont créées en brouillon : rien n'est envoyé.", "Invoices are created as drafts: nothing is sent.")}</p>
+      <p className="mb-2 text-xs text-muted">{itemIds ? l(`Seules les ${itemIds.length} ligne(s) cochée(s) sont facturées (une facture par client).`, `Only the ${itemIds.length} ticked line(s) are invoiced (one invoice per client).`) : l(`Seules les lignes approuvées du ${fmtDate(from, loc)} au ${fmtDate(to, loc)} sont facturées. L'échéance part du jour où la facture est envoyée (+ délai du client + 1 jour).`, `Only approved lines from ${fmtDate(from, loc)} to ${fmtDate(to, loc)} are invoiced. The due day counts from the day the invoice is sent (+ client terms + 1 day).`)}</p>
+      <p className="mb-3 text-xs">{send ? l("« Facturer et envoyer » crée les factures en brouillon, vous montre le PDF exact, puis (à votre confirmation) les finalise, envoie le PDF par courriel à la personne ressource de facturation et synchronise QuickBooks.", "“Invoice and send” creates draft invoices, shows you the exact PDF, then (once you confirm) finalizes them, emails the PDF to the client's billing contact and syncs QuickBooks.") : l("Les factures sont créées en brouillon : rien n'est envoyé.", "Invoices are created as drafts: nothing is sent.")}</p>
       {rows.length > 0 && <div className="mb-2 flex items-center gap-2 text-xs"><button className="btn !py-1" onClick={() => toggleAll(true)}>{l("Tout sélectionner", "Select all")}</button><button className="btn !py-1" onClick={() => toggleAll(false)}>{l("Tout désélectionner", "Select none")}</button><span className="text-muted">{checked.length} / {rows.length}</span></div>}
       {!rows.length && !(q.data?.skipped.length) ? <Empty>{l("Aucune ligne approuvée dans cette période.", "No approved lines in this period.")}</Empty> : (
         <div className="space-y-3">{rows.map((c) => (

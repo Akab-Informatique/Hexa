@@ -27,6 +27,17 @@ async function devFavicon() {
   } catch { /* the dev icon is optional */ }
 }
 
+/** Dev only (never in production): DEV_INVOICE_LOGO_FILE gives the demo firm its invoice logo when none is set. */
+async function devInvoiceLogo() {
+  const file = process.env.DEV_INVOICE_LOGO_FILE;
+  if (!file || config.isProd || (await getSetting("invoice_logo"))) return;
+  try {
+    const data = fs.readFileSync(file);
+    if (data.length > 1024 * 1024 || data.subarray(1, 4).toString() !== "PNG") return;
+    await setSetting("invoice_logo", { type: "image/png", b64: data.toString("base64") });
+  } catch { /* the dev logo is optional */ }
+}
+
 async function main() {
   console.log(`[hexa] instance v${config.version} starting`);
   const applied = await migrate(pool, config.migrationsDir, "core");
@@ -36,6 +47,7 @@ async function main() {
   await bootstrap();
   await license.loadCached();
   await devFavicon();
+  await devInvoiceLogo();
   await license.check();
   license.startPeriodicCheck();
 

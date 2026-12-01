@@ -9,15 +9,39 @@ import { auth, body, buildUpdate, camel, camelRows, isUuid } from "./util.ts";
 
 export const accountingRoutes = new Hono<Env>();
 
-export interface AccountingSettings extends TaxRates { paymentTermsDays: number; invoicePrefix: string; creditPrefix: string; firmAddress: string; gstNumber: string; qstNumber: string; invoiceFooter: string }
-const DEFAULTS: AccountingSettings = { ...DEFAULT_RATES, paymentTermsDays: 30, invoicePrefix: "F-", creditPrefix: "NC-", firmAddress: "", gstNumber: "", qstNumber: "", invoiceFooter: "" };
+export interface AccountingSettings extends TaxRates { paymentTermsDays: number; invoicePrefix: string; creditPrefix: string; firmAddress: string; gstNumber: string; qstNumber: string; invoiceFooter: string; legalName: string; phone: string; email: string; website: string; paymentInstructions: string }
+const DEFAULTS: AccountingSettings = { ...DEFAULT_RATES, paymentTermsDays: 30, invoicePrefix: "F-", creditPrefix: "NC-", firmAddress: "", gstNumber: "", qstNumber: "", invoiceFooter: "", legalName: "", phone: "", email: "", website: "", paymentInstructions: "" };
 export const settings = async (): Promise<AccountingSettings> => ({ ...DEFAULTS, ...((await getSetting<Partial<AccountingSettings>>("accounting")) ?? {}) });
 
 accountingRoutes.get("/settings", requirePermission("accounting.invoices.view", "accounting.approvals.view"), async (c) => c.json(await settings()));
 accountingRoutes.put("/settings", requirePermission("accounting.invoices.manage"), async (c) => {
-  const d = await body(c, z.object({ gst: z.number().min(0).max(30), qst: z.number().min(0).max(30), paymentTermsDays: z.number().int().min(0).max(365), invoicePrefix: z.string().max(10), creditPrefix: z.string().max(10).optional(), firmAddress: z.string().max(300).optional(), gstNumber: z.string().max(40).optional(), qstNumber: z.string().max(40).optional(), invoiceFooter: z.string().max(600).optional() }));
+  const d = await body(c, z.object({ gst: z.number().min(0).max(30), qst: z.number().min(0).max(30), paymentTermsDays: z.number().int().min(0).max(365), invoicePrefix: z.string().max(10), creditPrefix: z.string().max(10).optional(), firmAddress: z.string().max(300).optional(), gstNumber: z.string().max(40).optional(), qstNumber: z.string().max(40).optional(), invoiceFooter: z.string().max(600).optional() , legalName: z.string().max(200).optional(), phone: z.string().max(60).optional(), email: z.string().max(200).optional(), website: z.string().max(200).optional(), paymentInstructions: z.string().max(2000).optional() }));
   await setSetting("accounting", { ...(await settings()), ...d });
   await audit("accounting.settings", { userId: auth(c).user.id });
+  return c.json({ ok: true });
+});
+
+// The logo printed on invoices and credit notes (PNG or JPG, checked by its first bytes). Falls back to the branding logo.
+const isPng = (b: Buffer) => b.length > 8 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+const isJpg = (b: Buffer) => b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff;
+accountingRoutes.get("/settings/invoice-logo", requirePermission("accounting.invoices.view", "accounting.approvals.view"), async (c) => {
+  const logo = await getSetting<{ type: string; b64: string }>("invoice_logo");
+  if (!logo) return c.json({ error: "not found" }, 404);
+  return new Response(Buffer.from(logo.b64, "base64"), { headers: { "content-type": logo.type, "x-content-type-options": "nosniff", "cache-control": "private, no-store", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox" } });
+});
+accountingRoutes.put("/settings/invoice-logo", requirePermission("accounting.invoices.manage"), async (c) => {
+  const data = Buffer.from(await c.req.arrayBuffer());
+  if (!data.length) return c.json({ error: "empty file" }, 400);
+  if (data.length > 1024 * 1024) return c.json({ error: "logo too large (1 MB maximum)" }, 413);
+  const type = isPng(data) ? "image/png" : isJpg(data) ? "image/jpeg" : "";
+  if (!type) return c.json({ error: "logo must be a PNG or JPG image" }, 400);
+  await setSetting("invoice_logo", { type, b64: data.toString("base64") });
+  await audit("accounting.invoice_logo_set", { userId: auth(c).user.id });
+  return c.json({ ok: true });
+});
+accountingRoutes.delete("/settings/invoice-logo", requirePermission("accounting.invoices.manage"), async (c) => {
+  await setSetting("invoice_logo", null);
+  await audit("accounting.invoice_logo_removed", { userId: auth(c).user.id });
   return c.json({ ok: true });
 });
 

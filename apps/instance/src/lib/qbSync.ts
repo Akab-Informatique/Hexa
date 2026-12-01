@@ -35,7 +35,7 @@ export async function syncInvoice(id: string, userId: string | null) {
   try {
     const customerId = await customerOf(inv);
     const r = await pushInvoice({
-      number: inv.number, customerId, issueDate: String(inv.issue_date).slice(0, 10), dueDate: String(inv.due_date).slice(0, 10), note: [inv.po_number ? `PO: ${inv.po_number}` : "", inv.notes].filter(Boolean).join("\n"),
+      number: inv.number, customerId, issueDate: String(inv.issue_date).slice(0, 10), dueDate: String(inv.due_date).slice(0, 10), note: inv.po_number ? `PO: ${inv.po_number}` : "", memo: String(inv.notes ?? ""),
       email: inv.billing_email || inv.client_email || "", lines: lines.map((l) => ({ description: l.description, quantity: Number(l.quantity), unitPrice: Number(l.unit_price) })),
       gst: Number(inv.gst), qst: Number(inv.qst), gstRate: rates.gst, qstRate: rates.qst, existing: inv.quickbooks_id ? { id: inv.quickbooks_id } : undefined,
     });
@@ -66,7 +66,7 @@ export async function syncCreditNote(id: string, userId: string | null) {
   try {
     const customerId = await customerOf(cn);
     const r = await pushCreditMemo({
-      number: cn.number, customerId, issueDate: String(cn.issue_date).slice(0, 10), note: [cn.reason, cn.notes].filter(Boolean).join("\n"), email: cn.billing_email || cn.client_email || "",
+      number: cn.number, customerId, issueDate: String(cn.issue_date).slice(0, 10), note: String(cn.notes ?? ""), memo: String(cn.reason ?? ""), email: cn.billing_email || cn.client_email || "",
       lines: lines.map((l) => ({ description: l.description, quantity: Number(l.quantity), unitPrice: Number(l.unit_price) })), gst: Number(cn.gst), qst: Number(cn.qst), gstRate: rates.gst, qstRate: rates.qst,
       existing: cn.quickbooks_id ? { id: cn.quickbooks_id } : undefined,
     });

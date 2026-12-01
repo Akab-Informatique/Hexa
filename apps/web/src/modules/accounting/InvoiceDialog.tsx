@@ -12,6 +12,7 @@ import { Modal } from "../../components/ui";
 import TaskDialog from "../tasks/TaskDialog";
 import { TaskLink } from "./ApprovalsPage";
 import { CreditNoteDialog } from "./CreditNoteDialog";
+import { InvoiceSendPreview, PdfFrame, invoicePdfUrl } from "./PdfPreview";
 import { codeText as igCode } from "../../admin/IntegrationPanels";
 
 interface Line { description: string; quantity: number; unitPrice: number; taxable: boolean; billingItemId?: string | null; contractName?: string | null; amount?: number; taskId?: string | null; taskTitle?: string | null }
@@ -56,6 +57,7 @@ export function InvoiceDialog({ id, onClose, onChanged, onStatement }: { id: str
   const [pay, setPay] = useState<null | { amount: string; method: string; reference: string; paidOn: string }>(null);
   const [error, setError] = useState("");
   const [send, setSend] = useState<null | "sent" | "reminder">(null);
+  const [preview, setPreview] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [credit, setCredit] = useState(false);
   const qb = useQuery({ queryKey: ["qb-status"], queryFn: () => api<{ connected: boolean }>("/api/accounting/quickbooks/status"), enabled: can("accounting.invoices.manage") });
@@ -180,12 +182,13 @@ export function InvoiceDialog({ id, onClose, onChanged, onStatement }: { id: str
         </div>
         <div className="flex gap-2"><button className="btn" onClick={onClose}>{l("Fermer", "Close")}</button>
           {draft && !sheet && <button className="btn" disabled={!d && !clientId} onClick={() => void save()}>{l("Enregistrer", "Save")}</button>}
-          {d && manage && d.status === "draft" && <button className="btn btn-primary" onClick={() => void action("send")}>{l("Envoyer (finaliser)", "Send (finalize)")}</button>}</div>
+          {d && manage && d.status === "draft" && <button className="btn btn-primary" onClick={() => setPreview(true)}>{l("Envoyer (finaliser)", "Send (finalize)")}</button>}</div>
       </div>
       {d?.firmPayTaskId && <p className="mt-3 text-xs text-muted">{l("Tâche de paiement créée", "Payment task created")} → <Link className="text-[var(--brand)] underline" to={`/tasks?open=${d.firmPayTaskId}`} onClick={onClose}>{l("Ouvrir la tâche", "Open the task")}</Link></p>}
       {d?.quickbooksError && <p className="mt-3 text-xs text-warn">QuickBooks : {d.quickbooksError}</p>}
       {credit && d && <CreditNoteDialog id={null} prefill={{ clientId: d.clientId, invoiceId: d.id, lines: d.lines.map((r) => ({ description: r.description, quantity: r.quantity, unitPrice: r.unitPrice, taxable: r.taxable })) }} onClose={() => setCredit(false)} onChanged={async () => { await refreshAll(); }} />}
       {task && <TaskDialog taskId={task} onClose={() => { setTask(null); void detail.refetch(); }} />}
+      {preview && d && <InvoiceSendPreview ids={[d.id]} onClose={() => setPreview(false)} onDone={refreshAll} extra={() => <button className="btn" onClick={() => { setPreview(false); void action("send"); }}>{l("Finaliser sans envoyer", "Finalize without sending")}</button>} />}
       {send && d && <SendDialog kind={send} invoiceId={d.id} number={d.number} clientId={d.clientId} recipient={d.recipient} onClose={() => setSend(null)} onSent={refreshAll} />}
     </Modal>
   );
@@ -211,7 +214,8 @@ function SendDialog({ kind, invoiceId, number, clientId, recipient, onClose, onS
     finally { setBusy(false); }
   };
   return (
-    <Modal title={kind === "sent" ? `${l("Envoyer la facture", "Email invoice")} ${number}` : `${l("Rappel de paiement", "Payment reminder")} · ${number}`} onClose={onClose}>
+    <Modal title={kind === "sent" ? `${l("Envoyer la facture", "Email invoice")} ${number}` : `${l("Rappel de paiement", "Payment reminder")} · ${number}`} onClose={onClose} wide>
+      <div className="mb-4"><PdfFrame url={invoicePdfUrl(invoiceId)} title={number} height="45vh" /></div>
       <div className="mb-4"><span className="label">{l("Destinataire", "Recipient")}</span>{noContact || !recipient.email ? <NoContact clientId={clientId} /> : <div className="py-1 text-sm">{recipient.contactName ? `${recipient.contactName} · ` : ""}{recipient.email}</div>}</div>
       <label className="mb-4 block"><span className="label">{l("Langue du message", "Message language")}</span><select className="input" value={lang} onChange={(e) => setLang(e.target.value as "fr" | "en")}><option value="fr">Français</option><option value="en">English</option></select></label>
       {kind === "sent" && <label className="mb-4 block"><span className="label">{l("Mot personnel (option)", "Personal note (optional)")}</span><textarea className="input" rows={3} value={note} onChange={(e) => setNote(e.target.value)} /></label>}

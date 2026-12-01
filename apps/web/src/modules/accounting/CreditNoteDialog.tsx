@@ -8,6 +8,7 @@ import { useAuth } from "../../lib/auth";
 import { fmtDate, money, todayISO, useL, useLocale } from "../../lib/l";
 import { Chip, useClients } from "../../components/kit";
 import { Modal } from "../../components/ui";
+import { PdfFrame, creditPdfUrl } from "./PdfPreview";
 
 interface Line { description: string; quantity: number | string; unitPrice: number | string; taxable: boolean; amount?: number }
 interface Detail {
@@ -170,6 +171,7 @@ export function CreditNoteDialog({ id, prefill, onClose, onChanged }: { id: stri
       {emailing && d && (
         <section className="glass-flat mt-4 p-3"><span className="label">{l("Destinataire", "Recipient")}</span>
           {d.recipient.email ? <div className="mb-3 py-1 text-sm">{d.recipient.contactName ? `${d.recipient.contactName} · ` : ""}{d.recipient.email}</div> : <NoContact clientId={d.clientId} />}
+          <div className="mb-3"><PdfFrame url={creditPdfUrl(d.id)} title={d.number} height="50vh" /></div>
           <div className="flex gap-2"><button className="btn btn-primary" disabled={busy || !d.recipient.email} onClick={() => void sendEmail()}><Send size={14} />{l("Envoyer", "Send")}</button><button className="btn" onClick={() => setEmailing(false)}>{l("Annuler", "Cancel")}</button></div>
         </section>)}
 
@@ -178,8 +180,9 @@ export function CreditNoteDialog({ id, prefill, onClose, onChanged }: { id: stri
       {issuing && (
         <section className="glass-flat mt-4 p-3">
           <p className="mb-2 text-sm">{l("Émettre cette note de crédit ? Elle ne sera plus modifiable.", "Issue this credit note? It will no longer be editable.")}</p>
+          {d && <div className="mb-3"><p className="mb-1 text-xs text-muted">{l("Aperçu : le PDF exact qui sera émis", "Preview: the exact PDF that will be issued")}{emailOnIssue && d.recipient.email ? ` · ${l("envoyé à", "sent to")} ${d.recipient.email}` : ""}</p><PdfFrame url={creditPdfUrl(d.id, true)} title={d.number} height="50vh" /></div>}
           <label className="mb-3 flex items-center gap-2 text-sm"><input type="checkbox" className="h-4 w-4 accent-[var(--brand)]" checked={emailOnIssue} onChange={(e) => setEmailOnIssue(e.target.checked)} />{l("Envoyer par courriel au contact de facturation", "Email it to the billing contact")}</label>
-          <div className="flex gap-2"><button className="btn btn-primary" disabled={busy} onClick={() => void doIssue()}>{l("Émettre", "Issue")}</button><button className="btn" onClick={() => setIssuing(false)}>{l("Annuler", "Cancel")}</button></div>
+          <div className="flex gap-2"><button className="btn btn-primary" disabled={busy} onClick={() => void doIssue()}>{emailOnIssue ? l("Émettre et envoyer", "Issue and send") : l("Émettre", "Issue")}</button><button className="btn" onClick={() => setIssuing(false)}>{l("Annuler", "Cancel")}</button></div>
         </section>)}
 
       {error && <p role="alert" className="mb-3 mt-3 text-sm text-danger">{error}</p>}

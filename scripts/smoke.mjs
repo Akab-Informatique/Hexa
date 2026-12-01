@@ -647,6 +647,28 @@ ok("the PDF endpoint returns application/pdf", fsPdf.status === 200 && fsPdf.typ
 ok("the PDF needs a signed-in user", (await rawGet(`/api/accounting/invoices/${fsInv.id}/pdf`, "")).status === 401);
 const fsMail = (await mockMails()).find((m) => m.to[0].Email === "alice@senda.example");
 ok("the email carries the PDF as an attachment", fsMail?.attachments?.length === 1 && fsMail.attachments[0].contentType === "application/pdf" && fsMail.attachments[0].head === "%PDF-" && fsMail.attachments[0].filename.startsWith("Facture-"), JSON.stringify(fsMail?.attachments));
+// ---- Invoice only the ticked lines (itemIds) ----
+const tkC = (await post("/api/clients", { name: "SMOKE Ticked" })).body.id;
+const tk1 = (await post("/api/accounting/billing-items", { clientId: tkC, description: "SMOKE tick 1", quantity: 1, unitPrice: 10 })).body.id;
+const tk2 = (await post("/api/accounting/billing-items", { clientId: tkC, description: "SMOKE tick 2", quantity: 1, unitPrice: 20 })).body.id;
+await post("/api/accounting/billing-items/decision", { ids: [tk1, tk2], decision: "approve" });
+const tkRes = (await post("/api/accounting/invoices/from-items", { itemIds: [tk1], mode: "draft" })).body;
+const tkInv = tkRes.created?.[0] ? (await call("GET", `/api/accounting/invoices/${tkRes.created[0]}`)).body : null;
+ok("itemIds: only the ticked line is invoiced", tkRes.created?.length === 1 && tkInv?.lines?.length === 1 && tkRes.unavailable === 0, JSON.stringify(tkRes));
+ok("itemIds: the other line is still approved", (await call("GET", `/api/accounting/billing-items?status=approved&client=${tkC}`)).body.some((x) => x.id === tk2));
+const tkAgain = (await post("/api/accounting/invoices/from-items", { itemIds: [tk1], mode: "draft" })).body;
+ok("itemIds: an already invoiced line is skipped and reported", tkAgain.created?.length === 0 && tkAgain.unavailable === 1);
+// ---- PDF preview before sending: drafts have a PDF (inline), the portal stays restricted, bulk send ----
+const pvIds = [];
+for (const n of [1, 2]) pvIds.push((await post("/api/accounting/invoices", { clientId: fsA, lines: [{ description: `SMOKE preview ${n}`, quantity: 1, unitPrice: 10 * n }] })).body.id);
+const pvRes = await fetch(BASE + `/api/accounting/invoices/${pvIds[0]}/pdf?inline=1&final=1`, { headers: { cookie } });
+const pvBuf = Buffer.from(await pvRes.arrayBuffer());
+ok("draft invoice PDF inline: application/pdf + inline disposition", pvRes.status === 200 && (pvRes.headers.get("content-type") ?? "").startsWith("application/pdf") && /^inline;/.test(pvRes.headers.get("content-disposition") ?? "") && pvBuf.subarray(0, 5).toString() === "%PDF-");
+ok("the PDF stays an attachment by default", /^attachment;/.test((await fetch(BASE + `/api/accounting/invoices/${pvIds[0]}/pdf`, { headers: { cookie } })).headers.get("content-disposition") ?? ""));
+const pvSend = (await post("/api/accounting/invoices/send", { ids: pvIds, lang: "fr" })).body;
+ok("bulk send of 2 drafts: both sent", pvSend.results?.length === 2 && pvSend.results.every((x) => x.status === "sent" && x.to === "alice@senda.example"), JSON.stringify(pvSend));
+ok("bulk send: both invoices are sent and emailed with their PDF", (await Promise.all(pvIds.map((i) => call("GET", `/api/accounting/invoices/${i}`)))).every((r) => r.body.status === "sent" && r.body.emailedAt) && (await mockMails()).filter((m) => m.subject.includes(pvSend.results[0].number) || m.subject.includes(pvSend.results[1].number)).length === 2);
+ok("bulk send again: nothing re-sent (not_draft)", (await post("/api/accounting/invoices/send", { ids: pvIds })).body.results.every((x) => x.status === "failed" && x.reason === "not_draft"));
 const fsManual = (await post("/api/accounting/invoices", { clientId: fsB, lines: [{ description: "x", quantity: 1, unitPrice: 1 }] })).body.id;
 await post(`/api/accounting/invoices/${fsManual}/action`, { action: "send" });
 const fsManualMail = await post(`/api/accounting/invoices/${fsManual}/email`, {});

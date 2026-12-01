@@ -196,7 +196,7 @@ export async function serviceItemId(): Promise<string> {
   return item.Id;
 }
 
-export interface PushInvoice { number: string; customerId: string; issueDate: string; dueDate: string; note: string; email: string; lines: { description: string; quantity: number; unitPrice: number }[]; gst: number; qst: number; gstRate: number; qstRate: number; existing?: { id: string } }
+export interface PushInvoice { number: string; customerId: string; issueDate: string; dueDate: string; note: string; memo?: string; email: string; lines: { description: string; quantity: number; unitPrice: number }[]; gst: number; qst: number; gstRate: number; qstRate: number; existing?: { id: string } }
 
 /**
  * Creates the invoice in QuickBooks (or updates it, sparse, if it was sent before: never doubled).
@@ -210,7 +210,7 @@ export async function pushInvoice(i: PushInvoice): Promise<{ id: string; total: 
   const taxCode = (await loadIntegration("quickbooks")).config.taxCodeId?.trim() || "";
   const line = (description: string, qty: number, price: number) => ({ Amount: money(qty, price), DetailType: "SalesItemLineDetail", Description: description.slice(0, 4000), SalesItemLineDetail: { ItemRef: { value: item }, Qty: qty, UnitPrice: price, ...(taxCode ? { TaxCodeRef: { value: taxCode } } : {}) } });
   const lines = [...i.lines.map((l) => line(l.description, l.quantity, l.unitPrice)), ...(!taxCode && i.gst ? [line(`TPS/GST (${i.gstRate}%)`, 1, i.gst)] : []), ...(!taxCode && i.qst ? [line(`TVQ/QST (${i.qstRate}%)`, 1, i.qst)] : [])];
-  const body: Record<string, unknown> = { CustomerRef: { value: i.customerId }, TxnDate: i.issueDate, DueDate: i.dueDate, DocNumber: i.number.slice(0, 21), PrivateNote: i.note.slice(0, 4000), Line: lines, ...(taxCode ? { GlobalTaxCalculation: "TaxExcluded" } : {}), ...(i.email ? { BillEmail: { Address: i.email } } : {}) };
+  const body: Record<string, unknown> = { CustomerRef: { value: i.customerId }, TxnDate: i.issueDate, DueDate: i.dueDate, DocNumber: i.number.slice(0, 21), PrivateNote: i.note.slice(0, 4000), ...(i.memo?.trim() ? { CustomerMemo: { value: i.memo.trim().slice(0, 1000) } } : {}), Line: lines, ...(taxCode ? { GlobalTaxCalculation: "TaxExcluded" } : {}), ...(i.email ? { BillEmail: { Address: i.email } } : {}) };
   let existingId = i.existing?.id;
   // Lost answer on an earlier send (the invoice exists in QuickBooks but the portal never saved its id): adopt it, do not create another.
   if (!existingId) existingId = (await qboQuery<{ Id: string }>(`select Id from Invoice where DocNumber = '${q(String(body.DocNumber))}' and CustomerRef = '${q(i.customerId)}'`))[0]?.Id;
@@ -247,7 +247,7 @@ export async function invoiceBalance(id: string): Promise<{ balance: number; tot
 }
 
 // ---------------------------------------------------------------- Credit memos (notes de crédit)
-export interface PushCredit { number: string; customerId: string; issueDate: string; note: string; email: string; lines: { description: string; quantity: number; unitPrice: number }[]; gst: number; qst: number; gstRate: number; qstRate: number; existing?: { id: string } }
+export interface PushCredit { number: string; customerId: string; issueDate: string; note: string; memo?: string; email: string; lines: { description: string; quantity: number; unitPrice: number }[]; gst: number; qst: number; gstRate: number; qstRate: number; existing?: { id: string } }
 
 /**
  * Creates the credit memo in QuickBooks (or updates it, sparse, when it was sent before: never doubled). Same duplicate rules
@@ -259,7 +259,7 @@ export async function pushCreditMemo(i: PushCredit): Promise<{ id: string; total
   const taxCode = (await loadIntegration("quickbooks")).config.taxCodeId?.trim() || "";
   const line = (description: string, qty: number, price: number) => ({ Amount: money(qty, price), DetailType: "SalesItemLineDetail", Description: description.slice(0, 4000), SalesItemLineDetail: { ItemRef: { value: item }, Qty: qty, UnitPrice: price, ...(taxCode ? { TaxCodeRef: { value: taxCode } } : {}) } });
   const lines = [...i.lines.map((l) => line(l.description, l.quantity, l.unitPrice)), ...(!taxCode && i.gst ? [line(`TPS/GST (${i.gstRate}%)`, 1, i.gst)] : []), ...(!taxCode && i.qst ? [line(`TVQ/QST (${i.qstRate}%)`, 1, i.qst)] : [])];
-  const body: Record<string, unknown> = { CustomerRef: { value: i.customerId }, TxnDate: i.issueDate, DocNumber: i.number.slice(0, 21), PrivateNote: i.note.slice(0, 4000), Line: lines, ...(taxCode ? { GlobalTaxCalculation: "TaxExcluded" } : {}), ...(i.email ? { BillEmail: { Address: i.email } } : {}) };
+  const body: Record<string, unknown> = { CustomerRef: { value: i.customerId }, TxnDate: i.issueDate, DocNumber: i.number.slice(0, 21), PrivateNote: i.note.slice(0, 4000), ...(i.memo?.trim() ? { CustomerMemo: { value: i.memo.trim().slice(0, 1000) } } : {}), Line: lines, ...(taxCode ? { GlobalTaxCalculation: "TaxExcluded" } : {}), ...(i.email ? { BillEmail: { Address: i.email } } : {}) };
   let existingId = i.existing?.id;
   if (!existingId) existingId = (await qboQuery<{ Id: string }>(`select Id from CreditMemo where DocNumber = '${q(String(body.DocNumber))}' and CustomerRef = '${q(i.customerId)}'`))[0]?.Id;
   if (existingId) {
