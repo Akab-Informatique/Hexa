@@ -8,6 +8,7 @@ import { useAuth } from "../../lib/auth";
 import { addDays, fmtDate, money, mondayOf, todayISO, useL, useLocale } from "../../lib/l";
 import { Chip, Empty, errMsg, FormDialog, Tabs, type FieldDef } from "../../components/kit";
 import { Modal, PageHeader } from "../../components/ui";
+import { ToInvoice } from "./ToInvoice";
 import TaskDialog from "../tasks/TaskDialog";
 
 interface Item { id: string; clientId: string; clientName: string; contractId: string | null; contractName: string | null; source: string; description: string; quantity: number; unitPrice: number; status: string; excludedReason: string; workDate: string | null; createdByName: string | null; taskId?: string | null; taskTitle?: string | null }
@@ -29,7 +30,7 @@ function useFrame() {
     if (period === "day") set({ at: addDays(anchor, dir) }); else if (period === "week") set({ at: addDays(anchor, 7 * dir) });
     else if (period === "month") { const d = new Date(`${anchor.slice(0, 7)}-15T00:00:00Z`); d.setUTCMonth(d.getUTCMonth() + dir); set({ at: d.toISOString().slice(0, 10) }); }
   };
-  return { period, range, set, shift, tab: (sp.get("tab") as "pending" | "approved" | "excluded" | "invoiced") ?? "pending" };
+  return { period, range, set, shift, tab: (["approved", "invoiced"].includes(sp.get("tab") ?? "") ? sp.get("tab") : "pending") as "pending" | "approved" | "invoiced" };
 }
 
 export default function ApprovalsPage() {
@@ -68,7 +69,7 @@ export default function ApprovalsPage() {
   const selTotal = rows.filter((r) => sel.includes(r.id)).reduce((a, r) => a + tot(r), 0);
   const fields: FieldDef[] = [{ name: "clientId", label: ["Client", "Client"], type: "client", required: true }, { name: "description", label: ["Description", "Description"], required: true, span: 2 }, { name: "quantity", label: ["Quantité", "Quantity"], type: "number", step: "0.01", required: true }, { name: "unitPrice", label: ["Prix unitaire", "Unit price"], type: "number", step: "0.01", required: true }, { name: "workDate", label: ["Date du travail", "Work date"], type: "date" }];
   const periodLabel = f.period === "custom" ? `${fmtDate(from, loc)} → ${fmtDate(to, loc)}` : f.period === "day" ? fmtDate(from, loc) : f.period === "week" ? `${fmtDate(from, loc)} → ${fmtDate(to, loc)}` : new Date(`${from}T12:00:00`).toLocaleDateString(loc, { month: "long", year: "numeric" });
-  const tabs = (["pending", "approved", "excluded", "invoiced"] as const).map((k) => ({ key: k, label: `${{ pending: l("À approuver", "To approve"), approved: l("À facturer", "To invoice"), excluded: l("Mis de côté", "Set aside"), invoiced: l("Facturé", "Invoiced") }[k]} (${sum.data?.[k].count ?? 0})` }));
+  const tabs = (["pending", "approved", "invoiced"] as const).map((k) => ({ key: k, label: `${{ pending: l("À approuver", "To approve"), approved: l("À facturer", "To invoice"), invoiced: l("Facturé", "Invoiced") }[k]} (${sum.data?.[k].count ?? 0})` }));
 
   return (
     <>
@@ -76,7 +77,7 @@ export default function ApprovalsPage() {
         actions={<div className="flex flex-wrap gap-2">
           {manage && <button className="btn" onClick={() => void run(async () => { const r = await api<{ created: number }>("/api/clients/contracts/refresh-billing", { method: "POST" }); setMsg(l(`${r.created} ligne(s) de contrat ajoutée(s).`, `${r.created} contract line(s) added.`)); })}><RefreshCw size={15} />{l("Rafraîchir", "Refresh")}</button>}
           {manage && <button className="btn" onClick={() => setAdding(true)}><Plus size={15} />{l("Ligne manuelle", "Manual line")}</button>}
-          {f.tab === "approved" && can("accounting.invoices.edit", "accounting.invoices.manage") && <><button className="btn" onClick={() => setInvoicing({ mode: "draft" })}>{l("Créer en brouillon seulement", "Create drafts only")}</button><button className="btn btn-primary" onClick={() => setInvoicing({ mode: "send" })}><FileText size={15} />{l("Facturer et envoyer", "Invoice and send")}</button></>}</div>} />
+</div>} />
 
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <Tabs tabs={[{ key: "day", label: l("Jour", "Day") }, { key: "week", label: l("Semaine", "Week") }, { key: "month", label: l("Mois", "Month") }, { key: "custom", label: l("Personnalisé", "Custom") }]} value={f.period} onChange={(p) => f.set({ period: p, at: f.period === "custom" ? todayISO() : null, from: null, to: null })} />
@@ -84,6 +85,11 @@ export default function ApprovalsPage() {
           : (<><input className="input !w-auto" type="date" value={from} onChange={(e) => f.set({ from: e.target.value, to })} /><span className="text-muted">→</span><input className="input !w-auto" type="date" value={to} onChange={(e) => f.set({ from, to: e.target.value })} /></>)}
       </div>
       <Tabs tabs={tabs} value={f.tab} onChange={(t) => { f.set({ tab: t }); setSel([]); }} />
+      {f.tab === "approved" ? (<>
+        {msg && <p role="status" className="mb-3 text-sm text-muted">{msg}</p>}
+        {error && <p role="alert" className="mb-3 text-sm text-danger">{error}</p>}
+        <ToInvoice rows={rows} from={from} to={to} manage={manage} canInvoice={can("accounting.invoices.edit", "accounting.invoices.manage")} onBulk={() => setInvoicing({ mode: "send" })} onDone={refresh} />
+      </>) : (<>
       <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
         <span className="text-muted">{l("Total de l'onglet", "Tab total")}: <b className="text-white">{money(sum.data?.[f.tab].total, loc)}</b></span><div className="flex-1" />
         <button className="btn" onClick={() => save(opened.length ? [] : clients.flatMap((c) => [c.id, ...c.contracts.map((k) => `${c.id}:${k.id}`)]))}>{opened.length ? l("Tout réduire", "Collapse all") : l("Tout ouvrir", "Expand all")}</button>
@@ -93,9 +99,7 @@ export default function ApprovalsPage() {
       {error && <p role="alert" className="mb-3 text-sm text-danger">{error}</p>}
       {manage && sel.length > 0 && f.tab !== "invoiced" && (
         <div className="glass mb-3 flex flex-wrap items-center gap-2 p-3 text-sm"><span>{sel.length} {l("sélectionné(s)", "selected")} · {money(selTotal, loc)}</span>
-          {f.tab !== "approved" && <button className="btn" onClick={() => void decide(sel, "approve")}><Check size={14} color="var(--ok)" />{l("Approuver", "Approve")}</button>}
-          {f.tab !== "excluded" && <><button className="btn" onClick={() => void decide(sel, "exclude", "billed")}><X size={14} color="var(--danger)" />{l("Exclure : déjà facturé", "Exclude: already invoiced")}</button><button className="btn" onClick={() => void decide(sel, "exclude", "aside")}>{l("Mettre de côté", "Set aside")}</button></>}
-          {f.tab === "approved" && can("accounting.invoices.edit", "accounting.invoices.manage") && <><button className="btn" onClick={() => setInvoicing({ mode: "draft", itemIds: sel })}>{l("Créer la facture", "Create invoice")}</button><button className="btn btn-primary" onClick={() => setInvoicing({ mode: "send", itemIds: sel })}><FileText size={15} />{l("Créer et envoyer", "Create and send")}</button></>}
+          {<button className="btn" onClick={() => void decide(sel, "approve")}><Check size={14} color="var(--ok)" />{l("Approuver", "Approve")}</button>}
           {f.tab !== "pending" && <button className="btn" onClick={() => void decide(sel, "restore")}><RotateCcw size={14} />{l("Remettre à approuver", "Back to approve")}</button>}</div>)}
 
       {!clients.length ? <div className="glass"><Empty>{l("Rien dans cette période.", "Nothing in this period.")}</Empty></div> : (
@@ -129,13 +133,14 @@ export default function ApprovalsPage() {
                               <td>{money(tot(i), loc)}</td>
                               <td className="whitespace-nowrap text-right">{editable && <>
                                 {f.tab === "pending" && <button className="btn !p-1.5" onClick={() => void decide([i.id], "approve")} aria-label="approve"><Check size={14} color="var(--ok)" /></button>}{" "}
-                                {f.tab !== "excluded" && <button className="btn !p-1.5" onClick={() => void decide([i.id], "exclude", "aside")} aria-label="exclude"><X size={14} color="var(--danger)" /></button>}{" "}
+                                
                                 {f.tab !== "pending" && <button className="btn !p-1.5" onClick={() => void decide([i.id], "restore")} aria-label="restore"><RotateCcw size={14} /></button>}</>}</td></tr>);
                         })}</tbody></table>)}
                   </div>);
               })}
             </section>);
         })}</div>)}
+      </>)}
 
       {adding && <FormDialog title={l("Ligne à facturer", "Line to bill")} fields={fields} initial={{ quantity: 1, unitPrice: 0, workDate: from <= todayISO() && todayISO() <= to ? todayISO() : from }} onSubmit={async (v) => { await api("/api/accounting/billing-items", { body: { clientId: v.clientId, description: v.description, quantity: Number(v.quantity), unitPrice: Number(v.unitPrice), workDate: v.workDate || null } }); await refresh(); }} onClose={() => setAdding(false)} />}
       {task && <TaskDialog taskId={task} onClose={() => { setTask(null); void refresh(); }} />}

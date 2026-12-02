@@ -658,6 +658,17 @@ ok("itemIds: only the ticked line is invoiced", tkRes.created?.length === 1 && t
 ok("itemIds: the other line is still approved", (await call("GET", `/api/accounting/billing-items?status=approved&client=${tkC}`)).body.some((x) => x.id === tk2));
 const tkAgain = (await post("/api/accounting/invoices/from-items", { itemIds: [tk1], mode: "draft" })).body;
 ok("itemIds: an already invoiced line is skipped and reported", tkAgain.created?.length === 0 && tkAgain.unavailable === 1);
+// ---- Preview PDF of approved items (no invoice, no number consumed) ----
+const ppC = (await post("/api/clients", { name: "SMOKE Preview PDF" })).body.id;
+const pp1 = (await post("/api/accounting/billing-items", { clientId: ppC, description: "SMOKE pp 1", quantity: 2, unitPrice: 15 })).body.id;
+await post("/api/accounting/billing-items/decision", { ids: [pp1], decision: "approve" });
+const ppNext = (await call("GET", "/api/accounting/settings")).body.nextInvoiceNumber;
+const ppRes = await fetch(BASE + "/api/accounting/invoices/preview-pdf", { method: "POST", headers: { cookie, "content-type": "application/json" }, body: JSON.stringify({ clientId: ppC, itemIds: [pp1], notes: "SMOKE pp note" }) });
+const ppBuf = Buffer.from(await ppRes.arrayBuffer());
+ok("preview PDF: application/pdf inline", ppRes.status === 200 && (ppRes.headers.get("content-type") ?? "").startsWith("application/pdf") && /^inline;/.test(ppRes.headers.get("content-disposition") ?? "") && ppBuf.subarray(0, 5).toString() === "%PDF-");
+ok("preview PDF: the next invoice number is unchanged", (await call("GET", "/api/accounting/settings")).body.nextInvoiceNumber === ppNext);
+ok("preview PDF: no invoice made, item still approved", (await call("GET", `/api/accounting/invoices?client=${ppC}`)).body.length === 0 && (await call("GET", `/api/accounting/billing-items?status=approved&client=${ppC}`)).body.some((x) => x.id === pp1));
+ok("preview PDF: unknown / not approved items refused", (await post("/api/accounting/invoices/preview-pdf", { clientId: ppC, itemIds: ["00000000-0000-4000-8000-000000000000"] })).status === 404 && (await post("/api/accounting/invoices/preview-pdf", { clientId: ppC, itemIds: [] })).status === 400);
 // ---- PDF preview before sending: drafts have a PDF (inline), the portal stays restricted, bulk send ----
 const pvIds = [];
 for (const n of [1, 2]) pvIds.push((await post("/api/accounting/invoices", { clientId: fsA, lines: [{ description: `SMOKE preview ${n}`, quantity: 1, unitPrice: 10 * n }] })).body.id);

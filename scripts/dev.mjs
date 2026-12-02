@@ -110,6 +110,7 @@ run("instance", "apps/instance/src/index.ts", {
   DEV_ORIGINS: "http://localhost:5173,http://127.0.0.1:5173",
   SEED_PROFILE: "accounting", // demo data for the A Bezeau demo tenant (the console puts this in real bundles)
   DEV_INVOICE_LOGO_FILE: path.resolve("scripts/dev-assets/abezeau-logo-invoice.png"), // demo firm invoice logo (dev only)
+  DEV_BILLING_SEED: "1", // demo firm billing details (dev only, fills empty fields)
   DEV_FAVICON_FILE: path.resolve("scripts/dev-assets/abezeau-favicon.png"), // demo firm tab icon (dev only)
   SHAREPOINT_MOCK: "1", // local stand-in for SharePoint (never honored in production)
 });

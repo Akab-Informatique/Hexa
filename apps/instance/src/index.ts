@@ -38,6 +38,18 @@ async function devInvoiceLogo() {
   } catch { /* the dev logo is optional */ }
 }
 
+/** Dev only (never in production): DEV_BILLING_SEED=1 fills the demo firm's empty billing details (the values of its QuickBooks invoice); nothing already set is overwritten. */
+async function devBillingSeed() {
+  if (process.env.DEV_BILLING_SEED !== "1" || config.isProd) return;
+  try {
+    const demo: Record<string, string> = { legalName: "Comptabilité A Bezeau", firmAddress: "5 Rue Industrielle\nSaint-Roch-De-L'Achigan QC\nJ0K 3H0", phone: "+1 514 262-1222", email: "info@abezeau.com", gstNumber: "705230027", qstNumber: "1232536281", paymentInstructions: "Veuillez procéder au paiement par virement Interac : info@abezeau.com" };
+    const cur = (await getSetting<Record<string, unknown>>("accounting")) ?? {};
+    const next = { ...cur };
+    for (const [k, v] of Object.entries(demo)) if (!cur[k]) next[k] = v;
+    if (JSON.stringify(next) !== JSON.stringify(cur)) await setSetting("accounting", next);
+  } catch { /* the dev billing details are optional */ }
+}
+
 async function main() {
   console.log(`[hexa] instance v${config.version} starting`);
   const applied = await migrate(pool, config.migrationsDir, "core");
@@ -48,6 +60,7 @@ async function main() {
   await license.loadCached();
   await devFavicon();
   await devInvoiceLogo();
+  await devBillingSeed();
   await license.check();
   license.startPeriodicCheck();
 

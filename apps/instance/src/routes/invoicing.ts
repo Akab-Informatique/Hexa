@@ -12,7 +12,7 @@ import { autoPushDraft, autoSyncInvoice, autoSyncPayment, voidPaymentInQb } from
 import { canDeliver, emailInvoice } from "../lib/invoiceDelivery.ts";
 import { allocateNumber } from "../lib/numberingDb.ts";
 import { billingRecipient } from "../lib/billingContact.ts";
-import { invoicePdf, pdfHeaders } from "../lib/documentPdf.ts";
+import { invoicePdf, pdfHeaders, previewInvoicePdf } from "../lib/documentPdf.ts";
 import { onInvoiceSent } from "../lib/firmPayTask.ts";
 import { ServiceError } from "../lib/services.ts";
 import { settings } from "./accounting.ts";
@@ -212,6 +212,27 @@ invoicingRoutes.get("/invoices/:id/pdf", requirePermission(...INV_VIEW), async (
   if (!isUuid(id)) throw new Fail(404, "not_found");
   const p = await invoicePdf(id, c.req.query("final") === "1"); // drafts too (staff preview before sending); ?inline=1 shows it in the browser
   return new Response(new Uint8Array(p.buffer), { headers: pdfHeaders(p.filename, c.req.query("inline") === "1") });
+});
+
+/**
+ * The PDF an invoice WOULD have, for approved lines of one client: watermarked "APERÇU", nothing created, no number consumed
+ * (the number shown is the next one, still free). Same generator as the real invoice.
+ */
+invoicingRoutes.post("/invoices/preview-pdf", requirePermission("accounting.invoices.edit", "accounting.invoices.manage"), async (c) => {
+  const d = await body(c, z.object({
+    clientId: z.string().uuid(), itemIds: z.array(z.string().uuid()).min(1).max(2000), issueDate: Day.optional(), dueDate: Day.optional(),
+    poNumber: z.string().max(60).optional(), notes: z.string().max(2000).optional(), lang: z.enum(["fr", "en"]).optional(),
+  }));
+  const rows = (await pool.query(
+    `select b.*, k.name as contract_name from billing_items b left join client_contracts k on k.id = b.contract_id
+      where b.status = 'approved' and b.client_id = $1 and b.id = any($2::uuid[]) order by b.work_date nulls last, b.created_at`, [d.clientId, d.itemIds])).rows;
+  if (!rows.length) throw new Fail(404, "no_items");
+  const lines = rows.map((it) => ({
+    description: `${it.contract_name ? `${it.contract_name} · ` : ""}${it.description}${it.work_date ? ` (${String(it.work_date).slice(0, 10)})` : ""}`,
+    quantity: Number(it.quantity), unitPrice: Number(it.unit_price), taxable: it.taxable !== false,
+  }));
+  const p = await previewInvoicePdf(d.clientId, lines, d);
+  return new Response(new Uint8Array(p.buffer), { headers: pdfHeaders(p.filename, true) });
 });
 
 /** Sends drafts: finalize (sent, QuickBooks), then email the PDF to the billing contact. Delivery runs after the DB work, on the pool. */

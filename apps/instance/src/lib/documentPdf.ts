@@ -1,8 +1,9 @@
-import { roundCents } from "@hexa/shared/billing";
+import { computeInvoice, dueAfterSent, roundCents, todayISO } from "@hexa/shared/billing";
 import { getSetting, pool } from "../db.ts";
 import * as license from "../license.ts";
 import { settings } from "../routes/accounting.ts";
 import { ServiceError } from "./services.ts";
+import { previewNumber } from "./numberingDb.ts";
 import { renderPdf, type PdfDoc, type PdfFirm } from "./pdfDoc.ts";
 
 // The PDF of an invoice or a credit note, built from the database (never from what a client sent).
@@ -37,13 +38,34 @@ export async function invoicePdf(id: string, asSent = false, lang?: "fr" | "en")
   const rates = await settings();
   const paid = Number(r.paid_cents) / 100;
   const doc: PdfDoc = {
-    kind: "invoice", number: r.number, status: asSent && r.status === "draft" ? "sent" : r.status, issueDate: String(r.issue_date).slice(0, 10), dueDate: String(r.due_date).slice(0, 10), poNumber: r.po_number,
+    kind: "invoice", number: r.number, status: asSent && r.status === "draft" ? "sent" : r.status, issueDate: String(r.issue_date).slice(0, 10), dueDate: String(r.due_date).slice(0, 10), poNumber: r.po_number, termsDays: Math.max(0, Math.round((Date.parse(String(r.due_date).slice(0, 10)) - Date.parse(String(r.issue_date).slice(0, 10))) / 86_400_000)),
     client: { name: r.client_name, address: r.address ?? "", city: r.city ?? "", province: r.province ?? "", postalCode: r.postal_code ?? "" },
     lines: lines.map((l) => ({ description: l.description, quantity: Number(l.quantity), unitPrice: Number(l.unit_price), amount: Number(l.amount) })),
     subtotal: Number(r.subtotal), gst: Number(r.gst), qst: Number(r.qst), total: Number(r.total), rates: { gst: rates.gst, qst: rates.qst },
     paid, balance: roundCents(Number(r.total) - paid), notes: r.notes ?? "", firm: await firmInfo(), lang: lang ?? (r.invoice_lang === "en" ? "en" : "fr"),
   };
   return { buffer: await renderPdf(doc), filename: safeFilename(docLang(lang, r.invoice_lang) === "en" ? "Invoice" : "Facture", r.number), number: r.number };
+}
+
+export interface PreviewLine { description: string; quantity: number; unitPrice: number; taxable: boolean }
+/**
+ * The PDF of an invoice that does not exist yet (approved work about to be invoiced): drawn by the same generator, watermarked,
+ * with the number the next invoice would get shown but NOT taken from the sequence. Nothing is written.
+ */
+export async function previewInvoicePdf(clientId: string, lines: PreviewLine[], o: { issueDate?: string; dueDate?: string; poNumber?: string; notes?: string; lang?: "fr" | "en" }): Promise<BuiltPdf> {
+  const cl = (await pool.query("select name, invoice_lang, terms_days, address, city, province, postal_code from clients where id = $1", [clientId])).rows[0];
+  if (!cl) throw new ServiceError(404, "not_found");
+  const rates = await settings();
+  const calc = computeInvoice(lines.map((l) => ({ quantity: l.quantity, unitPrice: l.unitPrice, taxable: l.taxable })), rates);
+  const number = await previewNumber("invoice", rates.invoicePrefix, rates.invoiceDigits);
+  const lang = o.lang ?? (cl.invoice_lang === "en" ? "en" : "fr");
+  const doc: PdfDoc = {
+    kind: "invoice", number, status: "preview", issueDate: o.issueDate ?? todayISO(), dueDate: o.dueDate ?? dueAfterSent(todayISO(), cl.terms_days ?? rates.paymentTermsDays), poNumber: o.poNumber ?? "", termsDays: Math.max(0, Math.round((Date.parse(o.dueDate ?? dueAfterSent(todayISO(), cl.terms_days ?? rates.paymentTermsDays)) - Date.parse(o.issueDate ?? todayISO())) / 86_400_000)),
+    client: { name: cl.name, address: cl.address ?? "", city: cl.city ?? "", province: cl.province ?? "", postalCode: cl.postal_code ?? "" },
+    lines: calc.lines.map((l, i) => ({ description: lines[i]!.description, quantity: l.quantity, unitPrice: l.unitPrice, amount: l.amount })),
+    subtotal: calc.subtotal, gst: calc.gst, qst: calc.qst, total: calc.total, rates: { gst: rates.gst, qst: rates.qst }, notes: o.notes ?? "", firm: await firmInfo(), lang,
+  };
+  return { buffer: await renderPdf(doc), filename: safeFilename(lang === "en" ? "Preview" : "Apercu", number), number };
 }
 
 export async function creditNotePdf(id: string, asIssued = false, lang?: "fr" | "en"): Promise<BuiltPdf> {
