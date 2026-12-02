@@ -38,7 +38,7 @@ type Db = { query: (text: string, values?: unknown[]) => Promise<{ rows: any[]; 
 
 async function running(userId: string) {
   const r = await pool.query(
-    `select tm.task_id, tm.started_at, t.title, t.client_id, cl.name as client_name, t.status
+    `select tm.task_id, tm.started_at, tm.paused_at, t.title, t.client_id, cl.name as client_name, t.status
        from task_timers tm join tasks t on t.id = tm.task_id left join clients cl on cl.id = t.client_id where tm.user_id = $1`, [userId]);
   return r.rows[0] ? camel(r.rows[0]) : null;
 }
@@ -58,7 +58,9 @@ taskTimerRoutes.post("/timer/start", VIEW, USE, async (c) => {
   const cur = await running(me);
   if (cur) {
     if ((cur as { taskId: string }).taskId === d.taskId) return c.json({ running: cur, already: true });
-    throw new Fail(409, "timer_running");
+    // A paused timer on another task counts as stopped: it is logged as usual, then this one starts.
+    if (!(cur as { pausedAt: string | null }).pausedAt) throw new Fail(409, "timer_running");
+    await stopTimer(me);
   }
   // One running timer per person: the primary key on task_timers.user_id settles a double click or a second tab.
   try { await pool.query("insert into task_timers (user_id, task_id) values ($1, $2)", [me, d.taskId]); }
@@ -66,6 +68,20 @@ taskTimerRoutes.post("/timer/start", VIEW, USE, async (c) => {
   // Working on a new task means taking it over.
   if (t.status === "todo" || t.status === "taken") await pool.query("update tasks set status = 'doing', updated_at = now() where id = $1", [d.taskId]);
   return c.json({ running: await running(me) }, 201);
+});
+
+/** Pause: the clock freezes (paused time is not counted). Resume: started_at moves forward by the paused time, so one stretch keeps the total worked time and the 5-minute rule applies to it. */
+taskTimerRoutes.post("/timer/pause", VIEW, USE, async (c) => {
+  const me = auth(c).user.id;
+  const r = await pool.query("update task_timers set paused_at = clock_timestamp() where user_id = $1 and paused_at is null", [me]);
+  if (!r.rowCount && !(await running(me))) throw new Fail(404, "no_timer");
+  return c.json({ running: await running(me), now: new Date().toISOString() });
+});
+taskTimerRoutes.post("/timer/resume", VIEW, USE, async (c) => {
+  const me = auth(c).user.id;
+  const r = await pool.query("update task_timers set started_at = started_at + (clock_timestamp() - paused_at), paused_at = null where user_id = $1 and paused_at is not null", [me]);
+  if (!r.rowCount && !(await running(me))) throw new Fail(404, "no_timer");
+  return c.json({ running: await running(me), now: new Date().toISOString() });
 });
 
 /** Where a stretch lands: its own Quebec day, or, when that week was already sent or approved, the first open week (kept in origin_date). */
@@ -108,7 +124,7 @@ export async function stopTimer(userId: string, discardUnder = MIN_TIMER_SECONDS
   const db = await pool.connect();
   try {
     await db.query("begin");
-    const t = (await db.query("delete from task_timers where user_id = $1 returning task_id, started_at, clock_timestamp() as stopped_at", [userId])).rows[0];
+    const t = (await db.query("delete from task_timers where user_id = $1 returning task_id, started_at, coalesce(paused_at, clock_timestamp()) as stopped_at", [userId])).rows[0];
     if (!t) { await db.query("rollback"); return null; }
     const startedAt = new Date(t.started_at);
     const stoppedAt = new Date(t.stopped_at);

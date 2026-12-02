@@ -65,6 +65,7 @@ taskRoutes.get("/", requirePermission(...VIEW), async (c) => {
   if (q.status === "open") where.push("t.status <> 'done'");
   else if (q.status && ["todo", "taken", "doing", "blocked", "done"].includes(q.status)) where.push(`t.status = ${arg(q.status)}`);
   if (q.client && isUuid(q.client)) where.push(`t.client_id = ${arg(q.client)}`);
+  else if (q.client === "none") where.push("t.client_id is null");
   if (q.priority && ["low", "normal", "high", "urgent"].includes(q.priority)) where.push(`t.priority = ${arg(q.priority)}`);
   if (q.parent === "none") where.push("t.parent_id is null");
   else if (q.parent && isUuid(q.parent)) where.push(`t.parent_id = ${arg(q.parent)}`);
@@ -109,9 +110,17 @@ taskRoutes.get("/day", requirePermission(...VIEW), async (c) => {
   });
 });
 
+/** A task always belongs to a client: an existing one (not archived as inactive is allowed; only a missing row is refused). */
+async function clientExists(id: string | null | undefined): Promise<boolean> {
+  return !!id && (await pool.query("select 1 from clients where id = $1", [id])).rowCount! > 0;
+}
+/** PATCH fields that stay allowed on a legacy task with no client (completing, reopening). Everything else needs a client. */
+const NO_CLIENT_EXEMPT = new Set(["status"]);
+
 taskRoutes.post("/", requirePermission(...EDIT), async (c) => {
   const d = await body(c, TaskInput);
   const me = auth(c).user.id;
+  if (!(await clientExists(d.clientId))) return c.json({ error: "client_required" }, 400);
   let people = normalizeAssignees(d.assigneeIds, d.assigneeId);
   if (!people) {
     // Nobody given: the client's resource person (active staff), else the creator.
@@ -182,6 +191,9 @@ taskRoutes.patch("/:id", requirePermission(...EDIT), async (c) => {
   if (!t) return c.json({ error: "not found" }, 404);
   if (t === "forbidden") return c.json({ error: "forbidden" }, 403);
   const d = await body(c, TaskInput.partial());
+  // Mandatory client: it cannot be removed; a task without one (legacy) only accepts the exempt fields until one is chosen.
+  if (d.clientId !== undefined && !(await clientExists(d.clientId))) return c.json({ error: "client_required" }, 400);
+  if (d.clientId === undefined && !t.client_id && Object.entries(d).some(([k, v]) => v !== undefined && !NO_CLIENT_EXEMPT.has(k))) return c.json({ error: "client_required" }, 400);
   const people = normalizeAssignees(d.assigneeIds, d.assigneeId);
   if (people && (await invalidAssignees(pool, people)).length) return c.json({ error: "invalid assignee" }, 400);
   if (d.parentId === id || d.waitsForId === id) return c.json({ error: "a task cannot depend on itself" }, 400);

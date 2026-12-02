@@ -1,15 +1,15 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Clock, Square } from "lucide-react";
+import { Clock, Pause, Play, Square } from "lucide-react";
 import { MIN_TIMER_SECONDS } from "@hexa/shared";
 import { api, ApiError } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
-import { useL } from "../../lib/l";
+import { todayISO, useL } from "../../lib/l";
 import { errMsg } from "../../components/kit";
 import { Modal } from "../../components/ui";
 
-export interface Running { taskId: string; title: string; clientId: string | null; clientName: string | null; startedAt: string }
+export interface Running { taskId: string; title: string; clientId: string | null; clientName: string | null; startedAt: string; pausedAt?: string | null }
 export interface TimerState { running: Running | null; pendingCount: number; pendingMinutes: number; now: string }
 /** What the stop endpoint says when the stretch was shorter than MIN_TIMER_SECONDS: nothing was recorded. */
 export interface Discarded { discarded: true; taskId: string; seconds: number }
@@ -41,6 +41,42 @@ function BillableChoice({ value, onChange, hasClient }: { value: boolean; onChan
       <div className="flex gap-2" role="group" aria-label={l("Facturation", "Billing")}>{opt(true, l("Facturable", "Billable"))}{opt(false, l("Non facturable", "Not billable"))}</div>
       {!hasClient && <p className="mt-1 text-xs text-muted">{l("Aucun client sur la tâche : ce temps ne peut pas être facturé.", "No client on the task: this time cannot be billed.")}</p>}
     </div>
+  );
+}
+
+/** "+ Ajouter du temps": a manual timesheet entry on the task, any duration, no timer and no 5-minute minimum. Minutes or h:mm. */
+export function AddTimeDialog({ task, onClose }: { task: { id: string; title: string; clientId: string | null }; onClose: () => void }) {
+  const l = useL();
+  const [day, setDay] = useState(todayISO());
+  const [dur, setDur] = useState("");
+  const [desc, setDesc] = useState(task.title);
+  const [billable, setBillable] = useState(Boolean(task.clientId));
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const parse = (v: string): number => {
+    const t = v.trim().replace(",", ".");
+    const hm = /^(\d{1,2}):(\d{2})$/.exec(t);
+    if (hm) return Number(hm[1]) * 60 + Number(hm[2]);
+    return /^\d+$/.test(t) ? Number(t) : NaN;
+  };
+  const minutes = parse(dur);
+  const valid = /^\d{4}-\d{2}-\d{2}$/.test(day) && Number.isInteger(minutes) && minutes >= 1 && minutes <= 1440 && desc.trim().length > 0;
+  const save = async () => {
+    setBusy(true); setError("");
+    try {
+      await api("/api/time/entries", { body: { workDate: day, typeKey: "work", minutes, taskId: task.id, clientId: task.clientId, description: desc.trim(), billable: task.clientId ? billable : false } });
+      onClose();
+    } catch (e) { const c = errMsg(e, "Error"); setError(TIME_ERRORS[c] ? l(...TIME_ERRORS[c]!) : c); } finally { setBusy(false); }
+  };
+  return (
+    <Modal title={l("Ajouter du temps", "Add time")} onClose={onClose}>
+      <label className="mb-3 block"><span className="label">{l("Date", "Date")}</span><input className="input" type="date" value={day} onChange={(e) => setDay(e.target.value)} /></label>
+      <label className="mb-3 block"><span className="label">{l("Durée (minutes ou h:mm)", "Duration (minutes or h:mm)")}</span><input className="input" autoFocus placeholder="45 ou 1:30" value={dur} onChange={(e) => setDur(e.target.value)} /></label>
+      <label className="mb-3 block"><span className="label">{l("Qu'avez-vous fait ?", "What did you do?")}</span><textarea className="input min-h-[70px]" value={desc} onChange={(e) => setDesc(e.target.value)} maxLength={1000} /></label>
+      <BillableChoice value={billable} onChange={setBillable} hasClient={Boolean(task.clientId)} />
+      {error && <p role="alert" className="mb-3 text-sm text-danger">{error}</p>}
+      <div className="flex justify-end gap-2"><button className="btn" onClick={onClose}>{l("Annuler", "Cancel")}</button><button className="btn btn-primary" disabled={!valid || busy} onClick={() => void save()}>{l("Ajouter", "Add")}</button></div>
+    </Modal>
   );
 }
 
@@ -90,10 +126,10 @@ export function useTimerState() {
   return { enabled, state: q.data, loaded: q.isSuccess, skew };
 }
 
-export function useElapsed(startedAt: string | undefined, skew: number) {
+export function useElapsed(startedAt: string | undefined, skew: number, pausedAt?: string | null) {
   const [, tick] = useState(0);
-  useEffect(() => { if (!startedAt) return; const id = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(id); }, [startedAt]);
-  return startedAt ? (Date.now() + skew - Date.parse(startedAt)) / 1000 : 0;
+  useEffect(() => { if (!startedAt || pausedAt) return; const id = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(id); }, [startedAt, pausedAt]);
+  return startedAt ? ((pausedAt ? Date.parse(pausedAt) : Date.now() + skew) - Date.parse(startedAt)) / 1000 : 0;
 }
 
 export function useTimerActions() {
@@ -107,6 +143,8 @@ export function useTimerActions() {
     },
     /** null = the stretch was under 5 minutes and nothing was recorded (no prompt to show). */
     stop: async (): Promise<Stopped | null> => { const r = await api<Stopped | Discarded>("/api/tasks/timer/stop", { body: {} }); await refresh(); return "discarded" in r && r.discarded ? null : (r as Stopped); },
+    pause: async () => { await api("/api/tasks/timer/pause", { body: {} }); await refresh(); },
+    resume: async () => { await api("/api/tasks/timer/resume", { body: {} }); await refresh(); },
     cancel: async () => { await api("/api/tasks/timer/cancel", { body: {} }); await refresh(); },
   };
 }
@@ -167,9 +205,9 @@ export function TimerBar() {
   const l = useL();
   const nav = useNavigate();
   const { enabled, state, skew } = useTimerState();
-  const { stop } = useTimerActions();
+  const { stop, pause, resume } = useTimerActions();
   const run = state?.running ?? null;
-  const elapsed = useElapsed(run?.startedAt, skew);
+  const elapsed = useElapsed(run?.startedAt, skew, run?.pausedAt);
   const [log, setLog] = useState<Stopped | null>(null);
   const [list, setList] = useState(false);
   const [error, setError] = useState("");
@@ -182,9 +220,10 @@ export function TimerBar() {
       <div className="fixed bottom-4 right-4 z-30 flex max-w-[calc(100vw-2rem)] flex-wrap items-center gap-3 rounded-2xl border border-white/15 p-3 shadow-2xl" style={{ background: "color-mix(in oklab, #0b0a14 82%, var(--brand))", backdropFilter: "blur(14px)" }} role="status">
         {run && (
           <>
-            <span className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full" style={{ background: "var(--ok)", boxShadow: "0 0 10px var(--ok)" }} />
+            <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${run.pausedAt ? "" : "animate-pulse"}`} style={run.pausedAt ? { background: "var(--warn)" } : { background: "var(--ok)", boxShadow: "0 0 10px var(--ok)" }} />
             <button className="min-w-0 max-w-[220px] truncate text-left text-sm font-medium hover:underline" onClick={() => nav(`/tasks?open=${run.taskId}`)} title={l("Ouvrir la tâche", "Open the task")}>{run.title}</button>
             <span className="font-mono text-base tabular-nums">{clock(elapsed)}</span>
+            <button className="btn !px-3 !py-1.5 text-xs" onClick={() => void (run.pausedAt ? resume() : pause()).catch((e) => setError(errMsg(e, "Error")))}>{run.pausedAt ? <Play size={12} /> : <Pause size={12} />}{run.pausedAt ? l("Reprendre", "Resume") : l("Pause", "Pause")}</button>
             <button className="btn btn-danger !px-3 !py-1.5 text-xs" onClick={() => void doStop()}><Square size={12} fill="currentColor" />{l("Arrêter", "Stop")}</button>
           </>
         )}

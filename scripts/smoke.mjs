@@ -45,12 +45,17 @@ const done = await call("PATCH", `/api/tasks/${t1.body.id}`, { status: "done" })
 ok("completing recurring task spawns the next one", done.status === 200 && done.body.nextId);
 const next = (await call("GET", `/api/tasks/${done.body.nextId}`)).body;
 ok("next occurrence is a month later with reset checklist", next.dueDate === "2026-12-30" && next.checklist.length === 1 && next.checklist[0].done === false, JSON.stringify(next.dueDate));
-const a = await call("POST", "/api/tasks", { title: "SMOKE A" });
-const b = await call("POST", "/api/tasks", { title: "SMOKE B", waitsForId: a.body.id });
+const a = await call("POST", "/api/tasks", { clientId: cid, title: "SMOKE A" });
+const b = await call("POST", "/api/tasks", { clientId: cid, title: "SMOKE B", waitsForId: a.body.id });
 ok("task waiting on another cannot be completed", (await call("PATCH", `/api/tasks/${b.body.id}`, { status: "done" })).status === 409);
 ok("dependency loop refused", (await call("PATCH", `/api/tasks/${a.body.id}`, { waitsForId: b.body.id })).status === 400);
-const priv = await call("POST", "/api/tasks", { title: "SMOKE private", visibility: "private" });
+const priv = await call("POST", "/api/tasks", { clientId: cid, title: "SMOKE private", visibility: "private" });
 ok("private task visible to creator", (await call("GET", `/api/tasks/${priv.body.id}`)).status === 200);
+
+ok("create task without client -> 400 client_required", (await call("POST", "/api/tasks", { title: "SMOKE no client" })).body?.error === "client_required");
+ok("create task with unknown client -> 400", (await call("POST", "/api/tasks", { title: "SMOKE x", clientId: "00000000-0000-4000-8000-000000000000" })).status === 400);
+ok("PATCH clientId null -> 400 client_required", (await call("PATCH", `/api/tasks/${a.body.id}`, { clientId: null })).body?.error === "client_required");
+ok("status change on a normal task still works", (await call("PATCH", `/api/tasks/${a.body.id}`, { status: "doing" })).status === 200);
 
 // ---- Team ----
 const dashes = await call("GET", "/api/team/dashboards");
@@ -475,7 +480,7 @@ await post(`/api/team/meeting/projects/${pj.body.id}/notes`, { body: "SMOKE note
 ok("engagement notes", (await call("GET", `/api/team/meeting/projects/${pj.body.id}/notes`)).body.length === 1);
 await call("PATCH", `/api/team/meeting/projects/${pj.body.id}`, { status: "done" });
 ok("a done engagement leaves the open list", !(await call("GET", "/api/team/meeting/projects")).body.some((x) => x.id === pj.body.id) && (await call("GET", "/api/team/meeting/projects?done=1")).body.some((x) => x.id === pj.body.id));
-const lateTask = await post("/api/tasks", { title: "SMOKE en retard", dueDate: plus(-5) });
+const lateTask = await post("/api/tasks", { clientId: cid, title: "SMOKE en retard", dueDate: plus(-5) });
 const gg = (await call("GET", "/api/team/meeting/gauges")).body;
 ok("gauges count late tasks per person and carry thresholds", lateTask.status === 201 && gg.overdue.count >= 1 && gg.overdue.byAssignee.length >= 1 && gg.thresholds.overdue.critical > gg.thresholds.overdue.warn);
 ok("deep link filters exist (due=friday, assignee=none)", (await call("GET", "/api/tasks?due=friday&status=open")).status === 200 && (await call("GET", "/api/tasks?assignee=none&status=open")).status === 200);
@@ -488,12 +493,12 @@ ok("trends over the chosen number of weeks", tr.rows.length === 8 && tr.rows.eve
 const plusFrom = (day0, n) => { const d0 = new Date(`${day0}T00:00:00Z`); d0.setUTCDate(d0.getUTCDate() + n); return d0.toISOString().slice(0, 10); };
 const D = "2026-06-02"; // a Tuesday that is not a holiday
 const mkTask = async (b, as) => (await post("/api/tasks", b, as)).body.id;
-const tUrgent = await mkTask({ title: "SMOKE urgente", priority: "urgent", dueDate: D, estimateMinutes: 60 });
-const tNormal = await mkTask({ title: "SMOKE normale", dueDate: D, estimateMinutes: 30 });
-const tLater = await mkTask({ title: "SMOKE plus tard", dueDate: "2026-06-20", estimateMinutes: 30 });
-const tTimed = await mkTask({ title: "SMOKE pas avant dix heures", dueDate: D, estimateMinutes: 30, startTime: "10:00" });
-const tDaily = await mkTask({ title: "SMOKE quotidienne", kind: "daily", estimateMinutes: 15 });
-const tCont = await mkTask({ title: "SMOKE continue", kind: "continuous", remindEveryDays: 7, estimateMinutes: 15 });
+const tUrgent = await mkTask({ clientId: cid, title: "SMOKE urgente", priority: "urgent", dueDate: D, estimateMinutes: 60 });
+const tNormal = await mkTask({ clientId: cid, title: "SMOKE normale", dueDate: D, estimateMinutes: 30 });
+const tLater = await mkTask({ clientId: cid, title: "SMOKE plus tard", dueDate: "2026-06-20", estimateMinutes: 30 });
+const tTimed = await mkTask({ clientId: cid, title: "SMOKE pas avant dix heures", dueDate: D, estimateMinutes: 30, startTime: "10:00" });
+const tDaily = await mkTask({ clientId: cid, title: "SMOKE quotidienne", kind: "daily", estimateMinutes: 15 });
+const tCont = await mkTask({ clientId: cid, title: "SMOKE continue", kind: "continuous", remindEveryDays: 7, estimateMinutes: 15 });
 const dayOf = (date, extra = "", as) => call("GET", `/api/pipeline/day?date=${date}${extra}`, undefined, as);
 const dayPlan = (await dayOf(D)).body;
 const titles = dayPlan.items.map((i) => i.title);
@@ -537,7 +542,7 @@ await call("PATCH", `/api/tasks/${tDaily}`, { status: "done" });
 ok("a daily task done today is not shown again today", !(await dayOf(D)).body.items.some((i) => i.title === "SMOKE quotidienne"));
 ok("…and starts over on a later day", (await dayOf(plusFrom(D, 7))).body.items.some((i) => i.title === "SMOKE quotidienne"));
 ok("…and the continuous task comes back after its reminder days", (await dayOf(plusFrom(D, 8))).body.items.some((i) => i.title === "SMOKE continue"));
-const privTask = await mkTask({ title: "SMOKE secrete", visibility: "private", dueDate: D }, uc);
+const privTask = await mkTask({ clientId: cid, title: "SMOKE secrete", visibility: "private", dueDate: D }, uc);
 const asManager = (await dayOf(D, `&userId=${U}`)).body.items.find((i) => i.id === privTask);
 ok("a manager sees a private task of someone else only as a private task", asManager?.private === true && asManager.title === null);
 ok("staff cannot look at someone else's dayOf", (await dayOf(D, `&userId=${(await call("GET", "/api/hr/staff")).body.find((x) => x.email === email).id}`, uc)).status === 403);
@@ -1079,7 +1084,7 @@ const backdate = (taskId, minutes) => smokeDb.query("update task_timers set star
 const tmClient = (await post("/api/clients", { name: "SMOKE Timer Client" })).body.id;
 const tmA = (await post("/api/tasks", { title: "SMOKE timer A", clientId: tmClient, priority: "high" })).body.id;
 const tmB = (await post("/api/tasks", { title: "SMOKE timer B", clientId: tmClient })).body.id;
-const tmNo = (await post("/api/tasks", { title: "SMOKE timer no client" })).body.id;
+const tmNo = (await post("/api/tasks", { clientId: cid, title: "SMOKE timer no client" })).body.id;
 ok("the five statuses are accepted", await (async () => { for (const st of ["todo", "taken", "doing", "blocked", "done"]) { if ((await call("PATCH", `/api/tasks/${tmNo}`, { status: st })).status !== 200) return false; } return (await call("GET", `/api/tasks/${tmNo}`)).body.status === "done"; })());
 ok("an unknown status is refused", (await call("PATCH", `/api/tasks/${tmNo}`, { status: "waiting" })).status === 400);
 ok("priority is kept", (await call("GET", `/api/tasks/${tmA}`)).body.priority === "high");
@@ -1118,17 +1123,37 @@ await post("/api/tasks/timer/start", { taskId: tmB });
 await backdate(tmB, 10);
 ok("completing a task ends its running timer and keeps the time as an entry", (await call("PATCH", `/api/tasks/${tmB}`, { status: "done" })).status === 200 && (await call("GET", "/api/tasks/timer")).body.running === null && (await weekOf()).some((e) => e.taskId === tmB));
 
-// No client: never billable. A timer started by mistake leaves nothing.
-const tmC = (await post("/api/tasks", { title: "SMOKE timer no client C" })).body.id;
-await post("/api/tasks/timer/start", { taskId: tmC });
-await backdate(tmC, 10);
-const tmStopC = (await post("/api/tasks/timer/stop", {})).body;
-const tmEntryC = (await weekOf()).find((e) => e.id === tmStopC.entryId);
-ok("time on a task with no client is never billable", tmEntryC && tmEntryC.billable === false && tmEntryC.clientId === null);
-const tmD = (await post("/api/tasks", { title: "SMOKE timer mistake D" })).body.id;
+// A timer started by mistake leaves nothing.
+const tmD = (await post("/api/tasks", { clientId: cid, title: "SMOKE timer mistake D" })).body.id;
 await post("/api/tasks/timer/start", { taskId: tmD });
 ok("a timer started by mistake leaves nothing", (await post("/api/tasks/timer/cancel", {})).body.kept === false && (await call("GET", "/api/tasks/timer")).body.running === null && !(await weekOf()).some((e) => e.taskId === tmD));
 ok("a client user has no timer", [401, 403].includes((await call("GET", "/api/tasks/timer", undefined, poCc)).status) && [401, 403].includes((await post("/api/tasks/timer/start", { taskId: tmA }, poCc)).status));
+
+// Pause / resume: paused time is not counted; stopping while paused works; the 5-minute rule applies to the total worked.
+const tmP = (await post("/api/tasks", { title: "SMOKE timer pause", clientId: tmClient })).body.id;
+await post("/api/tasks/timer/start", { taskId: tmP });
+await backdate(tmP, 20);
+const tmPaused = await post("/api/tasks/timer/pause", {});
+ok("pause freezes the timer", tmPaused.status === 200 && tmPaused.body.running.pausedAt && (await call("GET", "/api/tasks/timer")).body.running.pausedAt);
+await smokeDb.query("update task_timers set paused_at = now() - interval '12 minutes' where task_id = $1", [tmP]); // 8 min worked, 12 paused
+ok("resume clears the pause", (await post("/api/tasks/timer/resume", {})).body.running.pausedAt === null);
+const tmPStop = (await post("/api/tasks/timer/stop", {})).body;
+ok("stop counts only unpaused time (about 8 min of 20)", tmPStop.discarded === false && tmPStop.totalMinutes >= 8 && tmPStop.totalMinutes <= 9, JSON.stringify(tmPStop));
+await post("/api/tasks/timer/start", { taskId: tmP });
+await backdate(tmP, 20);
+await post("/api/tasks/timer/pause", {});
+await smokeDb.query("update task_timers set paused_at = now() - interval '12 minutes' where task_id = $1", [tmP]);
+const tmPStop2 = (await post("/api/tasks/timer/stop", {})).body;
+ok("stop while paused works and counts up to the pause", tmPStop2.discarded === false && tmPStop2.totalMinutes >= 8 && tmPStop2.totalMinutes <= 9, JSON.stringify(tmPStop2));
+await post("/api/tasks/timer/start", { taskId: tmP });
+await post("/api/tasks/timer/pause", {});
+ok("starting another task's timer while one is paused stops the paused one", (await post("/api/tasks/timer/start", { taskId: tmA })).status === 201 && (await call("GET", "/api/tasks/timer")).body.running.taskId === tmA);
+await post("/api/tasks/timer/cancel", {});
+
+// Manual time on a task: any duration (3 min), no timer needed.
+const tmMan = await post("/api/time/entries", { workDate: new Date().toISOString().slice(0, 10), typeKey: "work", minutes: 3, taskId: tmA, clientId: tmClient, description: "SMOKE manual", billable: true });
+ok("a 3-minute manual entry on a task is accepted", tmMan.status === 201, JSON.stringify(tmMan.body));
+ok("…and shows in the task's time", (await call("GET", `/api/tasks/${tmA}`)).body.timeEntries.some((e) => e.minutes === 3 && e.description === "SMOKE manual"));
 
 // Default assignee: the client's resource person; explicit assignees win; no client = the creator.
 const rpMe = (await call("GET", "/api/hr/staff")).body.find((x) => x.email === email).id;
@@ -1138,7 +1163,7 @@ await call("PUT", `/api/tracking/${rpClient}/settings`, { resourceId: rpOther })
 const rpAssignees = async (id) => ((await call("GET", `/api/tasks/${id}`)).body.assignees ?? []).map((x) => x.id);
 ok("new task takes the client's resource person", (await rpAssignees((await call("POST", "/api/tasks", { title: "SMOKE rp default", clientId: rpClient })).body.id)).join() === rpOther);
 ok("explicit assignee is kept over the resource person", (await rpAssignees((await call("POST", "/api/tasks", { title: "SMOKE rp explicit", clientId: rpClient, assigneeIds: [rpMe] })).body.id)).join() === rpMe);
-ok("task without client defaults to its creator", (await rpAssignees((await call("POST", "/api/tasks", { title: "SMOKE rp none" })).body.id)).join() === rpMe);
+ok("task without client is refused", (await call("POST", "/api/tasks", { title: "SMOKE rp none" })).status === 400);
 ok("assignee filter accepts several people", (await call("GET", `/api/tasks?assignee=${rpMe},${rpOther},none`)).status === 200);
 
 // --- Part A: billing settings ---

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Clock, Pencil, Plus, Square, Trash2 } from "lucide-react";
+import { Clock, Pause, Pencil, Play, Plus, Square, Trash2 } from "lucide-react";
 import { MIN_TIMER_SECONDS } from "@hexa/shared";
 import { api } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
@@ -8,7 +8,7 @@ import { fmtDate, useL, useLocale } from "../../lib/l";
 import { Chip, errMsg, FormFields, useUsers, type FieldDef } from "../../components/kit";
 import { Modal } from "../../components/ui";
 import type { TaskRow } from "./TasksPage";
-import { autoStartPref, clock, EditTimeDialog, LogTimeDialog, minLabel, setAutoStartPref, useElapsed, useTimerActions, useTimerState, SHORT_NOTICE, type Stopped, type TaskTimeEntry } from "./timer";
+import { AddTimeDialog, autoStartPref, clock, EditTimeDialog, LogTimeDialog, minLabel, setAutoStartPref, useElapsed, useTimerActions, useTimerState, SHORT_NOTICE, type Stopped, type TaskTimeEntry } from "./timer";
 
 interface Full extends TaskRow {
   description: string; startDate: string | null; estimateMinutes: number | null; visibility: string; waitsForId: string | null; waitsForTitle: string | null;
@@ -51,6 +51,7 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
   const [auto, setAuto] = useState(autoStartPref);
   const [log, setLog] = useState<Stopped | null>(null);
   const [editEntry, setEditEntry] = useState<TaskTimeEntry | null>(null);
+  const [addTime, setAddTime] = useState(false);
   const [closing, setClosing] = useState(false);
   const [short, setShort] = useState(false); // last stop was under 5 min: nothing recorded
   const closeOk = useRef(false);
@@ -58,7 +59,8 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
   const segs = useQuery({ queryKey: ["task-segments", taskId], queryFn: () => api<{ id: string; minutes: number; startedAt: string }[]>(`/api/tasks/${taskId}/segments`), enabled: Boolean(taskId) && timer.enabled });
   const runHere = Boolean(taskId) && timer.state?.running?.taskId === taskId;
   const runElsewhere = Boolean(timer.state?.running) && !runHere;
-  const elapsed = useElapsed(runHere ? timer.state?.running?.startedAt : undefined, timer.skew);
+  const elapsed = useElapsed(runHere ? timer.state?.running?.startedAt : undefined, timer.skew, runHere ? timer.state?.running?.pausedAt : undefined);
+  const pausedHere = runHere && Boolean(timer.state?.running?.pausedAt);
   const pendingHere = segs.data ?? [];
   useEffect(() => {
     if (tried.current || !taskId || !detail.data || !timer.loaded || !timer.enabled || !auto) return;
@@ -89,7 +91,7 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
     { name: "description", label: ["Description", "Description"], type: "textarea" },
     { name: "status", label: ["Statut", "Status"], type: "select", required: true, options: [{ value: "todo", label: ["Nouvelle", "New"] }, { value: "taken", label: ["Prise en charge", "Taken over"] }, { value: "doing", label: ["En cours", "In progress"] }, { value: "blocked", label: ["En attente du client", "Waiting for customer"] }, { value: "done", label: ["Terminée", "Completed"] }] },
     { name: "priority", label: ["Priorité", "Priority"], type: "select", required: true, options: [{ value: "low", label: ["Basse", "Low"] }, { value: "normal", label: ["Normale", "Normal"] }, { value: "high", label: ["Haute", "High"] }, { value: "urgent", label: ["Urgente", "Urgent"] }] },
-    { name: "clientId", label: ["Client", "Client"], type: "client" },
+    { name: "clientId", label: ["Client", "Client"], type: "client", required: true },
     { name: "kind", label: ["Type de tâche", "Kind of task"], type: "select", required: true, options: [{ value: "normal", label: ["Normale", "Normal"] }, { value: "continuous", label: ["Continue (rappel tous les n jours)", "Continuous (reminder every n days)"] }, { value: "daily", label: ["Quotidienne (recommence chaque jour)", "Daily (starts over each day)"] }] },
     ...(form.kind === "continuous" ? [{ name: "remindEveryDays", label: ["Rappel tous les (jours)", "Remind every (days)"] as [string, string], type: "number" as const }] : []),
     { name: "startDate", label: ["Début", "Start"], type: "date" }, { name: "startTime", label: ["Pas avant (heure)", "Not before (time)"], placeholder: "09:00", hint: ["Planifiée à partir de cette heure le jour du début", "Planned from that time on the start day"] },
@@ -137,7 +139,7 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
         }
       }
       await refresh(); onClose();
-    } catch (e) { setError(errMsg(e, l("Erreur", "Error"))); } finally { setBusy(false); }
+    } catch (e) { const m = errMsg(e, l("Erreur", "Error")); setError(m.includes("client_required") ? l("Choisissez un client", "Choose a client") : m); } finally { setBusy(false); }
   };
 
   const act = async (fn: () => Promise<unknown>) => { try { await fn(); await refresh(); } catch (e) { setError(errMsg(e, "Error")); } };
@@ -155,9 +157,10 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
           {runHere ? (
             <>
               <span className="font-mono text-lg tabular-nums">{clock(elapsed)}</span>
-              <span className="text-xs text-muted">{l("Le chrono continue si vous réduisez ou fermez la fenêtre.", "The timer keeps running if you minimize or close this window.")}</span>
+              <span className="text-xs text-muted">{pausedHere ? l("En pause", "Paused") : l("Le chrono continue si vous réduisez ou fermez la fenêtre.", "The timer keeps running if you minimize or close this window.")}</span>
               <span className="flex-1" />
               <button className="btn" onClick={onClose}>{l("Réduire", "Minimize")}</button>
+              <button className="btn" onClick={() => void act(async () => { await (pausedHere ? acts.resume() : acts.pause()); })}>{pausedHere ? <Play size={13} /> : <Pause size={13} />}{pausedHere ? l("Reprendre", "Resume") : l("Pause", "Pause")}</button>
               <button className="btn btn-danger" onClick={() => void act(async () => { const r = await acts.stop(); setLog(r); setShort(r === null); })}><Square size={13} fill="currentColor" />{l("Arrêter", "Stop")}</button>
             </>
           ) : runElsewhere ? (
@@ -171,6 +174,7 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
               {editable && t.status !== "done" && <button className="btn btn-primary" onClick={() => void act(async () => { await acts.start(taskId!); })}>{l("Démarrer le chrono", "Start the timer")}</button>}
             </>
           )}
+          <button className="btn !py-1 text-xs" onClick={() => setAddTime(true)}><Plus size={13} />{l("Ajouter du temps", "Add time")}</button>
           <label className="flex w-full items-center gap-2 text-xs text-muted"><input type="checkbox" className="h-3.5 w-3.5 accent-[var(--brand)]" checked={auto} onChange={(e) => { setAuto(e.target.checked); setAutoStartPref(e.target.checked); }} />{l("Démarrer le chrono à l'ouverture d'une tâche", "Start the timer when I open a task")}</label>
         </div>
       )}
@@ -207,6 +211,7 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
             </div>)}
         </div>
         <FormFields fields={fields.slice(2)} values={form} onChange={setValues} />
+        {!form.clientId && <p role="alert" className="mt-1 text-sm text-danger">{l("Choisissez un client", "Choose a client")}{t ? l(" : cette tâche n'a pas de client, assignez-en un.", ": this task has no client, please assign one.") : ""}</p>}
         <div className="mb-4"><span className="label">{l("Assignée à", "Assigned to")}{resourceId && <span className="ml-2 text-xs font-normal text-muted">{l("Personne ressource du client", "Client resource person")}</span>}</span>
           <div className="flex flex-wrap gap-2">{users.data?.map((u) => {
             const on = selAssignees.includes(u.id);
@@ -243,7 +248,7 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
           <h3 className="mb-2 text-sm font-semibold">{l("Fichiers", "Files")}</h3>
           <Files taskId={taskId!} editable={editable} />
 
-          <h3 className="mb-2 text-sm font-semibold">{l("Temps saisi par l'équipe", "Time logged by the team")}</h3>
+          <h3 className="mb-2 flex items-center gap-2 text-sm font-semibold">{l("Temps saisi par l'équipe", "Time logged by the team")}{timer.enabled && <button type="button" className="btn !py-0.5 text-xs font-normal" onClick={() => setAddTime(true)}><Plus size={12} />{l("Ajouter du temps", "Add time")}</button>}</h3>
           {!t.timeEntries.length ? <p className="mb-4 text-xs text-muted">{l("Aucune entrée de temps sur cette tâche.", "No time entries on this task.")}</p> : (
             <div className="mb-4 overflow-x-auto">
               <table className="w-full text-sm">
@@ -265,9 +270,10 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
       {error && <p role="alert" className="mb-3 text-sm text-danger">{error}</p>}
       <div className="flex justify-between gap-2">
         {t && editable ? <button className="btn btn-danger" onClick={() => { if (window.confirm(l("Supprimer cette tâche ?", "Delete this task?"))) void api(`/api/tasks/${taskId}`, { method: "DELETE" }).then(async () => { await refresh(); onClose(); }).catch((e) => setError(errMsg(e, l("Erreur", "Error")))); }}><Trash2 size={15} />{l("Supprimer", "Delete")}</button> : <span />}
-        <div className="flex gap-2"><button className="btn" onClick={onClose}>{l("Fermer", "Close")}</button>{editable && <button className="btn btn-primary" disabled={busy || !String(form.title ?? "").trim()} onClick={() => void save()}>{l("Enregistrer", "Save")}</button>}</div>
+        <div className="flex gap-2"><button className="btn" onClick={onClose}>{l("Fermer", "Close")}</button>{editable && <button className="btn btn-primary" disabled={busy || !String(form.title ?? "").trim() || !form.clientId} onClick={() => void save()}>{l("Enregistrer", "Save")}</button>}</div>
       </div>
       {log && <LogTimeDialog seg={log} onClose={() => { setLog(null); void acts.refresh(); void detail.refetch(); }} />}
+      {addTime && t && <AddTimeDialog task={{ id: t.id, title: t.title, clientId: t.clientId }} onClose={() => { setAddTime(false); void acts.refresh(); void detail.refetch(); }} />}
       {editEntry && <EditTimeDialog entry={editEntry} onClose={() => { setEditEntry(null); void detail.refetch(); }} />}
       {closing && (
         <Modal title={l("Du temps n'est pas saisi", "Some time is not logged")} onClose={() => setClosing(false)}>

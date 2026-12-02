@@ -28,14 +28,14 @@ export default function PipelinePage() {
   const l = useL();
   const { can } = useAuth();
   const [view, setView] = useState<"day" | "board">("day");
-  const [dialog, setDialog] = useState<{ id: string | null } | null>(null);
+  const [dialog, setDialog] = useState<{ id: string | null; defaults?: Record<string, unknown> } | null>(null);
   return (
     <>
       <PageHeader title={l("Opérations", "Operations")} subtitle={l("Ma journée : ce qui est à faire et comment ça tient dans la journée", "My day: what is to do and how it fits the day")}
         actions={can("tasks.edit", "tasks.manage", "command.pipeline.edit") && <button className="btn btn-primary" onClick={() => setDialog({ id: null })}><Plus size={16} />{l("Nouvelle tâche", "New task")}</button>} />
       <Tabs tabs={[{ key: "day", label: l("Ma journée", "My day") }, { key: "board", label: l("Tableau", "Board") }]} value={view} onChange={setView} />
-      {view === "day" ? <MyDay onOpen={(id) => setDialog({ id })} /> : <Board onOpen={(id) => setDialog({ id })} />}
-      {dialog && <TaskDialog taskId={dialog.id} onClose={() => setDialog(null)} />}
+      {view === "day" ? <MyDay onOpen={(id) => setDialog({ id })} onNew={(defaults) => setDialog({ id: null, defaults })} /> : <Board onOpen={(id) => setDialog({ id })} />}
+      {dialog && <TaskDialog taskId={dialog.id} defaults={dialog.defaults} onClose={() => setDialog(null)} />}
     </>
   );
 }
@@ -105,7 +105,7 @@ function BlockDialog({ date, draft, onClose, onDone }: { date: string; draft: Bl
   );
 }
 
-function MyDay({ onOpen }: { onOpen: (id: string) => void }) {
+function MyDay({ onOpen, onNew }: { onOpen: (id: string) => void; onNew: (defaults: Record<string, unknown>) => void }) {
   const l = useL();
   const loc = useLocale();
   const { can, me } = useAuth();
@@ -265,7 +265,7 @@ function MyDay({ onOpen }: { onOpen: (id: string) => void }) {
     </>),
     quick: (<>
             {can("tasks.edit", "tasks.manage", "command.pipeline.edit") && !who && (
-              <form className="glass flex gap-2 p-3" onSubmit={(e) => { e.preventDefault(); if (quick.trim()) void act(async () => { await api("/api/tasks", { body: { title: quick.trim(), dueDate: date } }); setQuick(""); }); }}>
+              <form className="glass flex gap-2 p-3" onSubmit={(e) => { e.preventDefault(); if (quick.trim()) { onNew({ title: quick.trim(), dueDate: date }); setQuick(""); } }}>
                 <input className="input" placeholder={l("Ajouter une tâche pour ce jour…", "Add a task for this day…")} value={quick} onChange={(e) => setQuick(e.target.value)} /><button className="btn btn-primary" aria-label="add"><Plus size={16} /></button></form>)}
     </>),
   };
