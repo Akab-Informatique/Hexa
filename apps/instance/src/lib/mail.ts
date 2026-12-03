@@ -1,3 +1,4 @@
+import nodemailer from "nodemailer";
 import { http, loadIntegration, ServiceError, URLS } from "./services.ts";
 
 // Sending email through the firm's own Mailjet account (Send API v3.1). Nothing is ever sent unless the integration
@@ -22,6 +23,7 @@ export async function sendMail(mail: Mail): Promise<{ sent: number; failed: { em
   const failed = mail.to.filter((r) => !validEmail(r.email)).map((r) => ({ email: r.email, error: "invalid_address" }));
   let sent = 0;
   const from = mail.from ?? { email: m.config.senderEmail, name: mail.fromName?.trim() || m.config.senderName || undefined };
+  if (m.config.transport === "smtp") return sendSmtp(mail, to, failed, from, m.config, m.secrets.apiKey, m.secrets.secretKey);
   const addrs = (l: Recipient[] | undefined) => (l ?? []).filter((r) => validEmail(r.email)).map((r) => ({ Email: r.email.trim(), ...(r.name ? { Name: r.name } : {}) }));
   const cc = addrs(mail.cc), bcc = addrs(mail.bcc);
   // The API takes up to 50 messages a call.
@@ -45,6 +47,36 @@ export async function sendMail(mail: Mail): Promise<{ sent: number; failed: { em
       if (res.ok && st?.Status === "success") sent++; else failed.push({ email: r.email, error: st?.Errors?.[0]?.ErrorMessage ?? `http_${res.status}` });
     });
   }
+  return { sent, failed };
+}
+
+/** Same message through an SMTP server (Mailjet's relay by default; the Mailjet keys are the SMTP login). One email per recipient. */
+async function sendSmtp(mail: Mail, to: Recipient[], failed: { email: string; error: string }[], from: Recipient, cfg: Record<string, string>, user: string, pass: string) {
+  const port = Number(cfg.smtpPort) || (cfg.smtpSecurity === "ssl" ? 465 : 587);
+  const security = cfg.smtpSecurity || "starttls";
+  const transport = nodemailer.createTransport({
+    host: (cfg.smtpHost || "in-v3.mailjet.com").trim(), port, secure: security === "ssl", requireTLS: security === "starttls", ignoreTLS: security === "none",
+    auth: { user, pass }, connectionTimeout: 15_000, greetingTimeout: 15_000, socketTimeout: 30_000,
+  });
+  const fmt = (r: Recipient) => ({ address: r.email.trim(), ...(r.name ? { name: r.name } : {}) });
+  const ok = (l: Recipient[] | undefined) => (l ?? []).filter((r) => validEmail(r.email)).map(fmt);
+  let sent = 0;
+  try {
+    for (const r of to) {
+      try {
+        await transport.sendMail({
+          from: fmt(from), to: fmt(r), cc: ok(mail.cc), bcc: ok(mail.bcc), ...(mail.replyTo ? { replyTo: fmt(mail.replyTo) } : {}),
+          subject: mail.subject, html: mail.html, ...(mail.text ? { text: mail.text } : {}),
+          attachments: (mail.attachments ?? []).map((a) => ({ filename: a.filename.replace(/[^\w.\- ]+/g, "_").slice(0, 120), contentType: a.contentType, content: Buffer.from(a.base64, "base64") })),
+        });
+        sent++;
+      } catch (e) {
+        const err = e as { responseCode?: number; code?: string; message?: string };
+        if (err.responseCode === 535 || err.code === "EAUTH") throw new ServiceError(502, "mailjet_refused", "the SMTP login (API key / secret key) was refused");
+        failed.push({ email: r.email, error: (err.message ?? err.code ?? "smtp_error").slice(0, 200) });
+      }
+    }
+  } finally { transport.close(); }
   return { sent, failed };
 }
 

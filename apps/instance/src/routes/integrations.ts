@@ -25,6 +25,11 @@ export const PROVIDERS: Record<string, { label: string; fields: FieldDef[] }> = 
     { key: "secretKey", label: { fr: "Clé secrète", en: "Secret key" }, secret: true },
     { key: "senderEmail", label: { fr: "Courriel de l'expéditeur", en: "Sender email" } },
     { key: "senderName", label: { fr: "Nom de l'expéditeur", en: "Sender name" } },
+    // Optional: send through Mailjet's SMTP relay instead of its API (same keys: API key = user, secret key = password).
+    { key: "transport", label: { fr: "Mode d'envoi (vide = API)", en: "Sending mode (blank = API)" }, options: ["api", "smtp"], optional: true },
+    { key: "smtpHost", label: { fr: "Serveur SMTP (mode smtp)", en: "SMTP host (smtp mode)" }, placeholder: "in-v3.mailjet.com", optional: true },
+    { key: "smtpPort", label: { fr: "Port SMTP", en: "SMTP port" }, placeholder: "587", optional: true },
+    { key: "smtpSecurity", label: { fr: "Sécurité SMTP (vide = starttls)", en: "SMTP security (blank = starttls)" }, options: ["starttls", "ssl", "none"], optional: true },
   ] },
   quickbooks: { label: "QuickBooks", fields: [
     { key: "environment", label: { fr: "Environnement", en: "Environment" }, options: ["sandbox", "production"] },
