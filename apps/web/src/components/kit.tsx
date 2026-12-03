@@ -33,7 +33,7 @@ export function FormFields({ fields, values, onChange }: { fields: FieldDef[]; v
         const label = l(...f.label);
         if (f.type === "section") return <h3 key={f.name} className="mb-3 mt-2 border-b border-white/10 pb-1 text-xs font-semibold uppercase tracking-wide text-muted sm:col-span-2">{label}</h3>;
         let input: ReactNode;
-        if (f.type === "textarea") input = <textarea className="input" rows={f.rows ?? 3} required={f.required} placeholder={f.placeholder} value={String(v ?? "")} onChange={(e) => set(f.name, e.target.value)} />;
+        if (f.type === "textarea") input = <textarea className="input resize-y leading-relaxed" rows={f.rows ?? 3} required={f.required} placeholder={f.placeholder} value={String(v ?? "")} onChange={(e) => set(f.name, e.target.value)} />;
         else if (f.type === "segmented") input = (
           <div className="glass-flat inline-flex p-0.5 text-sm" role="radiogroup">{(f.options ?? []).map((o) => (
             <button type="button" key={o.value} role="radio" aria-checked={v === o.value} onClick={() => set(f.name, o.value)} className="rounded-[9px] px-3.5 py-1.5 font-medium transition"

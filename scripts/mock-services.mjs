@@ -93,6 +93,12 @@ const server = http.createServer(async (req, res) => {
         { id: "ev3", subject: "Congé férié", start: { dateTime: `${day}T00:00:00.0000000`, timeZone: "Eastern Standard Time" }, end: { dateTime: `${day}T23:59:00.0000000`, timeZone: "Eastern Standard Time" }, isAllDay: true, location: { displayName: "" }, showAs: "free", sensitivity: "normal", webLink: null },
       ] });
     }
+    // A shared mailbox: Microsoft lets this person open shared@acme.test only; any other address is refused (no right on it).
+    const sh = /^\/users\/([^/]+)\/mailFolders\/inbox(\/messages)?$/.exec(path);
+    if (sh) {
+      if (decodeURIComponent(sh[1]) !== "shared@acme.test") return send(res, 403, { error: { code: "ErrorAccessDenied" } });
+      return send(res, 200, sh[2] ? { value: [{ id: "AAMkAGShared00001", subject: "Boîte partagée", from: { emailAddress: { name: "Client X", address: "x@client.example" } }, receivedDateTime: "2026-11-05T09:00:00Z", isRead: false, bodyPreview: "Bonjour…", hasAttachments: false, webLink: "https://outlook.example/s1" }] } : { id: "inbox" });
+    }
     if (path === "/me/mailFolders/inbox/messages") return send(res, 200, { value: [
       { id: "AAMkAGMock0000001", subject: "Pièces justificatives T2", from: { emailAddress: { name: "Luc Lavoie", address: "luc@lavoie.example" } }, receivedDateTime: "2026-11-04T14:00:00Z", isRead: false, bodyPreview: "Voici les pièces demandées…", hasAttachments: true, webLink: "https://outlook.example/m1" },
       { id: "AAMkAGMock0000002", subject: "Question sur la TPS", from: { emailAddress: { name: "Marie Dupont", address: "marie@dupont.example" } }, receivedDateTime: "2026-11-03T10:30:00Z", isRead: true, bodyPreview: "Bonjour, une question…", hasAttachments: false, webLink: "https://outlook.example/m2" },

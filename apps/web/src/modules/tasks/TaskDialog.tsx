@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Clock, Pause, Pencil, Play, Plus, Square, Trash2 } from "lucide-react";
+import { Clock, Download, Eye, FileText, Mail, Pause, Pencil, Play, Plus, Square, Trash2 } from "lucide-react";
 import { MIN_TIMER_SECONDS } from "@hexa/shared";
 import { api } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { fmtDate, useL, useLocale } from "../../lib/l";
 import { Chip, errMsg, FormFields, useUsers, type FieldDef } from "../../components/kit";
 import { Modal } from "../../components/ui";
+import FilePreview from "../../components/FilePreview";
 import type { TaskRow } from "./TasksPage";
 import { AddTimeDialog, autoStartPref, clock, EditTimeDialog, LogTimeDialog, minLabel, setAutoStartPref, useElapsed, useTimerActions, useTimerState, SHORT_NOTICE, type Stopped, type TaskTimeEntry } from "./timer";
 
@@ -18,14 +19,14 @@ interface Full extends TaskRow {
   subtasks: { id: string; title: string; status: string }[]; viewers: { id: string; name: string }[];
   kind: "normal" | "continuous" | "daily"; startTime: string | null; dueTime: string | null; remindEveryDays: number | null; lastCheckedOn: string | null;
 }
-interface TaskFile { id: string; name: string; size: number; byName: string | null }
+interface TaskFile { id: string; name: string; size: number; byName: string | null; createdAt?: string }
 
 /** New task: the people given in `defaults` (assigneeIds or assigneeId), else the creator. */
 const defaultAssignees = (d: Record<string, unknown> | undefined, me?: string): string[] =>
   Array.isArray(d?.assigneeIds) ? (d.assigneeIds as string[]) : typeof d?.assigneeId === "string" && d.assigneeId ? [d.assigneeId] : d && "assigneeId" in d ? [] : me ? [me] : [];
 
 /** Create or edit a task: details, recurrence, checklist, notes and sub-tasks in one place. */
-export interface MailSource { messageId: string; attachments: { id: string; name: string; size: number }[] }
+export interface MailSource { messageId: string; mailbox?: string; attachments: { id: string; name: string; size: number }[] }
 export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId: string | null; defaults?: Record<string, unknown>; mail?: MailSource; onClose: () => void }) {
   const l = useL();
   const loc = useLocale();
@@ -43,7 +44,6 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
   const [audience, setAudience] = useState<"internal" | "client">("internal");
   const [viewerIds, setViewerIds] = useState<string[] | null>(null);
   const [assigneeIds, setAssigneeIds] = useState<string[] | null>(null);
-  const [skipAtt, setSkipAtt] = useState<string[]>([]); // attachments of the source e-mail the person unticked
 
   // The timer: starts by itself when a task is opened (unless switched off), keeps running when this window is closed.
   const timer = useTimerState();
@@ -88,7 +88,7 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
 
   const fields: FieldDef[] = [
     { name: "title", label: ["Titre", "Title"], required: true, span: 2 },
-    { name: "description", label: ["Description", "Description"], type: "textarea" },
+    { name: "description", label: ["Description", "Description"], type: "textarea", rows: 7 },
     { name: "status", label: ["Statut", "Status"], type: "select", required: true, options: [{ value: "todo", label: ["Nouvelle", "New"] }, { value: "taken", label: ["Prise en charge", "Taken over"] }, { value: "doing", label: ["En cours", "In progress"] }, { value: "blocked", label: ["En attente du client", "Waiting for customer"] }, { value: "done", label: ["Terminée", "Completed"] }] },
     { name: "priority", label: ["Priorité", "Priority"], type: "select", required: true, options: [{ value: "low", label: ["Basse", "Low"] }, { value: "normal", label: ["Normale", "Normal"] }, { value: "high", label: ["Haute", "High"] }, { value: "urgent", label: ["Urgente", "Urgent"] }] },
     { name: "clientId", label: ["Client", "Client"], type: "client", required: true },
@@ -134,7 +134,7 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
       else {
         const made = await api<{ id: string }>("/api/tasks", { body });
         if (mail) {
-          try { await api(`/api/tasks/${made.id}/from-mail`, { body: { messageId: mail.messageId, attachmentIds: mail.attachments.filter((a) => !skipAtt.includes(a.id)).map((a) => a.id) } }); }
+          try { await api(`/api/tasks/${made.id}/from-mail`, { body: { messageId: mail.messageId, ...(mail.mailbox ? { mailbox: mail.mailbox } : {}) } }); }
           catch (e) { await refresh(); setError(l("Tâche créée, mais le courriel n'a pas pu être joint : ", "Task created, but the e-mail could not be attached: ") + errMsg(e, "Error")); setBusy(false); return; }
         }
       }
@@ -145,11 +145,11 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
   const act = async (fn: () => Promise<unknown>) => { try { await fn(); await refresh(); } catch (e) { setError(errMsg(e, "Error")); } };
 
   return (
-    <Modal title={taskId ? l("Tâche", "Task") : l("Nouvelle tâche", "New task")} onClose={onClose} wide>
-      {!taskId && mail && mail.attachments.length > 0 && (
-        <fieldset className="glass-flat mb-4 p-3 text-sm"><legend className="px-1 text-xs text-muted">{l("Joindre les pièces jointes du courriel", "Attach the e-mail's attachments")}</legend>
-          {mail.attachments.map((a) => <label key={a.id} className="flex items-center gap-2"><input type="checkbox" className="h-4 w-4 accent-[var(--brand)]" checked={!skipAtt.includes(a.id)} onChange={(e) => setSkipAtt(e.target.checked ? skipAtt.filter((x) => x !== a.id) : [...skipAtt, a.id])} /><span className="truncate">{a.name}</span><span className="text-xs text-muted">{Math.max(1, Math.round(a.size / 1024))} KB{a.size > 5_000_000 ? ` · ${l("trop gros, ignoré", "too large, skipped")}` : ""}</span></label>)}
-        </fieldset>)}
+    <Modal title={taskId ? l("Tâche", "Task") : l("Nouvelle tâche", "New task")} onClose={onClose} xl>
+      {!taskId && mail && (
+        <div className="glass-flat mb-5 flex items-start gap-3 p-3.5 text-sm"><Mail size={17} className="mt-0.5 shrink-0 text-muted" />
+          <span>{l("Le courriel sera joint à la tâche", "The e-mail will be attached to the task")}{mail.attachments.length ? l(` avec ses ${mail.attachments.length} pièce(s) jointe(s)`, ` with its ${mail.attachments.length} attachment(s)`) : ""}.
+            <span className="mt-0.5 block text-xs text-muted">{l("La description ci-dessous n'est qu'un résumé : le courriel complet est dans les fichiers de la tâche.", "The description below is only a summary: the whole e-mail is in the task's files.")}</span></span></div>)}
       {t?.isWaiting && <p className="mb-3 text-sm text-warn">⏳ {l("En attente de", "Waiting for")}: {t.waitsForTitle}</p>}
       {taskId && timer.enabled && t && (
         <div className="glass-flat mb-4 flex flex-wrap items-center gap-3 p-3 text-sm">
@@ -189,9 +189,9 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
       )}
       <fieldset disabled={!editable} className="min-w-0 border-0 p-0">
         <FormFields fields={fields.slice(0, 2)} values={form} onChange={setValues} />
-        <div className="mb-4">
+        <div className="mb-5">
           <h3 className="mb-2 text-sm font-semibold">{l("Points à faire", "Bullet points")}{t ? ` (${t.checklist.filter((c) => c.done).length}/${t.checklist.length})` : draftItems.length ? ` (${draftItems.length})` : ""}</h3>
-          <ul className="mb-2 space-y-1">
+          <ul className="mb-2 space-y-1.5">
             {t ? t.checklist.map((c) => (
               <li key={c.id} className="flex items-center gap-2 text-sm">
                 <input type="checkbox" className="h-4 w-4 accent-[var(--brand)]" checked={c.done} disabled={!editable} onChange={(e) => void act(() => api(`/api/tasks/checklist/${c.id}`, { method: "PATCH", body: { done: e.target.checked } }))} />
@@ -233,8 +233,8 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
         <>
           {t.subtasks.length > 0 && <><h3 className="mb-2 text-sm font-semibold">{l("Sous-tâches", "Sub-tasks")}</h3><ul className="mb-4 space-y-1 text-sm">{t.subtasks.map((s) => <li key={s.id}><Chip tone={s.status === "done" ? "ok" : "off"}>{s.status}</Chip> {s.title}</li>)}</ul></>}
 
-          <h3 className="mb-2 text-sm font-semibold">{l("Notes", "Notes")}</h3>
-          <ul className="mb-2 space-y-2">{t.notes.map((n) => <li key={n.id} className="glass-flat p-2.5 text-sm" style={n.audience === "client" ? { borderLeft: "3px solid var(--brand-2)" } : undefined}><div className="mb-0.5 flex items-center gap-2 text-xs text-muted">{n.userName} · {fmtDate(n.createdAt, loc)}<Chip tone={n.audience === "client" ? "warn" : "off"}>{n.audience === "client" ? l("Visible par le client", "Visible to client") : l("Interne", "Internal")}</Chip></div><div className="whitespace-pre-wrap">{n.body}</div></li>)}</ul>
+          <h3 className="mb-2 mt-6 text-sm font-semibold">{l("Notes", "Notes")}</h3>
+          <ul className="mb-3 space-y-2.5">{t.notes.map((n) => <li key={n.id} className="glass-flat p-3 text-sm leading-relaxed" style={n.audience === "client" ? { borderLeft: "3px solid var(--brand-2)" } : undefined}><div className="mb-0.5 flex items-center gap-2 text-xs text-muted">{n.userName} · {fmtDate(n.createdAt, loc)}<Chip tone={n.audience === "client" ? "warn" : "off"}>{n.audience === "client" ? l("Visible par le client", "Visible to client") : l("Interne", "Internal")}</Chip></div><div className="whitespace-pre-wrap">{n.body}</div></li>)}</ul>
           <form className="mb-4 flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); if (newNote.trim()) void act(async () => { await api(`/api/tasks/${taskId}/notes`, { body: { body: newNote.trim(), audience } }); setNewNote(""); }); }}>
             <select className="input !w-auto" value={audience} onChange={(e) => setAudience(e.target.value as "internal" | "client")} aria-label={l("Destinataire du commentaire", "Comment audience")}><option value="internal">{l("Commentaire interne", "Internal comment")}</option><option value="client">{l("Commentaire au client", "Comment to the client")}</option></select>
             <input className="input min-w-[200px] flex-1" placeholder={audience === "client" ? l("Écrire au client…", "Write to the client…") : l("Ajouter une note interne…", "Add an internal note…")} value={newNote} onChange={(e) => setNewNote(e.target.value)} /><button className="btn"><Plus size={15} /></button></form>
@@ -245,7 +245,7 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
               {editable && <button className="btn" onClick={() => void act(() => api(`/api/pipeline/tasks/${taskId}/check`, { body: {} }))}>{l("Je l'ai vérifiée", "I checked it")}</button>}
             </div>)}
 
-          <h3 className="mb-2 text-sm font-semibold">{l("Fichiers", "Files")}</h3>
+          <h3 className="mb-2 mt-6 text-sm font-semibold">{l("Fichiers", "Files")}</h3>
           <Files taskId={taskId!} editable={editable} />
 
           <h3 className="mb-2 flex items-center gap-2 text-sm font-semibold">{l("Temps saisi par l'équipe", "Time logged by the team")}{timer.enabled && <button type="button" className="btn !py-0.5 text-xs font-normal" onClick={() => setAddTime(true)}><Plus size={12} />{l("Ajouter du temps", "Add time")}</button>}</h3>
@@ -291,11 +291,12 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
 
 const b64 = (f: File) => new Promise<string>((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result).split(",")[1] ?? ""); r.onerror = () => rej(new Error("read")); r.readAsDataURL(f); });
 
-/** Files on a task (5 MB each, 20 at most). Always downloaded, never shown in the page. */
+/** Files on a task (5 MB each, 20 at most). Click one to preview it in a window (with Download and Print); the e-mail a task came from is one of them. */
 function Files({ taskId, editable }: { taskId: string; editable: boolean }) {
   const l = useL();
   const qc = useQueryClient();
   const [error, setError] = useState("");
+  const [view, setView] = useState<TaskFile | null>(null);
   const q = useQuery({ queryKey: ["task-files", taskId], queryFn: () => api<TaskFile[]>(`/api/pipeline/tasks/${taskId}/files`) });
   const refresh = () => qc.invalidateQueries({ queryKey: ["task-files", taskId] });
   const upload = async (f: File) => {
@@ -307,13 +308,19 @@ function Files({ taskId, editable }: { taskId: string; editable: boolean }) {
     } catch (e) { setError(errMsg(e, "Error")); }
   };
   return (
-    <div className="mb-4">
+    <div className="mb-5">
       {!q.data?.length ? <p className="mb-2 text-xs text-muted">{l("Aucun fichier.", "No files.")}</p> : (
-        <ul className="mb-2 space-y-1 text-sm">{q.data.map((f) => (
-          <li key={f.id} className="flex items-center gap-2"><a href={`/api/pipeline/files/${f.id}`} className="truncate">{f.name}</a><span className="text-xs text-muted">{Math.max(1, Math.round(f.size / 1024))} KB · {f.byName}</span>
-            {editable && <button className="ml-auto text-muted hover:text-danger" aria-label="remove file" onClick={() => { setError(""); void api(`/api/pipeline/files/${f.id}`, { method: "DELETE" }).then(refresh).catch((e) => setError(errMsg(e, "Error"))); }}><Trash2 size={13} /></button>}</li>))}</ul>)}
+        <ul className="mb-3 space-y-1.5">{q.data.map((f) => (
+          <li key={f.id} className="glass-flat flex items-center gap-3 p-2.5 text-sm">
+            <FileText size={17} className="shrink-0 text-muted" />
+            <button type="button" className="min-w-0 flex-1 truncate text-left hover:underline" title={l("Aperçu", "Preview")} onClick={() => setView(f)}>{f.name}</button>
+            <span className="hidden shrink-0 text-xs text-muted sm:inline">{Math.max(1, Math.round(f.size / 1024))} KB · {f.byName}</span>
+            <button type="button" className="btn !p-1.5" title={l("Aperçu", "Preview")} aria-label={l("Aperçu", "Preview")} onClick={() => setView(f)}><Eye size={14} /></button>
+            <a className="btn !p-1.5" title={l("Télécharger", "Download")} aria-label={l("Télécharger", "Download")} href={`/api/pipeline/files/${f.id}`}><Download size={14} /></a>
+            {editable && <button className="text-muted hover:text-danger" aria-label="remove file" onClick={() => { setError(""); void api(`/api/pipeline/files/${f.id}`, { method: "DELETE" }).then(refresh).catch((e) => setError(errMsg(e, "Error"))); }}><Trash2 size={14} /></button>}</li>))}</ul>)}
       {editable && <input type="file" className="input" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void upload(f); }} />}
       {error && <p role="alert" className="mt-1 text-sm text-danger">{error}</p>}
+      {view && <FilePreview name={view.name} url={`/api/pipeline/files/${view.id}`} onClose={() => setView(null)} />}
     </div>
   );
 }

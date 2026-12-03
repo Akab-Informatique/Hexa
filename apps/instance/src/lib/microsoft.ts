@@ -8,6 +8,9 @@ import { http, loadIntegration, redirectUri, ServiceError, URLS } from "./servic
 // Only the refresh token is kept (sealed); a signed, short-lived "state" ties the return trip to the person who started it.
 // Read-only: calendar and inbox. The app registration needs the redirect address shown on the integration page.
 export const MS_SCOPES = "offline_access openid profile User.Read Calendars.Read Mail.Read";
+// Reading a shared / delegated mailbox needs Mail.Read.Shared: asked at sign-in only. Refreshing a token asks for no scope, so people who
+// connected before keep working with what they already agreed to (they reconnect only to add a delegated mailbox).
+export const MS_AUTH_SCOPES = `${MS_SCOPES} Mail.Read.Shared`;
 export const MS_CALLBACK = "/api/microsoft/callback";
 
 export async function msApp(): Promise<{ tenantId: string; clientId: string; clientSecret: string } | null> {
@@ -23,7 +26,7 @@ export async function authorizeUrl(userId: string): Promise<string> {
   const app = await msApp();
   if (!app) throw new ServiceError(409, "microsoft_not_configured");
   if (!config.publicUrl) throw new ServiceError(409, "public_url_missing");
-  const q = new URLSearchParams({ client_id: app.clientId, response_type: "code", redirect_uri: redirectUri(MS_CALLBACK), response_mode: "query", scope: MS_SCOPES, state: signState(userId), prompt: "select_account" });
+  const q = new URLSearchParams({ client_id: app.clientId, response_type: "code", redirect_uri: redirectUri(MS_CALLBACK), response_mode: "query", scope: MS_AUTH_SCOPES, state: signState(userId), prompt: "select_account" });
   return `${URLS.msLogin()}/${encodeURIComponent(app.tenantId)}/oauth2/v2.0/authorize?${q}`;
 }
 
@@ -31,7 +34,7 @@ interface Tokens { access_token: string; refresh_token?: string; expires_in: num
 async function tokenCall(app: NonNullable<Awaited<ReturnType<typeof msApp>>>, params: Record<string, string>): Promise<Tokens> {
   const res = await http(`${URLS.msLogin()}/${encodeURIComponent(app.tenantId)}/oauth2/v2.0/token`, {
     method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ client_id: app.clientId, client_secret: app.clientSecret, scope: MS_SCOPES, ...params }),
+    body: new URLSearchParams({ client_id: app.clientId, client_secret: app.clientSecret, ...params }),
   });
   const j = (await res.json().catch(() => null)) as (Tokens & { error?: string; error_description?: string }) | null;
   if (!res.ok || !j?.access_token) throw new ServiceError(res.status === 400 || res.status === 401 ? 401 : 502, j?.error === "invalid_grant" ? "ms_reauth" : "microsoft_refused", j?.error_description?.slice(0, 200));
@@ -42,7 +45,7 @@ async function tokenCall(app: NonNullable<Awaited<ReturnType<typeof msApp>>>, pa
 export async function completeSignIn(userId: string, code: string): Promise<string> {
   const app = await msApp();
   if (!app) throw new ServiceError(409, "microsoft_not_configured");
-  const t = await tokenCall(app, { grant_type: "authorization_code", code, redirect_uri: redirectUri(MS_CALLBACK) });
+  const t = await tokenCall(app, { grant_type: "authorization_code", code, redirect_uri: redirectUri(MS_CALLBACK), scope: MS_AUTH_SCOPES });
   if (!t.refresh_token) throw new ServiceError(502, "microsoft_no_refresh_token");
   const me = await http(`${URLS.graph()}/me?$select=mail,userPrincipalName,displayName`, { headers: { authorization: `Bearer ${t.access_token}` } });
   const mj = (await me.json().catch(() => ({}))) as { mail?: string; userPrincipalName?: string };
@@ -85,10 +88,59 @@ export async function graphGet(userId: string, path: string, headers: Record<str
     if (res.status === 401 && attempt === 0) continue;
     if (res.status === 401) { await pool.query("update ms_connections set needs_reauth = true where user_id = $1", [userId]); throw new ServiceError(401, "ms_reauth"); }
     if (res.status === 404) throw new ServiceError(404, "not_found");
+    if (res.status === 403) throw new ServiceError(403, "microsoft_forbidden");
     if (!res.ok) throw new ServiceError(502, "microsoft_error", `HTTP ${res.status}`);
     return res.json();
   }
   throw new ServiceError(401, "ms_reauth");
+}
+
+// ------------------------------------------------------------------ Mailboxes: the person's own, or one they were given access to
+const EMAIL = /^[^\s@/\\?#%]+@[^\s@/\\?#%]+\.[^\s@/\\?#%]+$/;
+export const MAX_MAILBOXES = 10;
+const norm = (a: string) => a.trim().toLowerCase();
+
+export async function mailboxList(userId: string): Promise<{ own: string | null; mailboxes: string[] }> {
+  const own = (await connectionOf(userId))?.email ?? null;
+  const r = await pool.query("select address from ms_mailboxes where user_id = $1 order by address", [userId]);
+  return { own, mailboxes: r.rows.map((x) => x.address as string) };
+}
+
+/**
+ * The Graph path of a mailbox. Only the person's own mailbox or one they added (and Microsoft confirmed) is ever built,
+ * whatever the page asks for: an address from a request is never put in a path unless it is in the person's list.
+ */
+export async function mailboxBase(userId: string, mailbox?: string | null): Promise<string> {
+  const want = norm(mailbox ?? "");
+  if (!want) return "/me";
+  const { own, mailboxes } = await mailboxList(userId);
+  if (own && norm(own) === want) return "/me";
+  if (!mailboxes.includes(want)) throw new ServiceError(403, "mailbox_not_allowed");
+  return `/users/${encodeURIComponent(want)}`;
+}
+
+/**
+ * Adds a mailbox only after Microsoft lets this person's own sign-in open its inbox (full access or delegate right).
+ * A mailbox the person has no right on is refused by Microsoft itself, so it is never added.
+ */
+export async function addMailbox(userId: string, address: string): Promise<string> {
+  const want = norm(address);
+  if (!EMAIL.test(want) || want.length > 320) throw new ServiceError(400, "invalid_address");
+  const { own, mailboxes } = await mailboxList(userId);
+  if (own && norm(own) === want) return want; // already the person's own: nothing to add
+  if (mailboxes.includes(want)) return want;
+  if (mailboxes.length >= MAX_MAILBOXES) throw new ServiceError(409, "too_many_mailboxes");
+  try { await graphGet(userId, `/users/${encodeURIComponent(want)}/mailFolders/inbox?$select=id`); }
+  catch (e) {
+    if (e instanceof ServiceError && (e.code === "microsoft_forbidden" || e.code === "not_found")) throw new ServiceError(403, "mailbox_no_access");
+    throw e;
+  }
+  await pool.query("insert into ms_mailboxes (user_id, address) values ($1, $2) on conflict do nothing", [userId, want]);
+  return want;
+}
+
+export async function removeMailbox(userId: string, address: string): Promise<void> {
+  await pool.query("delete from ms_mailboxes where user_id = $1 and address = $2", [userId, norm(address)]);
 }
 
 export interface CalEvent { id: string; subject: string; start: string; end: string; allDay: boolean; location: string; showAs: string; isPrivate: boolean; webLink: string | null }
