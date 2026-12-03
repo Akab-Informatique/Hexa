@@ -46,7 +46,11 @@ export default function FilePreview({ name, url, onClose }: { name: string; url:
         const typed = (type: string) => new Blob([buf], { type });
         if (kind === "pdf") made = URL.createObjectURL(typed("application/pdf"));
         else if (kind === "image") { made = URL.createObjectURL(typed(IMG_TYPE[e] ?? "image/png")); setDoc(`<body style="margin:0;display:grid;place-items:center;min-height:100vh;background:#fff"><img src="${made}" style="max-width:100%;height:auto"></body>`); }
-        else if (kind === "html") setDoc(new TextDecoder().decode(buf));
+        else if (kind === "html") {
+          const html = new TextDecoder().decode(buf);
+          // The e-mail page Hexa makes is always dark text on white, whatever the theme of the app or of a browser extension.
+          setDoc(name.startsWith("Courriel - ") ? `<meta name="color-scheme" content="light"><meta name="darkreader-lock"><style>:root{color-scheme:light!important}html,body{background:#fff!important}body,h1,td,pre{color:#1a1a1f!important}td:first-child{color:#666!important}</style>${html}` : html);
+        }
         else if (kind === "text") setDoc(`<body style="margin:20px;font:14px/1.55 ui-monospace,Consolas,monospace;color:#1a1a1f"><pre style="white-space:pre-wrap;word-wrap:break-word;margin:0">${esc(new TextDecoder().decode(buf))}</pre></body>`);
         made = made ?? URL.createObjectURL(typed("application/octet-stream"));
         setBlobUrl(made);
