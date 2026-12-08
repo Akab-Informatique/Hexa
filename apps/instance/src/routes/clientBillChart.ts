@@ -4,6 +4,8 @@ import { pool } from "../db.ts";
 import { audit } from "../auth/access.ts";
 import { requirePermission, type Env } from "../auth/session.ts";
 import { inTx } from "../lib/bills.ts";
+import { applyChart, ImportError, looksLikeZip, MAX_XLSX_BYTES, parseChart, previewOf } from "../lib/billImport.ts";
+import { rateLimit } from "../auth/hardening.ts";
 import { Fail } from "./invoicing.ts";
 import { auth, body, buildUpdate, camel, camelRows, isUuid } from "./util.ts";
 
@@ -134,6 +136,29 @@ clientBillChartRoutes.put("/:id/bills/links", MANAGE, async (c) => {
   });
   await audit("clientbills.links", { userId: auth(c).user.id, target: id, detail: { count: links.length } });
   return c.json({ ok: true });
+});
+
+// ------------------------------------------------------------------ Excel import (preview with apply=0, write with apply=1)
+clientBillChartRoutes.post("/:id/bills/import", MANAGE, rateLimit("billimport", 10), async (c) => {
+  const id = clientId(c);
+  if (!(await pool.query("select 1 from clients where id = $1", [id])).rowCount) throw new Fail(404, "not_found");
+  if (Number(c.req.header("content-length") ?? 0) > MAX_XLSX_BYTES) throw new Fail(413, "file_too_large");
+  if (c.req.header("x-hexa-upload") !== "1" || !(c.req.header("content-type") ?? "").startsWith("application/octet-stream")) throw new Fail(415, "raw_upload_required");
+  const bytes = new Uint8Array(await c.req.arrayBuffer());
+  if (!bytes.length) throw new Fail(400, "empty_file");
+  if (bytes.length > MAX_XLSX_BYTES) throw new Fail(413, "file_too_large");
+  if (!looksLikeZip(bytes)) throw new Fail(415, "not_xlsx");
+  const row = Number(c.req.query("headerRow") ?? 5);
+  if (!Number.isInteger(row) || row < 1 || row > 200) throw new Fail(400, "invalid_header_row");
+  let parsed;
+  try { parsed = parseChart(bytes, row); } catch (e) {
+    if (e instanceof ImportError) throw new Fail(400, e.code);
+    throw new Fail(400, "unreadable_file");
+  }
+  if (c.req.query("apply") !== "1") return c.json(previewOf(parsed));
+  const done = await inTx(pool, (db) => applyChart(db, id, parsed));
+  await audit("clientbills.import", { userId: auth(c).user.id, target: id, detail: { ...done, headerRow: row } });
+  return c.json({ ok: true, ...done });
 });
 
 // ------------------------------------------------------------------ Who may deposit / approve

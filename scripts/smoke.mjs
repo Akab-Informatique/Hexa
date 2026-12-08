@@ -1261,5 +1261,187 @@ ok("assignee filter accepts several people", (await call("GET", `/api/tasks?assi
   ok("digits out of range refused", (await accPut({ invoiceDigits: 40 })).status === 400);
 }
 
+// ---- Client bills (supplier bills deposited and approved by the client, filed by the firm) ----
+{
+  const { TOTP, Secret } = await import("otpauth");
+  const { zipSync, strToU8 } = await import("fflate");
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const waitFor = async (fn, tries = 40) => { for (let i = 0; i < tries; i++) { const v = await fn(); if (v) return v; await sleep(250); } return null; };
+  const waitMail = (pred) => waitFor(async () => (await mockMails()).find(pred));
+  const mailTo = (addr, re) => (m) => (m.to ?? []).some((t) => t.Email === addr) && re.test(m.subject);
+  const PDF = Buffer.from("%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\ntrailer\n<< /Root 1 0 R >>\n%%EOF\n");
+  const BPW = "Bills-pass-2026-xyz";
+  const bget = (as, p) => call("GET", p, undefined, as);
+  const rawPost = (as, p, body, name) => fetch(BASE + p, { method: "POST", headers: { cookie: as, "content-type": "application/octet-stream", "x-hexa-upload": "1", ...(name ? { "x-file-name": encodeURIComponent(name) } : {}) }, body });
+  // The sign-in throttle is per IP and the earlier sections used most of it: this section signs in from its own address.
+  const XF = { "x-forwarded-for": "10.77.0.1" };
+  const bLogin = async (em, pw) => { const r = await fetch(BASE + "/api/auth/login", { method: "POST", headers: { "content-type": "application/json", ...XF }, body: JSON.stringify({ email: em, password: pw }) }); return { status: r.status, cookie: (r.headers.get("set-cookie") ?? "").split(";")[0] }; };
+  const mfaCall = async (as, p, data) => { const r = await fetch(BASE + p, { method: "POST", headers: { "content-type": "application/json", cookie: as, ...XF }, body: JSON.stringify(data) }); return { status: r.status, body: await r.json().catch(() => null) }; };
+  const grant = async (clientId, name, mail) => {
+    const kid = (await post(`/api/clients/${clientId}/contacts`, { name, email: mail })).body.id;
+    await post(`/api/clients/${clientId}/portal/${kid}`, {});
+    const mm = await waitMail((m) => (m.to ?? []).some((t) => t.Email === mail) && /set-password\?token=/.test(m.text ?? ""));
+    const tok = /set-password\?token=([0-9a-f]+)/.exec(mm?.text ?? "")?.[1];
+    const sp = await mfaCall("", "/api/auth/set-password", { token: tok, password: BPW });
+    const lg = await bLogin(mail, BPW);
+    return { kid, cookie: lg.cookie };
+  };
+
+  const bc = (await post("/api/clients", { name: "SMOKE Bills Co" })).body.id;
+  const bo = (await post("/api/clients", { name: "SMOKE Bills Other" })).body.id;
+  const eve = await grant(bc, "Eve Entry", "eve.entry@bills.test");
+  const al = await grant(bc, "Al Approver", "al.approver@bills.test");
+  const oz = await grant(bo, "Oz Other", "oz.other@bills.test");
+
+  ok("the feature is off until staff switch it on", (await bget(eve.cookie, "/api/portal/bills")).status === 403);
+  const S = { enabled: true, notifyMode: "immediate", staffNotifyEmail: "firm@bills.test", spDrive: clientsLib, spRoot: "Dossiers clients/SMOKE Bills Co" };
+  ok("staff enable the feature and set the SharePoint folder", (await call("PUT", `/api/clients/${bc}/bills/settings`, S)).status === 200 && (await call("PUT", `/api/clients/${bo}/bills/settings`, { enabled: true })).status === 200);
+  ok("without a bill role a portal user is refused", (await bget(eve.cookie, "/api/portal/bills")).status === 403);
+  ok("a bill role needs portal access first", (await call("PUT", `/api/clients/${bc}/portal/${"00000000-0000-4000-8000-000000000000"}/bill-role`, { role: "entry" })).status === 404);
+  ok("staff give the roles", (await call("PUT", `/api/clients/${bc}/portal/${eve.kid}/bill-role`, { role: "entry" })).status === 200 && (await call("PUT", `/api/clients/${bc}/portal/${al.kid}/bill-role`, { role: "approver" })).status === 200 && (await call("PUT", `/api/clients/${bo}/portal/${oz.kid}/bill-role`, { role: "entry" })).status === 200);
+  ok("a role cannot be given through another client", (await call("PUT", `/api/clients/${bo}/portal/${eve.kid}/bill-role`, { role: "approver" })).status === 404);
+
+  // Chart: centres x accounts
+  const c1 = (await post(`/api/clients/${bc}/bills/centres`, { code: "100", name: "Cuisine" })).body.id;
+  const c2 = (await post(`/api/clients/${bc}/bills/centres`, { code: "200", name: "Salle" })).body.id;
+  const a1 = (await post(`/api/clients/${bc}/bills/accounts`, { number: "5010", description: "Achats nourriture", internalNote: "STAFF-ONLY note" })).body.id;
+  const a2 = (await post(`/api/clients/${bc}/bills/accounts`, { number: "6100", description: "Loyer" })).body.id;
+  const a3 = (await post(`/api/clients/${bc}/bills/accounts`, { number: "7000", description: "Non permis" })).body.id;
+  const linksAll = [{ centreId: c1, accountId: a1, suggestedVendor: "Sysco" }, { centreId: c1, accountId: a2 }, { centreId: c2, accountId: a1 }];
+  ok("a duplicate centre code is refused", (await post(`/api/clients/${bc}/bills/centres`, { code: "100", name: "Autre" })).status === 409);
+  ok("the matrix is saved", (await call("PUT", `/api/clients/${bc}/bills/links`, { links: linksAll })).status === 200);
+  ok("the matrix refuses another client's ids", (await call("PUT", `/api/clients/${bo}/bills/links`, { links: [{ centreId: c1, accountId: a1 }] })).status === 400);
+
+  // The approver is stopped at the authenticator setup until TOTP is set
+  const meAl0 = (await bget(al.cookie, "/api/auth/me")).body;
+  ok("an approver without an authenticator app is stopped at mfa-setup", meAl0.stage === "mfa-setup" && (await bget(al.cookie, "/api/portal/bills")).status === 401);
+  const tsetup = (await mfaCall(al.cookie, "/api/auth/mfa/setup", {})).body;
+  const totp = new TOTP({ secret: Secret.fromBase32(tsetup.secret) });
+  ok("the approver enables the authenticator app", (await mfaCall(al.cookie, "/api/auth/mfa/enable", { code: totp.generate() })).status === 200 && (await bget(al.cookie, "/api/auth/me")).body.stage === "ready");
+
+  const chartAl = (await bget(al.cookie, "/api/portal/bills/chart")).body;
+  ok("the approver sees centres with their allowed accounts, vendor hint, no internal note", chartAl.length === 2 && chartAl[0].accounts.length === 2 && chartAl[0].accounts.some((a) => a.suggestedVendor === "Sysco") && !JSON.stringify(chartAl).includes("STAFF-ONLY"));
+  ok("the entry user has no chart", (await bget(eve.cookie, "/api/portal/bills/chart")).status === 403);
+
+  // Draft, file, submit
+  const mk = async (vendor, number, total) => (await call("POST", "/api/portal/bills", { title: `Facture ${vendor}`, vendor, number, billDate: "2026-11-14", totalCents: total, gstCents: 500, qstCents: 998, paymentMode: "to_pay" }, eve.cookie)).body.id;
+  const b1 = await mk("Telus", "F-1001", 10000);
+  ok("a draft is private to its author", (await bget(al.cookie, `/api/portal/bills/${b1}`)).status === 404 && (await bget(eve.cookie, `/api/portal/bills/${b1}`)).status === 200);
+  ok("submitting without a file is refused", (await call("POST", `/api/portal/bills/${b1}/submit`, {}, eve.cookie)).body?.error === "file_required");
+  ok("only PDF, JPG and PNG are accepted (by content)", (await rawPost(eve.cookie, `/api/portal/bills/${b1}/files`, "hello", "x.pdf")).status === 415);
+  const fup = await rawPost(eve.cookie, `/api/portal/bills/${b1}/files`, PDF, "telus.pdf");
+  ok("a PDF is accepted and hashed", fup.status === 201 && /^[0-9a-f]{64}$/.test((await fup.json()).sha256));
+  ok("the entry user submits", (await call("POST", `/api/portal/bills/${b1}/submit`, {}, eve.cookie)).body?.status === "submitted");
+  ok("the approver is emailed in immediate mode", Boolean(await waitMail(mailTo("al.approver@bills.test", /^Facture à approuver/))));
+  ok("client B cannot see the bill", (await bget(oz.cookie, `/api/portal/bills/${b1}`)).status === 404 && (await bget(oz.cookie, "/api/portal/bills")).body.length === 0);
+  ok("the entry user cannot approve", (await call("POST", `/api/portal/bills/${b1}/approve`, { confirm: true }, eve.cookie)).status === 403);
+  ok("the entry user cannot save the allocation", (await call("PUT", `/api/portal/bills/${b1}/lines`, [], eve.cookie)).status === 403);
+  ok("staff do not see a submitted bill yet", (await bget(cookie, `/api/accounting/client-bills/${b1}`)).status === 404);
+
+  // Allocation and approval rules
+  const L = (c, a, n) => ({ centreId: c, accountId: a, amountCents: n });
+  ok("allocation: a pair outside the chart is refused", (await call("PUT", `/api/portal/bills/${b1}/lines`, [L(c1, a3, 10000)], al.cookie)).body?.error === "line_account_not_allowed");
+  ok("allocation of two lines is saved", (await call("PUT", `/api/portal/bills/${b1}/lines`, [L(c1, a1, 6000), L(c2, a1, 3000)], al.cookie)).status === 200);
+  const bad = await call("POST", `/api/portal/bills/${b1}/approve`, { confirm: true }, al.cookie);
+  ok("approval fails when the lines do not add up to the total", bad.status === 400 && bad.body.errors.includes("lines_sum_mismatch"), JSON.stringify(bad.body));
+  ok("approval needs the confirmation", (await call("POST", `/api/portal/bills/${b1}/approve`, {}, al.cookie)).status === 400);
+  await call("PUT", `/api/portal/bills/${b1}/lines`, [L(c1, a2, 4000), L(c1, a1, 6000)], al.cookie);
+  await call("PUT", `/api/clients/${bc}/bills/links`, { links: [linksAll[0], linksAll[2]] }); // the chart changes after the allocation was saved
+  const bad2 = await call("POST", `/api/portal/bills/${b1}/approve`, { confirm: true }, al.cookie);
+  ok("approval fails when an account is no longer allowed for its centre", bad2.status === 400 && bad2.body.errors.includes("line_account_not_allowed"), JSON.stringify(bad2.body));
+  await call("PUT", `/api/clients/${bc}/bills/links`, { links: linksAll });
+  const good = await call("POST", `/api/portal/bills/${b1}/approve`, { confirm: true }, al.cookie);
+  ok("the approver approves", good.status === 200 && good.body.status === "approved", JSON.stringify(good.body));
+  const det = (await bget(al.cookie, `/api/portal/bills/${b1}`)).body;
+  ok("the client detail hides SharePoint and hash internals", det.spStatus === undefined && det.spPaths === undefined && det.events.every((e) => e.ip === undefined && e.hash === undefined) && det.events.some((e) => e.action === "approve"));
+  ok("the firm is emailed when a bill is approved", Boolean(await waitMail(mailTo("firm@bills.test", /^Facture approuvée/))));
+  ok("a client cannot read the staff view", (await bget(al.cookie, `/api/accounting/client-bills/${b1}`)).status === 403);
+
+  // Staff: inbox, SharePoint, sheet, chain
+  const inbox = (await bget(cookie, "/api/accounting/client-bills")).body;
+  ok("the staff inbox lists the approved bill under its client", inbox.some((g) => g.clientId === bc && g.bills.some((x) => x.id === b1)));
+  const staffB1 = await waitFor(async () => { const r = (await bget(cookie, `/api/accounting/client-bills/${b1}`)).body; return r.spStatus === "done" || r.spStatus === "error" ? r : null; });
+  ok("the push to SharePoint succeeded", staffB1?.spStatus === "done" && !staffB1.spError, JSON.stringify({ s: staffB1?.spStatus, e: staffB1?.spError }));
+  const folderQ = encodeURIComponent("Dossiers clients/SMOKE Bills Co/Factures fournisseurs/2026/11 – Novembre");
+  const listed = async () => ((await bget(cookie, `/api/docs/browse?drive=${clientsLib}&path=${folderQ}`)).body?.items ?? []).map((i) => i.name);
+  const names1 = await listed();
+  ok("SharePoint received the file and the approval sheet, named by date, vendor, number and total", names1.includes("2026-11-14 – Telus – F-1001 – 100,00 $.pdf") && names1.includes("2026-11-14 – Telus – F-1001 – 100,00 $ – fiche d'approbation.pdf"), JSON.stringify(names1));
+  const sheetRes = await fetch(BASE + `/api/accounting/client-bills/${b1}/sheet.pdf`, { headers: { cookie } });
+  const sheetBuf = Buffer.from(await sheetRes.arrayBuffer());
+  ok("the approval sheet is a PDF", sheetRes.status === 200 && sheetBuf.subarray(0, 5).toString() === "%PDF-" && sheetBuf.length > 1500);
+  ok("a client cannot download the sheet", (await fetch(BASE + `/api/accounting/client-bills/${b1}/sheet.pdf`, { headers: { cookie: al.cookie } })).status === 403);
+  ok("a bill not yet approved has no sheet for staff", (await fetch(BASE + `/api/accounting/client-bills/${await mk("Draft", "D1", 100)}/sheet.pdf`, { headers: { cookie } })).status === 404);
+  const ver = (await bget(cookie, `/api/accounting/client-bills/${b1}/verify`)).body;
+  ok("the event chain verifies", ver.status === "ok" && ver.events >= 6, JSON.stringify(ver));
+
+  ok("processing then filed", (await post(`/api/accounting/client-bills/${b1}/processing`, {})).body?.status === "processing" && (await post(`/api/accounting/client-bills/${b1}/filed`, {})).body?.status === "filed");
+  ok("a filed bill cannot go back to processing", (await post(`/api/accounting/client-bills/${b1}/processing`, {})).status === 409);
+
+  // To-fix flow
+  const b2 = await mk("Hydro", "H-2", 25000);
+  await rawPost(eve.cookie, `/api/portal/bills/${b2}/files`, PDF, "hydro.pdf");
+  await call("POST", `/api/portal/bills/${b2}/submit`, {}, eve.cookie);
+  await call("PUT", `/api/portal/bills/${b2}/lines`, [L(c1, a1, 25000)], al.cookie);
+  ok("bill 2 is approved", (await call("POST", `/api/portal/bills/${b2}/approve`, { confirm: true }, al.cookie)).status === 200);
+  await waitFor(async () => (await bget(cookie, `/api/accounting/client-bills/${b2}`)).body.spStatus === "done");
+  ok("to-fix needs a message", (await post(`/api/accounting/client-bills/${b2}/to-fix`, {})).status === 400);
+  ok("staff send it back to the approver", (await post(`/api/accounting/client-bills/${b2}/to-fix`, { message: "Mauvais centre" })).body?.status === "to_fix");
+  ok("the approver is emailed about the correction", Boolean(await waitMail(mailTo("al.approver@bills.test", /^Facture à corriger/))));
+  ok("the client sees the firm's message", (await bget(al.cookie, `/api/portal/bills/${b2}`)).body.staffMessage === "Mauvais centre");
+  await call("PUT", `/api/portal/bills/${b2}/lines`, [L(c2, a1, 25000)], al.cookie);
+  ok("the approver approves again after the fix", (await call("POST", `/api/portal/bills/${b2}/approve`, { confirm: true }, al.cookie)).body?.status === "approved");
+  await waitFor(async () => (await listed()).filter((n) => n.includes("Hydro") && n.includes("fiche")).length >= 2);
+  const names2 = await listed();
+  ok("the re-approval uploads a new sheet and keeps the old one", names2.filter((n) => n.includes("Hydro") && n.includes("fiche")).length === 2, JSON.stringify(names2));
+  ok("its chain still verifies", (await bget(cookie, `/api/accounting/client-bills/${b2}/verify`)).body.status === "ok");
+
+  // Return and refuse
+  const b3 = await mk("Bell", "B-3", 5000);
+  await rawPost(eve.cookie, `/api/portal/bills/${b3}/files`, PDF, "bell.pdf");
+  await call("POST", `/api/portal/bills/${b3}/submit`, {}, eve.cookie);
+  ok("a return needs a comment", (await call("POST", `/api/portal/bills/${b3}/return`, {}, al.cookie)).status === 400);
+  ok("the approver returns the bill", (await call("POST", `/api/portal/bills/${b3}/return`, { comment: "Facture illisible" }, al.cookie)).body?.status === "returned");
+  const retMail = await waitMail(mailTo("eve.entry@bills.test", /^Facture retournée/));
+  ok("the author is emailed with the comment", Boolean(retMail) && /illisible/.test(retMail.text));
+  ok("the author can send it again", (await call("POST", `/api/portal/bills/${b3}/submit`, {}, eve.cookie)).body?.status === "submitted");
+  ok("the approver refuses it", (await call("POST", `/api/portal/bills/${b3}/refuse`, { comment: "Doublon" }, al.cookie)).body?.status === "refused");
+  ok("the author is emailed about the refusal", Boolean(await waitMail(mailTo("eve.entry@bills.test", /^Facture refusée/))));
+  ok("a refused bill is final", (await call("POST", `/api/portal/bills/${b3}/approve`, { confirm: true }, al.cookie)).status === 409);
+  ok("staff never see a refused bill", (await bget(cookie, `/api/accounting/client-bills/${b3}`)).status === 404);
+
+  // SharePoint not set for a client: no push, explained
+  await call("PUT", `/api/clients/${bc}/bills/settings`, { ...S, spDrive: null, spRoot: null });
+  const b4 = await mk("Videotron", "V-4", 7000);
+  await rawPost(eve.cookie, `/api/portal/bills/${b4}/files`, PDF, "v.pdf");
+  await call("POST", `/api/portal/bills/${b4}/submit`, {}, eve.cookie);
+  await call("PUT", `/api/portal/bills/${b4}/lines`, [L(c1, a1, 7000)], al.cookie);
+  ok("approval never depends on SharePoint", (await call("POST", `/api/portal/bills/${b4}/approve`, { confirm: true }, al.cookie)).body?.status === "approved");
+  const st4 = await waitFor(async () => { const r = (await bget(cookie, `/api/accounting/client-bills/${b4}`)).body; return r.spStatus === "none" && r.spError ? r : null; });
+  ok("without a SharePoint folder the status stays none with an explanation", Boolean(st4));
+
+  // Excel import (preview, then apply)
+  const cell = (ref, v) => (v === "" ? "" : typeof v === "number" ? `<c r="${ref}"><v>${v}</v></c>` : `<c r="${ref}" t="inlineStr"><is><t>${v}</t></is></c>`);
+  const sheetRows = [["", "Compte", "10 – Atelier", "20 – Bureau"], ["", "5500 Entretien", "X", ""], ["", "5600 Papeterie", "", "x"], ["", "5700 Rien", "", ""]];
+  const xlsx = Buffer.from(zipSync({
+    "xl/workbook.xml": strToU8('<workbook xmlns:r="r"><sheets><sheet name="P" sheetId="1" r:id="rId1"/></sheets></workbook>'),
+    "xl/_rels/workbook.xml.rels": strToU8('<Relationships><Relationship Id="rId1" Target="worksheets/sheet1.xml"/></Relationships>'),
+    "xl/worksheets/sheet1.xml": strToU8(`<worksheet><sheetData>${sheetRows.map((r, i) => `<row r="${i + 1}">${r.map((v, j) => cell(`${"ABCD"[j]}${i + 1}`, v)).join("")}</row>`).join("")}</sheetData></worksheet>`),
+  }));
+  const imp = (as, id, q, body = xlsx) => fetch(BASE + `/api/clients/${id}/bills/import?${q}`, { method: "POST", headers: { cookie: as, "content-type": "application/octet-stream", "x-hexa-upload": "1" }, body }).then(async (r) => ({ status: r.status, body: await r.json().catch(() => null) }));
+  const pv = await imp(cookie, bo, "apply=0&headerRow=1");
+  ok("the import preview lists centres, accounts, links and unlinked accounts", pv.status === 200 && pv.body.centres.length === 2 && pv.body.accounts.length === 3 && pv.body.links === 2 && pv.body.accountsWithoutCentre.join() === "5700", JSON.stringify(pv));
+  ok("the preview writes nothing", (await bget(cookie, `/api/clients/${bo}/bills/chart`)).body.centres.length === 0);
+  ok("the import is applied", (await imp(cookie, bo, "apply=1&headerRow=1")).status === 200);
+  const ch1 = (await bget(cookie, `/api/clients/${bo}/bills/chart`)).body;
+  ok("centres, accounts and links are in", ch1.centres.length === 2 && ch1.accounts.length === 3 && ch1.links.length === 2);
+  await imp(cookie, bo, "apply=1&headerRow=1");
+  const ch2 = (await bget(cookie, `/api/clients/${bo}/bills/chart`)).body;
+  ok("importing again keeps the same ids", ch2.centres.map((x) => x.id).sort().join() === ch1.centres.map((x) => x.id).sort().join() && ch2.links.length === 2);
+  ok("the import refuses a file that is not a workbook", (await imp(cookie, bo, "apply=0", Buffer.from("hello world"))).status === 415);
+  ok("the import refuses a missing header row", (await imp(cookie, bo, "apply=0&headerRow=40")).status === 400);
+  ok("a client user cannot import", (await imp(oz.cookie, bo, "apply=1&headerRow=1")).status === 403);
+  ok("the import never touches another client's chart", (await bget(cookie, `/api/clients/${bc}/bills/chart`)).body.centres.length === 2);
+}
+
 console.log(failures ? `\n${failures} FAILED` : "\nall passed");
 process.exit(failures ? 1 : 0);

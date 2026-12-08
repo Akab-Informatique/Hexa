@@ -8,6 +8,8 @@ import {
   appendBillEvent, approvalOutcome, autoApproves, BILL_STATUSES, billFileResponse, canEdit, COMMENT_MAX, confirmationText, enqueueSharePoint, inTx,
   MAX_FILE_BYTES, MAX_FILES_PER_BILL, nextStatus, sha256Hex, sniffFile, statusAfterEdit, validateApproval, type Actor, type BillRole, type BillSettings, type BillStatus,
 } from "../lib/bills.ts";
+import { kickSharePoint } from "../lib/billSharePoint.ts";
+import { notifyApproved, notifyReturned, notifySubmitted } from "../lib/billMail.ts";
 import { Fail } from "./invoicing.ts";
 import { auth, body, buildUpdate, camel, camelRows, isUuid } from "./util.ts";
 import type pg from "pg";
@@ -240,6 +242,7 @@ portalBillRoutes.post("/:id/submit", ANY, async (c) => {
     await appendBillEvent(db, b.id as string, "submit", actorOf(c));
     return "submitted";
   });
+  if (out === "approved") { kickSharePoint(c.req.param("id")); void notifyApproved(c.req.param("id")); } else void notifySubmitted(c.req.param("id"));
   return c.json({ status: out });
 });
 
@@ -305,6 +308,7 @@ portalBillRoutes.post("/:id/approve", APPROVER, async (c) => {
     });
     return o.status;
   });
+  if (out === "approved") { kickSharePoint(c.req.param("id")); void notifyApproved(c.req.param("id")); } else void notifySubmitted(c.req.param("id"));
   return c.json({ status: out });
 });
 
@@ -317,6 +321,7 @@ for (const [path, action, to] of [["refuse", "refuse", "refused"], ["return", "r
       await db.query("update bills set status = $2, approved_by = null, second_approved_by = null, approved_at = null, updated_at = now() where id = $1", [b.id, to]);
       await appendBillEvent(db, b.id as string, action, actorOf(c), { comment });
     });
+    void notifyReturned(c.req.param("id"), action, comment);
     return c.json({ status: to });
   });
 }

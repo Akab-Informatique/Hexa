@@ -13,6 +13,8 @@ import { dueSoonTick } from "./lib/dueSoon.ts";
 import { autoTaskTick } from "./lib/autoTasks.ts";
 import { refreshContractBilling } from "./lib/contractBilling.ts";
 import { quickbooksTick } from "./routes/quickbooks.ts";
+import { sharePointTick } from "./lib/billSharePoint.ts";
+import { billDigestTick } from "./lib/billMail.ts";
 
 /** Dev only (never in production): DEV_FAVICON_FILE gives the demo firm its tab icon the first time, without overwriting one the firm set. */
 async function devFavicon() {
@@ -90,6 +92,10 @@ async function main() {
   ]).catch((err) => console.error("[purge]", err));
   purge();
   setInterval(purge, 60 * 60_000).unref();
+
+  // Client bills: files and approval sheets to SharePoint (retries with backoff), and the 7:00 digest emails.
+  setInterval(() => void sharePointTick().catch((err) => console.error("[bill-sharepoint]", err)), 15 * 60_000).unref();
+  setInterval(() => void billDigestTick().catch((err) => console.error("[bill-digest]", err)), 5 * 60_000).unref();
 
   setInterval(() => void quickbooksTick().catch((err) => console.error("[quickbooks]", err)), 15 * 60_000).unref();
 

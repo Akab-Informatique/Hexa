@@ -4,6 +4,10 @@ import { z } from "zod";
 import { pool } from "../db.ts";
 import { clientIp, requirePermission, type Env } from "../auth/session.ts";
 import { appendBillEvent, billFileResponse, enqueueSharePoint, inTx, nextStatus, verifyBillChain, COMMENT_MAX, type Actor, type BillStatus } from "../lib/bills.ts";
+import { kickSharePoint } from "../lib/billSharePoint.ts";
+import { billSheetPdf } from "../lib/billSheetPdf.ts";
+import { notifyToFix } from "../lib/billMail.ts";
+import { pdfHeaders } from "../lib/documentPdf.ts";
 import { Fail } from "./invoicing.ts";
 import { auth, body, camel, camelRows, isUuid } from "./util.ts";
 
@@ -93,13 +97,14 @@ const step = (path: "processing" | "filed" | "to-fix", action: "processing" | "f
       await appendBillEvent(db, b.id, action, actorOf(c), { comment: message });
       return next;
     });
+    if (action === "to_fix") void notifyToFix(c.req.param("id"), message as string);
     return c.json({ status: to });
   });
 step("processing", "processing");
 step("filed", "filed");
 step("to-fix", "to_fix");
 
-/** Marks the SharePoint push as waiting again; the push itself lives in lib/bills.ts (enqueueSharePoint) for a later agent. */
+/** Marks the SharePoint push as waiting again and tries it now (lib/billSharePoint.ts); the 15-minute tick retries what still fails. */
 clientBillRoutes.post("/:id/sharepoint/retry", MANAGE, async (c) => {
   await inTx(pool, async (db) => {
     const b = await loadBill(db, c.req.param("id"), true);
@@ -107,6 +112,7 @@ clientBillRoutes.post("/:id/sharepoint/retry", MANAGE, async (c) => {
     await enqueueSharePoint(db, b.id);
     await appendBillEvent(db, b.id, "sharepoint_retry", actorOf(c));
   });
+  kickSharePoint(c.req.param("id"));
   return c.json({ ok: true });
 });
 
@@ -115,4 +121,12 @@ clientBillRoutes.get("/:id/verify", VIEW, async (c) => {
   const b = await loadBill(pool, c.req.param("id"));
   const v = await verifyBillChain(pool, b.id);
   return c.json({ status: v.ok ? "ok" : "broken", events: v.events, brokenAt: v.brokenAt });
+});
+
+/** The approval sheet: bill, allocation, files with sha256, the whole event log and the chain check. */
+clientBillRoutes.get("/:id/sheet.pdf", VIEW, async (c) => {
+  const b = await loadBill(pool, c.req.param("id"));
+  const pdf = await billSheetPdf(b.id);
+  if (!pdf) throw new Fail(404, "not_found");
+  return new Response(new Uint8Array(pdf), { headers: pdfHeaders(`fiche-approbation-${b.id.slice(0, 8)}.pdf`, c.req.query("inline") === "1") });
 });

@@ -15,6 +15,8 @@ export interface Provider {
   list(drive: string, path: string): Promise<Item[]>;
   download(drive: string, path: string): Promise<{ data: ArrayBuffer; contentType: string }>;
   upload(drive: string, path: string, name: string, data: ArrayBuffer): Promise<void>;
+  /** Any size: a simple PUT up to 4 MB, otherwise an upload session in 5 MB chunks. Replaces a file of the same name. */
+  uploadLarge(drive: string, path: string, name: string, data: ArrayBuffer): Promise<void>;
   mkdir(drive: string, path: string, name: string): Promise<void>;
   remove(drive: string, path: string): Promise<void>;
 }
@@ -57,6 +59,9 @@ async function token(c: Creds): Promise<string> {
   return j.access_token;
 }
 
+/** Largest file a simple PUT carries; above it Graph needs an upload session (chunk size is a multiple of 320 KiB). */
+export const SIMPLE_LIMIT = 4 * 1024 * 1024;
+const CHUNK = 5 * 1024 * 1024;
 const enc = (p: string) => p.split("/").map(encodeURIComponent).join("/");
 
 function graphProvider(c: Creds): Provider {
@@ -101,6 +106,20 @@ function graphProvider(c: Creds): Provider {
     async upload(drive, path, name, data) {
       if (data.byteLength > 4 * 1024 * 1024) throw new SpError(413, "file too large (4 MB maximum)");
       await call(`/drives/${encodeURIComponent(drive)}/root:/${enc(joinPath(path, name))}:/content`, { method: "PUT", body: data, headers: { "content-type": "application/octet-stream" } });
+    },
+    async uploadLarge(drive, path, name, data) {
+      if (data.byteLength <= SIMPLE_LIMIT) return this.upload(drive, path, name, data);
+      const s = (await (await call(`/drives/${encodeURIComponent(drive)}/root:/${enc(joinPath(path, name))}:/createUploadSession`, {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ item: { "@microsoft.graph.conflictBehavior": "replace" } }),
+      })).json()) as { uploadUrl?: string };
+      if (!s.uploadUrl || !s.uploadUrl.startsWith("https://")) throw new SpError(502, "SharePoint did not open an upload session");
+      const total = data.byteLength;
+      for (let at = 0; at < total; at += CHUNK) {
+        const end = Math.min(at + CHUNK, total);
+        // The session URL is already signed: no Authorization header on the chunks.
+        const res = await fetch(s.uploadUrl, { method: "PUT", headers: { "content-range": `bytes ${at}-${end - 1}/${total}` }, body: data.slice(at, end) });
+        if (!res.ok) throw new SpError(502, `SharePoint upload failed (${res.status})`);
+      }
     },
     async mkdir(drive, path, name) {
       const parent = path ? `/drives/${encodeURIComponent(drive)}/root:/${enc(path)}:/children` : `/drives/${encodeURIComponent(drive)}/root/children`;
@@ -148,6 +167,7 @@ function mockProvider(): Provider {
     },
     async download(d, p) { const f = files.get(key(d, p)); if (!f) throw new SpError(404, "not found"); return { data: f.data, contentType: f.type }; },
     async upload(d, p, name, data) { if (data.byteLength > 4 * 1024 * 1024) throw new SpError(413, "file too large (4 MB maximum)"); files.set(key(d, joinPath(p, name)), { data, type: "application/octet-stream" }); },
+    async uploadLarge(d, p, name, data) { files.set(key(d, joinPath(p, name)), { data, type: "application/octet-stream" }); },
     async mkdir(d, p, name) { const k = key(d, joinPath(p, name)); if (folders.has(k)) throw new SpError(409, "already exists"); folders.add(k); },
     async remove(d, p) {
       if (!p) throw new SpError(400, "cannot delete a library");

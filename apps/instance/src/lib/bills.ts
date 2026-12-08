@@ -241,7 +241,7 @@ export async function inTx<T>(pool: pg.Pool, fn: (db: pg.PoolClient) => Promise<
   } finally { db.release(); }
 }
 
-/** TODO (later agent): push the files and the approval sheet to SharePoint. For now it only marks the bill as waiting. */
+/** Marks the bill as waiting for SharePoint; the push (lib/billSharePoint.ts) runs right after the transaction commits, then every 15 minutes for failures. */
 export async function enqueueSharePoint(db: pg.Pool | pg.PoolClient, billId: string): Promise<void> {
   await db.query("update bills set sp_status = 'pending', sp_attempts = 0, sp_error = null, updated_at = now() where id = $1", [billId]);
 }
