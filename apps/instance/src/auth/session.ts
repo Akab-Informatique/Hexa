@@ -5,6 +5,7 @@ import { config } from "../config.ts";
 import { pool } from "../db.ts";
 import { randomToken, sha256 } from "./crypto.ts";
 import { rightsOf } from "./access.ts";
+import { isCrossSiteWrite } from "./hardening.ts";
 
 const COOKIE = "hexa_session";
 const ABSOLUTE_MS = 12 * 3_600_000;
@@ -88,11 +89,7 @@ export const requirePermission = (...keys: string[]): MiddlewareHandler<Env> => 
 /** Cross-site request guard for state-changing calls (cookie auth + SameSite=Lax + origin check). */
 export const sameOriginWrites: MiddlewareHandler = async (c, next) => {
   if (!["GET", "HEAD", "OPTIONS"].includes(c.req.method)) {
-    const origin = c.req.header("origin");
-    const host = c.req.header("x-forwarded-host") ?? c.req.header("host");
-    if (origin && host && new URL(origin).host !== host && !config.devOrigins.includes(new URL(origin).origin)) {
-      return c.json({ error: "cross-origin request refused" }, 403);
-    }
+    if (isCrossSiteWrite((n) => c.req.header(n))) return c.json({ error: "cross-origin request refused" }, 403);
     // File uploads are raw bytes; the custom header cannot be sent cross-site without a CORS preflight, so it is as safe as JSON.
     const upload = c.req.header("x-hexa-upload") === "1" && (c.req.header("content-type") ?? "").startsWith("application/octet-stream");
     // A request carries a body only with a positive Content-Length or a Transfer-Encoding (RFC 9112). A body-less DELETE

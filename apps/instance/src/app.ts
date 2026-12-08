@@ -11,6 +11,7 @@ import { getSetting, pool } from "./db.ts";
 import { licenseGate } from "./licenseGate.ts";
 import { clientIp, loadAuth, requirePermission, requireReady, sameOriginWrites, type Env } from "./auth/session.ts";
 import { audit } from "./auth/access.ts";
+import { rateLimit, requestSizeLimit, securityHeaders } from "./auth/hardening.ts";
 import { authRoutes } from "./routes/auth.ts";
 import { adminRoutes } from "./routes/admin.ts";
 import { clientRoutes } from "./routes/clients.ts";
@@ -67,9 +68,19 @@ export function buildApp(): Hono<Env> {
   // secrets or one-time material (sign-in/2FA setup, integration credentials, OAuth flows) are never compressed.
   const NO_COMPRESS = /^\/api\/(auth|admin\/integrations|microsoft|accounting\/quickbooks|update)(\/|$)/;
   const gzip = compress();
+  app.use("*", securityHeaders);
   app.use("/api/*", (c, next) => (NO_COMPRESS.test(c.req.path) ? next() : gzip(c, next)));
+  app.use("/api/*", requestSizeLimit);
   app.use("/api/*", sameOriginWrites);
   app.use("/api/*", loadAuth);
+  // Public and expensive routes get their own ceilings (per user, or per address before sign-in).
+  app.use("/api/config", rateLimit("public", 300));
+  app.use("/api/branding/*", rateLimit("public", 300));
+  app.use("/api/version", rateLimit("public", 300));
+  app.use("/api/*", async (c, next) => (c.req.method === "GET" && /\/pdf$|\/preview-pdf$/.test(c.req.path) ? rateLimit("pdf", 40)(c, next) : next()));
+  app.post("/api/accounting/invoices/preview-pdf", rateLimit("pdf", 40));
+  app.use("/api/admin/branding/*", async (c, next) => (c.req.method !== "GET" && /(from-site|-from-url)$/.test(c.req.path) ? rateLimit("import", 10)(c, next) : next()));
+  app.use("/api/*", async (c, next) => (c.req.method === "POST" && /\/(email|statement\/email|mailjet\/test)$/.test(c.req.path) ? rateLimit("mail", 30)(c, next) : next()));
   app.use("/api/*", licenseGate); // a suspended or expired license stops the portal (sign-in included), except what shows why
 
   // Public: Docker healthcheck, the updater, and the login screen (needs branding before sign-in).
@@ -151,6 +162,7 @@ export function buildApp(): Hono<Env> {
 
   // Module routes require a signed-in user and a usable license.
   app.use("/api/modules/*", requireReady, async (c, next) => {
+    if (c.get("auth")!.user.kind !== "staff") return c.json({ error: "forbidden" }, 403); // client portal users never reach modules
     const s = license.status();
     if (!s.usable) return c.json({ error: "license", reason: s.reason }, 402);
     await next();
