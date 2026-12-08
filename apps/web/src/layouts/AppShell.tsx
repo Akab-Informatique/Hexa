@@ -122,7 +122,7 @@ export default function AppShell() {
         </div>
       )}
       <main className="relative z-10 min-w-0 flex-1 overflow-auto">
-        <div className="sticky top-0 z-20 flex items-center gap-3 p-3 lg:hidden">
+        <div className="sticky top-0 z-20 flex items-center gap-3 p-3 lg:hidden backdrop-blur-md" style={{ background: "rgb(0 0 0 / .55)" }}>
           <button className="btn !p-2" onClick={() => setDrawer((d) => !d)} aria-label="Menu">{drawer ? <X size={18} /> : <Menu size={18} />}</button>
           <BrandMark name={brand.appName} logoUrl={brand.logoUrl} size={28} />
           <span className="flex-1 font-semibold">{brand.appName}</span>

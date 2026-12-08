@@ -345,7 +345,7 @@ ok("staff cannot change billing settings", (await call("PATCH", `/api/clients/${
 ok("billing settings saved", (await call("PATCH", `/api/clients/${ccid}`, { termsDays: 15, poRequired: true, autoApproveKinds: ["contract"] })).status === 200 && (await call("GET", `/api/clients/${ccid}`)).body.termsDays === 15);
 const pg = (await call("GET", "/api/clients?page=1&size=5&sort=contracts&dir=desc")).body;
 ok("paged client list with a total", Array.isArray(pg.rows) && pg.total >= 1 && pg.size === 5);
-ok("tab order is shared and complete", (await call("PUT", "/api/clients/tab-order", { order: ["contracts", "info"] })).status === 200 && (await call("GET", "/api/clients/tab-order")).body.order.join() === "contracts,info,contacts,tasks,invoices,billing,tracking");
+ok("tab order is shared and complete", (await call("PUT", "/api/clients/tab-order", { order: ["contracts", "info"] })).status === 200 && (await call("GET", "/api/clients/tab-order")).body.order.join() === "contracts,info,contacts,tasks,invoices,billing,tracking,bills");
 await call("PUT", "/api/clients/tab-order", { order: null });
 const svcName = `SMOKE Tenue de livres ${Date.now()}`;
 const svc = await post("/api/services", { name: svcName, type: "recurring", period: "monthly", priceCents: 10000, costCents: 4000 });

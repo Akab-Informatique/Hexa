@@ -60,7 +60,7 @@ export default function ClientDetail() {
     tasks: l("Tâches", "Tasks"), invoices: l("Factures", "Invoices"), billing: l("Facturation", "Invoicing"), tracking: l("Suivi fiscal", "Tax follow-up"), bills: l("Factures fournisseurs", "Supplier bills"),
   };
   // "bills" comes last: the saved order comes from the server, which does not know this tab.
-  const ordered = [...(order.data?.order ?? (["info", "contacts", "contracts", "tasks", "invoices", "billing", "tracking"] as Tab[])), "bills" as Tab].filter((k, i, a) => a.indexOf(k) === i && allowed[k]);
+  const ordered = [...(order.data?.order ?? (["info", "contacts", "contracts", "tasks", "invoices", "billing", "tracking", "bills"] as Tab[]))].filter((k, i, a) => a.indexOf(k) === i && allowed[k]);
   // The first tab of the shared order is the one a client page opens on.
   const active = (tab && ordered.includes(tab) ? tab : ordered[0] ?? "info") as Tab;
 

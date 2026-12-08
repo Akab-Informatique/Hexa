@@ -24,7 +24,7 @@ export default function ClientBills() {
   const todo = approver && tab === "todo";
   const qs = new URLSearchParams();
   if (q.trim()) qs.set("q", q.trim());
-  if (todo) { qs.set("status", "submitted"); qs.set("order", "asc"); } else if (status) qs.set("status", status);
+  if (todo) { qs.set("status", "submitted,awaiting_second"); qs.set("order", "asc"); } else if (status) qs.set("status", status);
   if (from) qs.set("from", from);
   if (to) qs.set("to", to);
   const list = useQuery({ queryKey: ["portal-bills", qs.toString()], queryFn: () => api<Row[]>(`/api/portal/bills?${qs}`), retry: false });

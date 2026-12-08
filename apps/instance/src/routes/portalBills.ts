@@ -109,10 +109,10 @@ portalBillRoutes.get("/", ANY, async (c) => {
        from bills b left join users u on u.id = b.created_by
       where b.client_id = $1 and (b.status <> 'draft' or b.created_by = $2)
         and ($3 = '' or b.vendor ilike '%' || $3 || '%' or b.number ilike '%' || $3 || '%' or b.title ilike '%' || $3 || '%')
-        and ($4 = '' or b.status = $4)
+        and ($4 = '' or b.status = any(string_to_array($4, ',')))
         and ($5::date is null or b.bill_date >= $5::date) and ($6::date is null or b.bill_date <= $6::date)
       order by case when $7 then coalesce(b.submitted_at, b.created_at) end asc, coalesce(b.submitted_at, b.created_at) desc limit 500`,
-    [clientOf(c), auth(c).user.id, q, (BILL_STATUSES as string[]).includes(status) ? status : "", validDate(from), validDate(to), asc]);
+    [clientOf(c), auth(c).user.id, q, status.split(",").filter((s) => (BILL_STATUSES as string[]).includes(s)).join(","), validDate(from), validDate(to), asc]);
   return c.json(camelRows(r).map((x) => billJson(x as Record<string, unknown>)));
 });
 
