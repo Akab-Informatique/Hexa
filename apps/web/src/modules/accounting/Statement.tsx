@@ -7,6 +7,7 @@ import { fmtDate, money, useL, useLocale } from "../../lib/l";
 import { Empty, errMsg, Stat } from "../../components/kit";
 import { codeText } from "../../admin/IntegrationPanels";
 import { Modal } from "../../components/ui";
+import { useAuth } from "../../lib/auth";
 
 interface Statement {
   client: { name: string; address: string; city: string; province: string; postalCode: string; billingEmail: string; email: string }; today: string;
@@ -18,6 +19,7 @@ interface Statement {
 export function StatementDialog({ clientId, onClose }: { clientId: string; onClose: () => void }) {
   const l = useL();
   const loc = useLocale();
+  const { can } = useAuth();
   const q = useQuery({ queryKey: ["statement", clientId], queryFn: () => api<Statement>(`/api/accounting/clients/${clientId}/statement`) });
   const s = q.data;
   const [msg, setMsg] = useState<{ ok: boolean; text: string; contacts?: boolean } | null>(null);
@@ -44,7 +46,7 @@ export function StatementDialog({ clientId, onClose }: { clientId: string; onClo
           {(s.credits ?? 0) > 0 && <p className="mt-3 text-right text-sm text-muted">{l("Crédits non appliqués", "Unapplied credits")} : -{money(s.credits, loc)}</p>}
         </div>)}
       {msg && <p role="status" className="mt-3 text-sm" style={{ color: msg.ok ? "var(--ok)" : "var(--danger)" }}>{msg.text}{msg.contacts && <> · <Link className="underline" to={`/clients/${clientId}?tab=contacts`}>{l("Ajouter une personne ressource", "Add a contact")}</Link></>}</p>}
-      <div className="mt-4 flex justify-end gap-2"><button className="btn" onClick={() => void email()}><Send size={14} />{l("Envoyer par courriel", "Email it")}</button><button className="btn" onClick={() => window.print()}>{l("Imprimer / PDF", "Print / PDF")}</button><button className="btn" onClick={onClose}>{l("Fermer", "Close")}</button></div>
+      <div className="mt-4 flex justify-end gap-2">{can("accounting.invoices.manage") && <button className="btn" onClick={() => void email()}><Send size={14} />{l("Envoyer par courriel", "Email it")}</button>}<button className="btn" onClick={() => window.print()}>{l("Imprimer / PDF", "Print / PDF")}</button><button className="btn" onClick={onClose}>{l("Fermer", "Close")}</button></div>
     </Modal>
   );
 }
