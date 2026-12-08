@@ -10,7 +10,7 @@ export const APP_CSP = [
   "default-src 'self'",
   "script-src 'self'",
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob:",
+  "img-src 'self' data: blob: https:", // a firm's branding logo/favicon may be an https URL on its own site; images can't run code
   "font-src 'self' data:",
   "connect-src 'self'",
   "frame-src 'self' blob:",
