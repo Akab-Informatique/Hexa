@@ -200,7 +200,7 @@ expenseRoutes.post("/reports/:id/items", requirePermission("mytools.expenses.use
   await assertOpen(c, rep);
   const d = await body(c, ItemInput);
   if (d.spentOn < rep.period_start || d.spentOn > rep.period_end) throw new Fail(400, "expense_out_of_period");
-  if (d.receipt && !ALLOWED_RECEIPT.test(d.receipt.type)) throw new Fail(400, "receipt_type");
+  if (d.receipt && !(ALLOWED_RECEIPT.test(d.receipt.type) && receiptBytesMatch(d.receipt.type, d.receipt.data))) throw new Fail(400, "receipt_type");
   const p = await priced(d);
   if (d.billable && !d.clientId) throw new Fail(400, "client_required");
   const r = await pool.query(
@@ -229,7 +229,7 @@ expenseRoutes.patch("/items/:id", requirePermission("mytools.expenses.use"), asy
     "update expense_items set spent_on=$2, description=$3, amount_cents=$4, km=$5, from_place=$6, to_place=$7, client_id=$8, billable=$9, status='draft', reject_reason='' where id=$1",
     [cur.id, merged.spentOn, p.description, p.amount_cents, p.km, p.from_place, p.to_place, merged.clientId ?? null, Boolean(merged.billable)]);
   if (d.receipt !== undefined) {
-    if (d.receipt && !ALLOWED_RECEIPT.test(d.receipt.type)) throw new Fail(400, "receipt_type");
+    if (d.receipt && !(ALLOWED_RECEIPT.test(d.receipt.type) && receiptBytesMatch(d.receipt.type, d.receipt.data))) throw new Fail(400, "receipt_type");
     await pool.query("update expense_items set receipt_name=$2, receipt_type=$3, receipt_b64=$4 where id=$1", [cur.id, d.receipt?.name ?? null, d.receipt?.type ?? null, d.receipt?.data ?? null]);
   }
   return c.json({ ok: true });
@@ -246,6 +246,17 @@ expenseRoutes.delete("/items/:id", async (c) => {
   await pool.query("delete from expense_items where id = $1", [cur.id]);
   return c.json({ ok: true });
 });
+
+/** The first bytes must really be what the receipt says it is (a picture or a PDF). */
+export function receiptBytesMatch(type: string, b64: string): boolean {
+  const b = Buffer.from(b64.slice(0, 32), "base64");
+  if (type === "application/pdf") return b.subarray(0, 4).toString("latin1") === "%PDF";
+  if (type === "image/png") return b.subarray(0, 4).toString("hex") === "89504e47";
+  if (type === "image/jpeg") return b.subarray(0, 3).toString("hex") === "ffd8ff";
+  if (type === "image/gif") return b.subarray(0, 3).toString("latin1") === "GIF";
+  if (type === "image/webp") return b.subarray(0, 4).toString("latin1") === "RIFF" && b.subarray(8, 12).toString("latin1") === "WEBP";
+  return false;
+}
 
 expenseRoutes.get("/items/:id/receipt", async (c) => {
   const r = (await pool.query("select i.receipt_name, i.receipt_type, i.receipt_b64, i.user_id from expense_items i where i.id::text = $1", [c.req.param("id")])).rows[0];

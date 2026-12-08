@@ -358,6 +358,9 @@ adminRoutes.put("/branding/logo", BRAND, async (c) => {
   const data = Buffer.from(await c.req.arrayBuffer());
   if (!data.length) return c.json({ error: "empty file" }, 400);
   if (data.length > LOGO_MAX) return c.json({ error: "logo too large (400 KB maximum)" }, 413);
+  // The real bytes decide, never the declared type; an SVG may not carry script or active content.
+  if (sniffImage(data) !== type) return c.json({ error: "logo must be a PNG, JPG, WebP or SVG image" }, 400);
+  if (type === "image/svg+xml" && /<script|<foreignobject|<iframe|<embed|\son[a-z]+\s*=|javascript:/i.test(data.toString("utf8"))) return c.json({ error: "svg_active_content" }, 400);
   await storeLogo(c.get("auth")!.user.id, type, data, clientIp(c));
   return c.json({ ok: true });
 });

@@ -156,6 +156,8 @@ export function buildApp(): Hono<Env> {
 
   app.onError((err, c) => {
     if (err instanceof ZodError) return c.json({ error: err.issues.map((i) => i.path.join(".") + ": " + i.message).join("; ") }, 400);
+    // A malformed id in the address (not a uuid, not a number) is a missing record, not a server fault.
+    if ((err as { code?: string }).code === "22P02") return c.json({ error: "not found" }, 404);
     console.error(err);
     return c.json({ error: "internal error" }, 500);
   });

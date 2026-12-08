@@ -183,6 +183,8 @@ const logoUrl = (await cfgBrand()).logoUrl;
 const logoRes = await fetch(BASE + (logoUrl ?? "/nope"));
 ok("branding: the logo is served publicly with the right type", /^\/api\/branding\/logo/.test(logoUrl ?? "") && logoRes.status === 200 && logoRes.headers.get("content-type") === "image/png" && (await logoRes.arrayBuffer()).byteLength === pngBytes.length);
 ok("branding: only images are accepted", (await putLogo(Buffer.from("<html>"), "text/html")).status === 400);
+ok("branding: the real bytes decide (html sent as png is refused)", (await putLogo(Buffer.from("<html><script>1</script></html>"), "image/png")).status === 400);
+ok("branding: an svg with script is refused", (await putLogo(Buffer.from("<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>"), "image/svg+xml")).status === 400);
 ok("branding: a huge file is refused", (await putLogo(Buffer.alloc(500 * 1024, 1), "image/png")).status === 413);
 ok("branding: it needs the branding right", (await call("PUT", "/api/admin/branding", { appName: "hack" }, uc)).status === 403 && (await putLogo(pngBytes, "image/png", uc)).status === 403);
 await call("DELETE", "/api/admin/branding/logo");
