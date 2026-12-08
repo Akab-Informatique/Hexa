@@ -234,3 +234,12 @@ For development there is a local mock of all three (`scripts/mock-services.mjs`,
 | Test email says the keys were refused | Mailjet API key or secret key wrong, or the sender address is not validated in Mailjet |
 | Update fails and rolls back | Read the updater log: `docker compose logs updater`; the previous version keeps running |
 | CI cannot register the release | Console not reachable at `CONSOLE_URL`, or `RELEASE_TOKEN` differs; register it by hand (1.6) |
+
+## 6. Security checklist (after each install)
+
+- **HTTPS only.** In Nginx Proxy Manager tick "Force SSL", "HTTP/2" and "HSTS Enabled" on every proxy host (the app also sends HSTS when the proxy says the request was https). Never publish the app port itself: keep `BIND_ADDR=127.0.0.1` (or firewall the port to the proxy IP). The app trusts the proxy's `X-Real-IP` for rate limits and the audit log, so a directly reachable port would let anyone forge it.
+- **The proxy must set** `Host`, `X-Real-IP $remote_addr` and `X-Forwarded-Proto` (NPM and the bundle's nginx file do). The app answers with its own security headers (CSP, frame, referrer, nosniff); do not strip them.
+- **Secrets**: `APP_SECRET` (32+ random characters, never changed after first start, kept in a safe backup: it opens the 2FA and integration secrets), `UPDATER_TOKEN`, `INSTANCE_ADMIN_TOKEN`, `LICENSE_KEY`. Console: `ADMIN_PASSWORD` 12+ characters, `CONSOLE_SECRET` 32+ characters, `RELEASE_TOKEN` different from both.
+- **Two-step sign-in** is required in production (`REQUIRE_MFA` defaults to true). Lost phone: an administrator calls `POST /api/admin/users/:id/reset-mfa` (audited); the person enrols again at next sign-in.
+- **Never set** `DEV_ORIGINS`, `*_MOCK`, `DEV_*` or `MS_LOGIN_URL` / `GRAPH_URL` / `INTUIT_*` / `QBO_API_URL` / `MAILJET_URL` on a real server (they are ignored in production, but keep `.env` clean).
+- **Backups** (`backups` volume) hold personal data: copy them off the server, encrypted.
