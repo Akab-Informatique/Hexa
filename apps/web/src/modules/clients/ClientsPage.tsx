@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Plus, Search } from "lucide-react";
+import { useDebounced } from "../../lib/useDebounced";
 import { api } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { useL, useLocale } from "../../lib/l";
@@ -109,7 +110,8 @@ export default function ClientsPage() {
   const [page, setPage] = useState(1);
   const [size, setSize] = useState(25);
   const classes = useQuery({ queryKey: ["client-classes"], queryFn: () => api<ClientClass[]>("/api/clients/classes") });
-  const list = useQuery({ queryKey: ["clients", q, status, cls, type, ref, sort, dir, page, size], queryFn: () => api<{ rows: ClientRow[]; total: number }>(`/api/clients?page=${page}&size=${size}&sort=${sort}&dir=${dir}&q=${encodeURIComponent(q)}${status ? `&status=${status}` : ""}${cls ? `&class=${cls}` : ""}${type ? `&type=${type}` : ""}${ref ? `&referral=${ref}` : ""}`) });
+  const dq = useDebounced(q);
+  const list = useQuery({ queryKey: ["clients", dq, status, cls, type, ref, sort, dir, page, size], queryFn: () => api<{ rows: ClientRow[]; total: number }>(`/api/clients?page=${page}&size=${size}&sort=${sort}&dir=${dir}&q=${encodeURIComponent(dq)}${status ? `&status=${status}` : ""}${cls ? `&class=${cls}` : ""}${type ? `&type=${type}` : ""}${ref ? `&referral=${ref}` : ""}`) });
   const flat = list.data?.rows ?? [];
   // "Group related clients": children sit indented under their parent when both are on the page.
   const rows = (() => {

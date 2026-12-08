@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { pool, getSetting } from "../db.ts";
+import { pool, getSetting, invalidateSetting } from "../db.ts";
 import { DEFAULT_HOURLY_RATE, DEFAULT_RATE_KEY, repriceTimeItems, validRate } from "../lib/hourlyRate.ts";
 import { audit } from "../auth/access.ts";
 import { requirePermission, type Env } from "../auth/session.ts";
@@ -87,6 +87,7 @@ timeAdminRoutes.put("/hourly-rate", async (c) => {
     // Pending time items priced from the default (clients without their own rate) follow it.
     repriced = await repriceTimeItems(db, null);
     await db.query("commit");
+    invalidateSetting(DEFAULT_RATE_KEY);
   } catch (e) { await db.query("rollback"); throw e; } finally { db.release(); }
   await audit("billing.default_hourly_rate", { userId: auth(c).user.id, target: DEFAULT_RATE_KEY, detail: { rate: d.rate, repriced } });
   return c.json({ ok: true, rate: d.rate, repriced });

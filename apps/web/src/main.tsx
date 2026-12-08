@@ -6,7 +6,7 @@ import "./i18n";
 import "./index.css";
 import App from "./App";
 
-const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } });
+const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false, staleTime: 10_000 } } });
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

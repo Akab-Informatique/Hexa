@@ -12,8 +12,13 @@ export function useLocale() {
   return i18n.language === "en" ? "en-CA" : "fr-CA";
 }
 
-export const money = (n: number | null | undefined, locale = "fr-CA") =>
-  new Intl.NumberFormat(locale, { style: "currency", currency: "CAD" }).format(n ?? 0);
+// Building an Intl formatter is far costlier than using it: one per locale, reused by every table cell.
+const moneyFormats = new Map<string, Intl.NumberFormat>();
+export const money = (n: number | null | undefined, locale = "fr-CA") => {
+  let f = moneyFormats.get(locale);
+  if (!f) moneyFormats.set(locale, (f = new Intl.NumberFormat(locale, { style: "currency", currency: "CAD" })));
+  return f.format(n ?? 0);
+};
 
 /** Dates travel as YYYY-MM-DD; format without any timezone shift. */
 export const fmtDate = (s: string | null | undefined, locale = "fr-CA") =>
