@@ -77,8 +77,8 @@ export function buildApp(): Hono<Env> {
   app.use("/api/config", rateLimit("public", 300));
   app.use("/api/branding/*", rateLimit("public", 300));
   app.use("/api/version", rateLimit("public", 300));
-  app.use("/api/*", async (c, next) => (c.req.method === "GET" && /\/pdf$|\/preview-pdf$/.test(c.req.path) ? rateLimit("pdf", 40)(c, next) : next()));
-  app.post("/api/accounting/invoices/preview-pdf", rateLimit("pdf", 40));
+  app.use("/api/*", async (c, next) => (c.req.method === "GET" && /\/pdf$|\/preview-pdf$/.test(c.req.path) ? rateLimit("pdf", 120)(c, next) : next()));
+  app.post("/api/accounting/invoices/preview-pdf", rateLimit("pdf", 120));
   app.use("/api/admin/branding/*", async (c, next) => (c.req.method !== "GET" && /(from-site|-from-url)$/.test(c.req.path) ? rateLimit("import", 30)(c, next) : next())); // admins only and SSRF-guarded: 30 leaves room for a few tries without allowing a crawl
   app.use("/api/*", async (c, next) => (c.req.method === "POST" && /\/(email|statement\/email|mailjet\/test)$/.test(c.req.path) ? rateLimit("mail", 30)(c, next) : next()));
   app.use("/api/*", licenseGate); // a suspended or expired license stops the portal (sign-in included), except what shows why
