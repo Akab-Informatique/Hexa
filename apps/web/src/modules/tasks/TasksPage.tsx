@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, ChevronDown, CircleDot, Plus, Search, Zap } from "lucide-react";
+import { useDebounced } from "../../lib/useDebounced";
 import { api } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { fmtDate, todayISO, useL, useLocale } from "../../lib/l";
@@ -91,7 +92,8 @@ export default function TasksPage() {
 
   useEffect(() => { const o = params.get("open"); if (o) { setDialog({ id: o }); setParams({}, { replace: true }); } }, [params, setParams]);
 
-  const qs = new URLSearchParams(Object.entries({ ...f, parent: "none" }).filter(([, v]) => v)).toString();
+  const dq = useDebounced(f.q); // one request per pause in typing, not per key
+  const qs = new URLSearchParams(Object.entries({ ...f, q: dq, parent: "none" }).filter(([, v]) => v)).toString();
   const list = useQuery({ queryKey: ["tasks", qs], queryFn: () => api<TaskRow[]>(`/api/tasks?${qs}`) });
   const today = todayISO();
   const toggle = async (t: TaskRow) => {

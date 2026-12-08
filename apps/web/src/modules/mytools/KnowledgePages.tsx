@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp, Pencil, Plus, Search, Trash2 } from "lucide-react";
+import { useDebounced } from "../../lib/useDebounced";
 import { api } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { fmtDate, useL, useLocale } from "../../lib/l";
@@ -18,7 +19,8 @@ export function KbPage() {
   const [q, setQ] = useState("");
   const [view, setView] = useState<string | null>(null);
   const [edit, setEdit] = useState<null | { row?: Article }>(null);
-  const list = useQuery({ queryKey: ["kb", q], queryFn: () => api<Article[]>(`/api/my/kb?q=${encodeURIComponent(q)}`) });
+  const dq = useDebounced(q);
+  const list = useQuery({ queryKey: ["kb", dq], queryFn: () => api<Article[]>(`/api/my/kb?q=${encodeURIComponent(dq)}`) });
   const article = useQuery({ queryKey: ["kb-one", view], queryFn: () => api<Article>(`/api/my/kb/${view}`), enabled: Boolean(view) });
   const editor = can("mytools.kb.edit");
   const fields: FieldDef[] = [

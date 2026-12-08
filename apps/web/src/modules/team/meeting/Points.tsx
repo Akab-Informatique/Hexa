@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Archive, BellOff, GripVertical, MessageSquare, Plus, RotateCcw, Search, Trash2 } from "lucide-react";
+import { useDebounced } from "../../../lib/useDebounced";
 import { api } from "../../../lib/api";
 import { useAuth } from "../../../lib/auth";
 import { addDays, fmtDate, todayISO, useL, useLocale } from "../../../lib/l";
@@ -24,7 +25,8 @@ export function Points() {
   const [snooze, setSnooze] = useState<Point | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
   const [error, setError] = useState("");
-  const q = useQuery({ queryKey: ["meeting-points", view, search], queryFn: () => api<{ points: Point[]; later: number }>(`/api/team/meeting/points?view=${view}&q=${encodeURIComponent(search)}`), refetchInterval: 15_000 });
+  const dSearch = useDebounced(search);
+  const q = useQuery({ queryKey: ["meeting-points", view, dSearch], queryFn: () => api<{ points: Point[]; later: number }>(`/api/team/meeting/points?view=${view}&q=${encodeURIComponent(dSearch)}`), refetchInterval: 15_000 });
   const edit = can("team.meeting.edit", "team.meeting.manage");
   const manage = can("team.meeting.manage");
   // Points settled on this screen stay in place, ticked, until the page is left; ticking again puts them back (no jump, no disappearing).
