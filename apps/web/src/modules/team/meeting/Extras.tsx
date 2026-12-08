@@ -20,7 +20,7 @@ export function Brief() {
     <section className="glass p-5">
       <h2 className="mb-1 font-semibold">{l("La semaine à venir", "The week ahead")}</h2>
       <p className="mb-3 text-xs text-muted">{fmtDate(b.from, loc)} → {fmtDate(b.to, loc)}</p>
-      <div className="grid gap-5 md:grid-cols-2">
+      <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
         <ul className="space-y-1.5 text-sm">{b.bullets.map((x, i) => <li key={i} className="flex gap-2"><span className="mt-1.5 h-2 w-2 shrink-0 rounded-full" style={{ background: color(x.tone) }} />{l(x.fr, x.en)}</li>)}</ul>
         <div><h3 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted">{l("Suggestions", "Suggestions")}</h3>{!b.suggestions.length ? <p className="text-sm text-muted">—</p> : <ul className="space-y-1.5 text-sm">{b.suggestions.map((x, i) => <li key={i}>→ {l(x.fr, x.en)}</li>)}</ul>}</div>
       </div>
@@ -46,7 +46,7 @@ export function Gauges() {
   return (
     <section className="glass p-5">
       <h2 className="mb-3 font-semibold">{l("Charge de l'équipe", "Team load")}</h2>
-      <div className="grid gap-4 md:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
         {items.map((it) => {
           const gg = g[it.key], th = g.thresholds[it.key];
           const sel = who[it.key] ?? null;
@@ -97,7 +97,7 @@ export function Projects() {
         {edit && <button className="btn btn-primary" onClick={() => setDlg({})}><Plus size={15} />{l("Dossier", "Engagement")}</button>}</div>
       {error && <p role="alert" className="mb-2 text-sm text-danger">{error}</p>}
       {!q.data?.length ? <Empty>{l("Aucun dossier.", "No engagements.")}</Empty> : (
-        <div className="grid gap-3 md:grid-cols-2">{q.data.map((p) => (
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">{q.data.map((p) => (
           <div key={p.id} className="glass-flat p-3 text-sm">
             <div className="flex items-start justify-between gap-2"><button className="text-left font-medium hover:underline" onClick={() => setOpen(p)}>{p.name}</button>
               {edit && <button className="btn !px-2 !py-0.5 text-xs" onClick={() => void run(() => api(`/api/team/meeting/projects/${p.id}`, { method: "PATCH", body: { status: p.status === "done" ? "open" : "done" } }))}>{p.status === "done" ? l("Rouvrir", "Reopen") : l("Terminé", "Done")}</button>}</div>

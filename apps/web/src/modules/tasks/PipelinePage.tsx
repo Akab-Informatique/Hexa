@@ -317,7 +317,7 @@ function Board({ onOpen }: { onOpen: (id: string) => void }) {
   return (
     <>
       <div className="mb-3 flex justify-end"><Tabs tabs={[{ key: "me", label: l("Mes tâches", "My tasks") }, { key: "all", label: l("Équipe", "Team") }]} value={scope} onChange={setScope} /></div>
-      <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-5">
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-5">
         {COLUMNS.map((s) => {
           const rows = (board.data ?? []).filter((t) => t.status === s);
           return (

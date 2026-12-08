@@ -83,9 +83,9 @@ export default function DashboardsPage() {
       {error && <p role="alert" className="mb-3 text-sm text-danger">{error}</p>}
       {editing && <p className="mb-3 text-xs text-muted">{l("Glissez les cartes pour les réordonner; S / M / L règle la largeur.", "Drag the cards to reorder them; S / M / L sets the width.")}</p>}
 
-      <div className="grid gap-4 md:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
         {widgets.map((w) => (!allowed(w.type) ? null : (
-          <div key={w.id} className={`relative ${editing ? "rounded-2xl outline-dashed outline-1 outline-white/25" : ""}`} style={{ gridColumn: `span ${Math.min(w.size, 3)} / span ${Math.min(w.size, 3)}`, opacity: dragId === w.id ? 0.4 : 1 }}
+          <div key={w.id} className={`relative min-w-0 ${["md:col-span-1", "md:col-span-2", "md:col-span-3"][Math.min(Math.max(w.size, 1), 3) - 1]} ${editing ? "rounded-2xl outline-dashed outline-1 outline-white/25" : ""}`} style={{ opacity: dragId === w.id ? 0.4 : 1 }}
             draggable={editing} onDragStart={() => setDragId(w.id)} onDragEnd={() => setDragId(null)} onDragOver={(e) => editing && e.preventDefault()} onDrop={() => { if (dragId) move(dragId, w.id); setDragId(null); }}>
             {editing && (
               <div className="absolute right-2 top-2 z-10 flex items-center gap-1 rounded-lg bg-black/60 p-1 backdrop-blur">
@@ -99,7 +99,7 @@ export default function DashboardsPage() {
 
       {gallery && (
         <Modal title={l("Ajouter un widget", "Add a widget")} onClose={() => setGallery(false)} wide>
-          <div className="grid gap-3 sm:grid-cols-2">{Object.entries(WIDGETS).filter(([k]) => allowed(k)).map(([k, w]) => (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">{Object.entries(WIDGETS).filter(([k]) => allowed(k)).map(([k, w]) => (
             <button key={k} className="glass-flat p-3 text-left transition hover:brightness-125" onClick={() => add(k)}>
               <div className="font-medium">{l(...w.label)}</div><div className="mt-0.5 text-xs text-muted">{l(...w.desc)}</div><div className="mt-2 text-[11px] text-muted">{l("Largeur par défaut", "Default width")}: {SIZES.find((s) => s.n === w.size)?.label}</div>
             </button>))}</div>

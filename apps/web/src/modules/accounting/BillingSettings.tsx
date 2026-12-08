@@ -59,7 +59,7 @@ export function BillingSettings({ onClose }: { onClose: () => void }) {
     <Modal title={l("Paramètres de facturation", "Billing settings")} onClose={onClose} wide>
       {!v ? null : (
         <>
-          <div className="grid gap-x-4 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-x-4 sm:grid-cols-3">
             {field("gst", "TPS / GST (%)", "number", "0.001")}{field("qst", "TVQ / QST (%)", "number", "0.001")}{field("paymentTermsDays", l("Délai de paiement (jours)", "Payment terms (days)"), "number")}
             {field("invoicePrefix", l("Préfixe des factures", "Invoice prefix"))}{field("creditPrefix", l("Préfixe des notes de crédit", "Credit note prefix"))}<div />
             {field("invoiceDigits", l("Chiffres du numéro (0 = sans zéros)", "Number digits (0 = no padding)"), "number")}

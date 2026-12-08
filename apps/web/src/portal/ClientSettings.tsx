@@ -26,7 +26,7 @@ export default function ClientSettings() {
   return (
     <>
       <PageHeader title={l("Mon compte", "My account")} />
-      <div className="grid gap-4 md:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <section className="glass p-5">
           <h2 className="mb-3 font-semibold">{l("Mes informations", "My details")}</h2>
           <dl className="space-y-2 text-sm"><div><dt className="text-xs text-muted">{l("Nom", "Name")}</dt><dd>{me.user?.name}</dd></div><div><dt className="text-xs text-muted">{l("Courriel", "Email")}</dt><dd>{me.user?.email}</dd></div></dl>

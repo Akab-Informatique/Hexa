@@ -61,7 +61,7 @@ export function EmailTemplatesDialog({ onClose, initialKey }: { onClose: () => v
         <div role="tablist" className="flex gap-1">{(["fr", "en"] as const).map((x) => <button key={x} role="tab" aria-selected={lang === x} className={`btn ${lang === x ? "btn-primary" : ""}`} onClick={() => setLang(x)}>{x === "fr" ? "Français" : "English"}{loc && detail.data?.locales[x].edited ? " *" : ""}</button>)}</div>
       </div>
       {text && (
-        <div className="grid gap-4 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <div>
             <label className="mb-3 block"><span className="label">{l("Objet", "Subject")}</span><input className="input" maxLength={200} value={text.subject} onChange={(e) => setText({ ...text, subject: e.target.value })} /></label>
             <label className="mb-2 block"><span className="label">{l("Message", "Message")}</span><textarea ref={bodyRef} className="input font-mono text-sm" rows={14} maxLength={10000} value={text.body} onChange={(e) => setText({ ...text, body: e.target.value })} /></label>

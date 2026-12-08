@@ -40,7 +40,7 @@ export default function GroupsPage() {
   return (
     <>
       <PageHeader title={t("admin.groups")} actions={manage && <button className="btn btn-primary" onClick={() => setCreating(true)}><Plus size={16} />{t("admin.newGroup")}</button>} />
-      <div className="grid gap-4 lg:grid-cols-[260px_1fr]">
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[260px_1fr]">
         <div className="glass space-y-1 p-2 self-start">
           {groups.data?.map((g) => (
             <button key={g.id} onClick={() => setSelected(g.id)} className={`nav-item w-full ${current?.id === g.id ? "active" : ""}`}>

@@ -26,7 +26,7 @@ export function FormFields({ fields, values, onChange }: { fields: FieldDef[]; v
   const clients = useClients();
   const set = (name: string, v: unknown) => onChange({ ...values, [name]: v });
   return (
-    <div className="grid gap-x-4 sm:grid-cols-2">
+    <div className="grid grid-cols-1 gap-x-4 sm:grid-cols-2">
       {fields.map((f) => {
         if (f.showIf && !f.showIf(values)) return null;
         const v = values[f.name];

@@ -106,7 +106,7 @@ function PayRow({ e, period, open, toggle }: { e: Emp; period: Payroll["period"]
       </tr>
       {open && (
         <tr><td colSpan={8}>
-          <div className="grid gap-4 p-2 md:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 p-2 md:grid-cols-3">
             <div>
               <h3 className="mb-1 text-xs font-semibold text-muted">{l("Par jour", "By day")}</h3>
               {dates.map((d) => { const r = byDate.get(d); return (

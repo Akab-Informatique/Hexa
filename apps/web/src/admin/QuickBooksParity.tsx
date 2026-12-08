@@ -48,7 +48,7 @@ export function QuickBooksParity({ s, run }: { s: QbParityStatus; run: (fn: () =
             <button className="btn" onClick={() => void run(async () => { const r = await api<{ count: number }>("/api/accounting/quickbooks/items/sync", { body: {} }); await items.refetch(); return l(`${r.count} article(s) lu(s) dans QuickBooks.`, `${r.count} item(s) read from QuickBooks.`); })}><RefreshCw size={14} />{l("Synchroniser les articles", "Sync items")}</button>
             <span className="text-xs text-muted">{s.items} {l("article(s) en copie", "item(s) cached")}</span>
           </div>
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <label className="text-xs">{l("Article par défaut (heures et lignes sans service)", "Default item (time and unmapped lines)")}
               <Pick value={s.defaultItemId ?? ""} empty={l("« Services » (créé automatiquement)", "\"Services\" (made automatically)")} onChange={(v) => void save({ defaultItemId: v })} /></label>
             <label className="text-xs">{l("Code de taxe TPS/TVQ", "GST/QST tax code")}

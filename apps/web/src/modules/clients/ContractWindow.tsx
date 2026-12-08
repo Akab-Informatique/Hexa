@@ -180,7 +180,7 @@ function Terms({ k, edit, billing, run, onClose }: { k: Detail; edit: boolean; b
   } }));
   return (
     <>
-      <div className="grid gap-x-4 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-x-4 sm:grid-cols-2">
         <label className="mb-4 block sm:col-span-2"><span className="label">{l("Nom", "Name")}</span><input className="input" disabled={dis} value={v.name} onChange={(e) => set({ name: e.target.value })} /></label>
         <label className="mb-4 block"><span className="label">{l("Début", "Start")}</span><input className="input" type="date" disabled={dis} value={v.startsOn} onChange={(e) => set({ startsOn: e.target.value })} /></label>
         <label className="mb-4 block"><span className="label">{l("Fin", "End")}</span><input className="input" type="date" disabled={dis} value={v.endsOn} onChange={(e) => set({ endsOn: e.target.value })} /></label>
