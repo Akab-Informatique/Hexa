@@ -170,6 +170,24 @@ adminRoutes.post("/users/:id/reset-password", requirePermission("admin.users.man
   return c.json({ temporaryPassword: temp });
 });
 
+/** Lost phone: removes the person's second factor so they enrol a new one at next sign-in (when two-step sign-in is required, which it is in production). */
+adminRoutes.post("/users/:id/reset-mfa", requirePermission("admin.users.manage"), async (c) => {
+  const a = c.get("auth")!;
+  const id = c.req.param("id");
+  const target = (await pool.query("select id, kind, is_master from users where id = $1 and kind = 'staff'", [id])).rows[0];
+  if (!target) return c.json({ error: "not found" }, 404);
+  if (id === a.user.id) return c.json({ error: "you cannot reset your own second factor" }, 400);
+  if (target.is_master && !a.user.isMaster) return c.json({ error: "only a master user can change a master user" }, 403);
+  if (!a.user.isMaster) {
+    const above = await rightsAboveActor(a, target);
+    if (above.length) return c.json({ error: "cannot modify a user who holds rights you do not hold", rights: above }, 403);
+  }
+  await pool.query("update users set totp_enabled = false, totp_secret_enc = null, totp_last_step = null, failed_logins = 0, locked_until = null where id = $1", [id]);
+  await pool.query("delete from sessions where user_id = $1", [id]);
+  await audit("user.mfa_reset", { userId: a.user.id, target: id, ip: clientIp(c) });
+  return c.json({ ok: true });
+});
+
 const RESET_HOURS = 72;
 
 /** Emails the person a one-time link to choose a new password; when no email can leave, the link is returned to hand over. */

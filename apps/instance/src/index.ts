@@ -83,6 +83,14 @@ async function main() {
   // Contract and fixed-fee charges that have come due become to-bill lines (pending approval), once each: checked hourly.
   setInterval(() => void refreshContractBilling().catch((err) => console.error("[contract-billing]", err)), 60 * 60_000).unref();
 
+  // Expired sessions and one-time links are removed (they were only ever ignored): hourly, and at start.
+  const purge = () => void Promise.all([
+    pool.query("delete from sessions where expires_at < now() or last_seen_at < now() - interval '1 day'"),
+    pool.query("delete from password_tokens where expires_at < now() - interval '7 days' or used_at < now() - interval '7 days'"),
+  ]).catch((err) => console.error("[purge]", err));
+  purge();
+  setInterval(purge, 60 * 60_000).unref();
+
   setInterval(() => void quickbooksTick().catch((err) => console.error("[quickbooks]", err)), 15 * 60_000).unref();
 
   const shutdown = () => {
