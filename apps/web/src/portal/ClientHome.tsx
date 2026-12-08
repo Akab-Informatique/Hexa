@@ -4,7 +4,7 @@ import { Pin } from "lucide-react";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { fmtDate, money, useL, useLocale } from "../lib/l";
-import { Empty, Stat } from "../components/kit";
+import { Stat } from "../components/kit";
 import { PageHeader } from "../components/ui";
 
 interface Me { client: { name: string }; balance: number; overdueCount: number }
