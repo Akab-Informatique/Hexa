@@ -74,10 +74,9 @@ export default function AppShell() {
               {expanded && (
                 <div className="ml-4 mt-1 space-y-0.5 border-l border-white/10 pl-2">
                   {m.items.map((i) => (
-                    <NavLink key={i.path} to={i.path} end className={({ isActive }) => `nav-item ${isActive ? "active" : ""} ${i.upcoming ? "upcoming" : ""}`}>
+                    <NavLink key={i.path} to={i.path} end className={({ isActive }) => `nav-item ${isActive ? "active" : ""}`}>
                       <i.icon size={15} />
                       <span className="flex-1">{t(i.labelKey)}</span>
-                      {i.upcoming && <span className="text-[10px] uppercase tracking-wide text-muted">{t("common.soon")}</span>}
                     </NavLink>
                   ))}
                 </div>

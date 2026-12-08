@@ -21,7 +21,7 @@ export default function AccessGrid({ catalog, inherited, overrides, onChange, di
   const l = useL();
   const [adv, setAdv] = useState(false);
   const inh = new Set(inherited);
-  const rows = (s: (typeof NAV_ALL)[number]) => s.items.filter((i) => !i.upcoming).map((i) => {
+  const rows = (s: (typeof NAV_ALL)[number]) => s.items.map((i) => {
     const r = itemRights(i), st = rowState(i, inh, overrides);
     const accessLocked = !!disabled || st.accessViaGroup || (!st.access && !canGrant(r.grant));
     const modifyLocked = !!disabled || st.modifyViaGroup || !r.modify.every(canGrant) || (!st.access && !canGrant(r.grant));

@@ -6,8 +6,6 @@ export interface NavItem {
   icon: LucideIcon;
   /** Right needed to see the page (any one of these). */
   permission: string | string[];
-  /** Planned but not built yet: shown greyed out and routed to the "coming soon" page. */
-  upcoming?: boolean;
 }
 /** A sidebar section (collapsible) grouping related pages, as in the reference portal. */
 export interface NavSection { key: string; labelKey: string; icon: LucideIcon; items: NavItem[] }
