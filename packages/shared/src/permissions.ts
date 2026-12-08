@@ -104,6 +104,8 @@ export const MODULES: ModuleDef[] = [
       p("accounting.approvals.manage", "Approuver le travail à facturer", "Approve work to bill"),
       p("accounting.vendors.view", "Voir les fournisseurs", "View vendors"),
       p("accounting.vendors.manage", "Gérer les fournisseurs et paiements", "Manage vendors and payments"),
+      p("accounting.clientbills.view", "Voir les factures reçues des clients", "View bills received from clients"),
+      p("accounting.clientbills.manage", "Traiter les factures des clients et gérer leurs centres et postes", "Process client bills and manage their centres and accounts"),
     ],
   },
   {

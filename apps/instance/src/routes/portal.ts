@@ -124,7 +124,7 @@ portalAdminRoutes.get("/:id/portal", PORTAL_VIEW, async (c) => {
   const id = c.req.param("id");
   if (!isUuid(id)) throw new Fail(404, "not_found");
   const r = await pool.query(
-    `select k.id, k.name, k.email, k.title, k.user_id, u.active, u.last_login_at, u.must_change_password
+    `select k.id, k.name, k.email, k.title, k.user_id, u.bill_role, u.active, u.last_login_at, u.must_change_password
        from client_contacts k left join users u on u.id = k.user_id where k.client_id = $1 order by k.is_primary desc, lower(k.name)`, [id]);
   const rules = await pool.query(
     "select id, drive_id, drive_name, path, level from doc_access where principal_type = 'client' and principal_id = $1 order by drive_name, lower(path)", [id]);

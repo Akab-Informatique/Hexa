@@ -7,7 +7,7 @@ import { pool } from "../db.ts";
 import { audit } from "../auth/access.ts";
 import { hashPassword, MAX_PASSWORD, MIN_PASSWORD, needsRehash, seal, sha256, unseal, verifyPassword } from "../auth/crypto.ts";
 import { hit } from "../auth/hardening.ts";
-import { clientIp, createSession, destroySession, requireStage, type AuthCtx, type Env } from "../auth/session.ts";
+import { clientIp, createSession, destroySession, mustHaveMfa, requireStage, type AuthCtx, type Env } from "../auth/session.ts";
 import * as license from "../license.ts";
 
 const MAX_FAILS = 5;
@@ -63,7 +63,7 @@ export const authRoutes = new Hono<Env>();
 authRoutes.get("/me", (c) => {
   const a = c.get("auth");
   if (!a) return c.json({ stage: "anonymous" });
-  return c.json({ stage: a.stage, user: toPublicUser(a), rights: a.rights, mfaRequired: config.requireMfa });
+  return c.json({ stage: a.stage, user: toPublicUser(a), rights: a.rights, mfaRequired: mustHaveMfa(a.user) });
 });
 
 authRoutes.post("/login", async (c) => {
@@ -91,7 +91,7 @@ authRoutes.post("/login", async (c) => {
   if (needsRehash(u.password_hash)) await pool.query("update users set password_hash = $2 where id = $1", [u.id, await hashPassword(body.data.password)]);
   await createSession(c, u.id, false);
   await audit("login.ok", { userId: u.id, ip });
-  const stage = u.totp_enabled ? "mfa" : config.requireMfa ? "mfa-setup" : u.must_change_password ? "password" : "ready";
+  const stage = u.totp_enabled ? "mfa" : mustHaveMfa({ kind: u.kind, billRole: u.bill_role }) ? "mfa-setup" : u.must_change_password ? "password" : "ready";
   return c.json({ stage });
 });
 

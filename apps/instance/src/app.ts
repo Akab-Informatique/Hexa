@@ -25,6 +25,9 @@ import { myToolsRoutes } from "./routes/mytools.ts";
 import { accountingRoutes } from "./routes/accounting.ts";
 import { hrRoutes } from "./routes/hr.ts";
 import { portalAdminRoutes, portalRoutes } from "./routes/portal.ts";
+import { portalBillRoutes } from "./routes/portalBills.ts";
+import { clientBillRoutes } from "./routes/clientBills.ts";
+import { clientBillChartRoutes } from "./routes/clientBillChart.ts";
 import { taskTimerRoutes } from "./routes/taskTimer.ts";
 import { docsRoutes } from "./routes/docs.ts";
 import { timeRoutes } from "./routes/time.ts";
@@ -127,6 +130,8 @@ export function buildApp(): Hono<Env> {
 
   // Business modules. Each route file enforces its own permissions (see packages/shared/src/permissions.ts).
   app.route("/api/clients", portalAdminRoutes);
+  app.route("/api/portal/bills", portalBillRoutes);
+  app.route("/api/clients", clientBillChartRoutes);
   app.route("/api/portal", portalRoutes);
   app.route("/api/clients", clientRoutes);
   app.route("/api/tracking", trackingRoutes);
@@ -141,6 +146,7 @@ export function buildApp(): Hono<Env> {
   app.route("/api/team", teamRoutes);
   app.route("/api/my", myToolsRoutes);
   app.route("/api/accounting/quickbooks", quickbooksRoutes);
+  app.route("/api/accounting/client-bills", clientBillRoutes);
   app.route("/api/accounting", mailingRoutes);
   app.route("/api/accounting", emailTemplateRoutes);
   app.route("/api/accounting", vendorPaymentRoutes);

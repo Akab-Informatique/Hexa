@@ -14,9 +14,10 @@ const IDLE_MS = 4 * 3_600_000;
 export interface AuthUser {
   id: string; email: string; name: string; kind: Audience; clientId: string | null;
   locale: string; isMaster: boolean; mustChangePassword: boolean; totpEnabled: boolean;
+  billRole: "entry" | "approver" | null; // client bill deposit role, set by staff
 }
 export type Stage = "anonymous" | "mfa" | "mfa-setup" | "password" | "ready";
-export interface AuthCtx { stage: Stage; sessionId: string; user: AuthUser; rights: string[] }
+export interface AuthCtx { stage: Stage; sessionId: string; user: AuthUser; rights: string[]; mfaVerified: boolean }
 export type Env = { Variables: { auth?: AuthCtx } };
 
 export async function createSession(c: Context, userId: string, mfaVerified: boolean): Promise<void> {
@@ -39,9 +40,12 @@ export async function destroySession(c: Context): Promise<void> {
 export const clientIp = (c: Context) =>
   c.req.header("x-real-ip")?.trim() || (c.req.header("x-forwarded-for") ?? "").split(",").at(-1)?.trim() || "local";
 
+/** A client who approves bills needs a second factor even when REQUIRE_MFA is off. */
+export const mustHaveMfa = (u: { kind: string; billRole?: string | null }) => config.requireMfa || (u.kind === "client" && u.billRole === "approver");
+
 function stageOf(user: AuthUser, mfaVerified: boolean): Stage {
   if (user.totpEnabled && !mfaVerified) return "mfa";
-  if (!user.totpEnabled && config.requireMfa) return "mfa-setup";
+  if (!user.totpEnabled && mustHaveMfa(user)) return "mfa-setup";
   if (user.mustChangePassword) return "password";
   return "ready";
 }
@@ -61,10 +65,10 @@ export const loadAuth: MiddlewareHandler<Env> = async (c, next) => {
       await pool.query("update sessions set last_seen_at = now() where id = $1", [row.sid]);
       const user: AuthUser = {
         id: row.id, email: row.email, name: row.name, kind: row.kind, clientId: row.client_id, locale: row.locale,
-        isMaster: row.is_master, mustChangePassword: row.must_change_password, totpEnabled: row.totp_enabled,
+        isMaster: row.is_master, mustChangePassword: row.must_change_password, totpEnabled: row.totp_enabled, billRole: row.bill_role ?? null,
       };
       const stage = stageOf(user, row.mfa_verified);
-      c.set("auth", { stage, sessionId: row.sid, user, rights: stage === "ready" ? await rightsOf({ id: user.id, kind: user.kind, is_master: user.isMaster }) : [] });
+      c.set("auth", { stage, sessionId: row.sid, user, rights: stage === "ready" ? await rightsOf({ id: user.id, kind: user.kind, is_master: user.isMaster }) : [], mfaVerified: row.mfa_verified === true });
     }
   }
   await next();
