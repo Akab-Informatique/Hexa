@@ -14,7 +14,7 @@ import { config } from "./config.ts";
 import { decrypt, derive, encrypt, randomToken, safeEqual } from "./crypto.ts";
 import { buildBundle, newSecrets } from "./bundle.ts";
 import { OptionalHost, defaultDomainOf, domainConflict, primaryDomainOf, type DomainRow } from "./domains.ts";
-import { CONTROL_CHARS, SAFE_EMAIL_RE, csrfViolation } from "./security.ts";
+import { CONTROL_CHARS, SAFE_EMAIL_RE, callerIp, csrfViolation, overLimit } from "./security.ts";
 
 const ClientName = z.string().trim().min(1).max(120).refine((v) => !CONTROL_CHARS.test(v), "no control characters");
 const AdminEmail = z.string().max(254).regex(SAFE_EMAIL_RE, "invalid email");
@@ -83,6 +83,15 @@ async function otherDomainRows(pool: pg.Pool, id: string): Promise<DomainRow[]> 
 export function buildApp(pool: pg.Pool): Hono {
   const app = new Hono();
 
+  // Headers for every answer: the admin page must never be framed (the browser attaches cached Basic credentials to a framed page).
+  app.use("/*", async (c, next) => {
+    await next();
+    c.res.headers.set("x-frame-options", "DENY");
+    c.res.headers.set("x-content-type-options", "nosniff");
+    c.res.headers.set("referrer-policy", "no-referrer");
+    if (c.req.path.startsWith("/api/") && !c.res.headers.has("cache-control")) c.res.headers.set("cache-control", "no-store");
+  });
+
   // ---------- Public: called by client instances ----------
   // CSRF: browsers attach cached Basic credentials cross-site, so refuse cross-origin writes.
   app.use("/*", async (c, next) => {
@@ -94,6 +103,7 @@ export function buildApp(pool: pg.Pool): Hono {
   app.get("/api/ping", (c) => c.json({ ok: true }));
 
   app.post("/api/license/check", async (c) => {
+    if (overLimit(`license|${callerIp((n) => c.req.header(n))}`, 120, 60_000)) return c.json({ valid: false, reason: "too many requests" }, 429);
     const parsed = LicenseCheckRequestSchema.safeParse(await c.req.json().catch(() => null));
     const deny = (reason: string): Response => c.json({ valid: false, reason } satisfies Partial<LicenseCheckResponse>, 200);
     if (!parsed.success) return c.json({ valid: false, reason: "bad request" }, 400);
@@ -132,8 +142,15 @@ export function buildApp(pool: pg.Pool): Hono {
   };
 
   // ---------- Admin (basic auth) ----------
-  const adminAuth = (c: any, next: any) =>
-    basicAuth({ username: config.adminUser, password: config.adminPassword() })(c, next);
+  // Wrong or missing credentials are counted per address: 30 in 10 minutes, then the address is refused until the window passes.
+  const adminAuth = async (c: any, next: any) => {
+    const key = `admin|${callerIp((n) => c.req.header(n))}`;
+    if (overLimit(key, 30, 600_000, false)) return c.json({ error: "too many attempts" }, 429);
+    let passed = false;
+    const res = await basicAuth({ username: config.adminUser, password: config.adminPassword() })(c, async () => { passed = true; await next(); });
+    if (!passed) overLimit(key, 30, 600_000);
+    return res;
+  };
 
   app.post("/api/releases", releaseAuth, async (c) => {
     const body = z.object({ version: Version, channel: z.string().default("stable"), notes: z.string().default("") })

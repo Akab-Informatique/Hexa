@@ -170,6 +170,24 @@ adminRoutes.post("/users/:id/reset-password", requirePermission("admin.users.man
   return c.json({ temporaryPassword: temp });
 });
 
+/** Lost phone: removes the person's second factor so they enrol a new one at next sign-in (when two-step sign-in is required, which it is in production). */
+adminRoutes.post("/users/:id/reset-mfa", requirePermission("admin.users.manage"), async (c) => {
+  const a = c.get("auth")!;
+  const id = c.req.param("id");
+  const target = (await pool.query("select id, kind, is_master from users where id = $1 and kind = 'staff'", [id])).rows[0];
+  if (!target) return c.json({ error: "not found" }, 404);
+  if (id === a.user.id) return c.json({ error: "you cannot reset your own second factor" }, 400);
+  if (target.is_master && !a.user.isMaster) return c.json({ error: "only a master user can change a master user" }, 403);
+  if (!a.user.isMaster) {
+    const above = await rightsAboveActor(a, target);
+    if (above.length) return c.json({ error: "cannot modify a user who holds rights you do not hold", rights: above }, 403);
+  }
+  await pool.query("update users set totp_enabled = false, totp_secret_enc = null, totp_last_step = null, failed_logins = 0, locked_until = null where id = $1", [id]);
+  await pool.query("delete from sessions where user_id = $1", [id]);
+  await audit("user.mfa_reset", { userId: a.user.id, target: id, ip: clientIp(c) });
+  return c.json({ ok: true });
+});
+
 const RESET_HOURS = 72;
 
 /** Emails the person a one-time link to choose a new password; when no email can leave, the link is returned to hand over. */
@@ -340,6 +358,9 @@ adminRoutes.put("/branding/logo", BRAND, async (c) => {
   const data = Buffer.from(await c.req.arrayBuffer());
   if (!data.length) return c.json({ error: "empty file" }, 400);
   if (data.length > LOGO_MAX) return c.json({ error: "logo too large (400 KB maximum)" }, 413);
+  // The real bytes decide, never the declared type; an SVG may not carry script or active content.
+  if (sniffImage(data) !== type) return c.json({ error: "logo must be a PNG, JPG, WebP or SVG image" }, 400);
+  if (type === "image/svg+xml" && /<script|<foreignobject|<iframe|<embed|\son[a-z]+\s*=|javascript:/i.test(data.toString("utf8"))) return c.json({ error: "svg_active_content" }, 400);
   await storeLogo(c.get("auth")!.user.id, type, data, clientIp(c));
   return c.json({ ok: true });
 });

@@ -5,22 +5,15 @@ import { z } from "zod";
 import { config } from "../config.ts";
 import { pool } from "../db.ts";
 import { audit } from "../auth/access.ts";
-import { hashPassword, MIN_PASSWORD, seal, sha256, unseal, verifyPassword } from "../auth/crypto.ts";
+import { hashPassword, MAX_PASSWORD, MIN_PASSWORD, needsRehash, seal, sha256, unseal, verifyPassword } from "../auth/crypto.ts";
+import { hit } from "../auth/hardening.ts";
 import { clientIp, createSession, destroySession, requireStage, type AuthCtx, type Env } from "../auth/session.ts";
 import * as license from "../license.ts";
 
 const MAX_FAILS = 5;
 const LOCK_MINUTES = 15;
-const ipHits = new Map<string, number[]>();
-
-/** Per-IP throttle on top of the per-account lockout: 20 attempts / 10 minutes. */
-function throttled(ip: string): boolean {
-  const now = Date.now();
-  const hits = (ipHits.get(ip) ?? []).filter((t) => now - t < 600_000);
-  hits.push(now);
-  ipHits.set(ip, hits);
-  return hits.length > 20;
-}
+/** Per-IP throttle on top of the per-account lockout: 20 attempts / 10 minutes (shared by sign-in, second factor and one-time links). */
+const throttled = (ip: string) => hit(`auth|${ip}`, 20, 600_000);
 
 const totp = (secretB32: string, email: string) =>
   new OTPAuth.TOTP({ issuer: license.current().branding.appName, label: email, secret: OTPAuth.Secret.fromBase32(secretB32) });
@@ -41,9 +34,15 @@ async function checkCode(c: Context<Env>, a: AuthCtx, code: string, setup: boole
   if (u.locked_until && new Date(u.locked_until) > new Date()) return c.json({ error: "too many attempts" }, 429);
   if (!u.totp_secret_enc) return c.json({ error: setup ? "start setup first" : "invalid code" }, setup ? 409 : 401);
   const secret = unseal(u.totp_secret_enc, config.appSecret);
-  if (totp(secret, a.user.email).validate({ token: code, window: 1 }) !== null) {
-    if (u.failed_logins || u.locked_until) await pool.query("update users set failed_logins = 0, locked_until = null where id = $1", [a.user.id]);
-    return null;
+  const delta = totp(secret, a.user.email).validate({ token: code, window: 1 });
+  if (delta !== null) {
+    // A code works once: the 30-second step it belongs to must be newer than the last accepted one (atomic, so two parallel uses cannot both pass).
+    const step = Math.floor(Date.now() / 30_000) + delta;
+    const fresh = await pool.query("update users set totp_last_step = $2 where id = $1 and (totp_last_step is null or totp_last_step < $2) returning id", [a.user.id, step]);
+    if (fresh.rowCount) {
+      if (u.failed_logins || u.locked_until) await pool.query("update users set failed_logins = 0, locked_until = null where id = $1", [a.user.id]);
+      return null;
+    }
   }
   // Counted in the database, not from the value read above: parallel guesses must each add one.
   const upd = await pool.query(
@@ -70,7 +69,7 @@ authRoutes.get("/me", (c) => {
 authRoutes.post("/login", async (c) => {
   const ip = clientIp(c);
   if (throttled(ip)) return c.json({ error: "too many attempts" }, 429);
-  const body = z.object({ email: z.string().email(), password: z.string().min(1) }).safeParse(await c.req.json().catch(() => null));
+  const body = z.object({ email: z.string().email().max(200), password: z.string().min(1).max(MAX_PASSWORD) }).safeParse(await c.req.json().catch(() => null));
   if (!body.success) return c.json({ error: "invalid credentials" }, 401);
   const r = await pool.query("select * from users where lower(email) = lower($1)", [body.data.email]);
   const u = r.rows[0];
@@ -88,6 +87,8 @@ authRoutes.post("/login", async (c) => {
   const ok = u ? await verifyPassword(body.data.password, u.password_hash) : (await hashPassword("x"), false);
   if (!u || !ok || !u.active || (u.locked_until && new Date(u.locked_until) > new Date())) return fail();
   await pool.query("update users set failed_logins = 0, locked_until = null, last_login_at = now() where id = $1", [u.id]);
+  // Hashes made with an older, cheaper scrypt setting are upgraded now that the password is known.
+  if (needsRehash(u.password_hash)) await pool.query("update users set password_hash = $2 where id = $1", [u.id, await hashPassword(body.data.password)]);
   await createSession(c, u.id, false);
   await audit("login.ok", { userId: u.id, ip });
   const stage = u.totp_enabled ? "mfa" : config.requireMfa ? "mfa-setup" : u.must_change_password ? "password" : "ready";
@@ -95,7 +96,9 @@ authRoutes.post("/login", async (c) => {
 });
 
 authRoutes.post("/logout", async (c) => {
+  const a = c.get("auth");
   await destroySession(c);
+  if (a) await audit("logout", { userId: a.user.id, ip: clientIp(c) });
   return c.json({ ok: true });
 });
 
@@ -132,7 +135,7 @@ authRoutes.post("/mfa/enable", requireStage("mfa-setup", "ready", "password"), a
 // ---- Password ----
 authRoutes.post("/password", requireStage("password", "ready"), async (c) => {
   const a = c.get("auth")!;
-  const body = z.object({ current: z.string(), next: z.string().min(MIN_PASSWORD) }).safeParse(await c.req.json().catch(() => null));
+  const body = z.object({ current: z.string().max(MAX_PASSWORD), next: z.string().min(MIN_PASSWORD).max(MAX_PASSWORD) }).safeParse(await c.req.json().catch(() => null));
   if (!body.success) return c.json({ error: `password must be at least ${MIN_PASSWORD} characters` }, 400);
   const r = await pool.query("select password_hash from users where id = $1", [a.user.id]);
   if (!(await verifyPassword(body.data.current, r.rows[0].password_hash))) return c.json({ error: "current password is wrong" }, 401);
@@ -154,7 +157,7 @@ authRoutes.post("/locale", requireStage("ready", "password", "mfa-setup"), async
 authRoutes.post("/set-password", async (c) => {
   const ip = clientIp(c);
   if (throttled(ip)) return c.json({ error: "too many attempts" }, 429);
-  const b = z.object({ token: z.string().min(20).max(200), password: z.string().min(MIN_PASSWORD) }).safeParse(await c.req.json().catch(() => null));
+  const b = z.object({ token: z.string().min(20).max(200), password: z.string().min(MIN_PASSWORD).max(MAX_PASSWORD) }).safeParse(await c.req.json().catch(() => null));
   if (!b.success) return c.json({ error: `password must be at least ${MIN_PASSWORD} characters` }, 400);
   // Claimed atomically: one use only, and only while valid.
   const t = (await pool.query(

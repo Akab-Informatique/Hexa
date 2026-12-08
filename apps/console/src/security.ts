@@ -37,5 +37,25 @@ export function csrfViolation(
   return null;
 }
 
+/** Address of the caller behind our proxy: X-Real-IP is the proxy's $remote_addr; else the LAST X-Forwarded-For entry (the leftmost is client-supplied). */
+export const callerIp = (h: (name: string) => string | undefined) =>
+  h("x-real-ip")?.trim() || (h("x-forwarded-for") ?? "").split(",").at(-1)?.trim() || "local";
+
+/** Sliding-window counter per key (in memory). Returns true once `max` hits were made within `windowMs`. */
+const buckets = new Map<string, number[]>();
+export function overLimit(key: string, max: number, windowMs: number, record = true, now = Date.now()): boolean {
+  if (buckets.size > 5000) for (const [k, v] of buckets) if (!v.length || now - v[v.length - 1]! > windowMs) buckets.delete(k);
+  const list = (buckets.get(key) ?? []).filter((t) => now - t < windowMs);
+  const over = list.length >= max;
+  if (record) list.push(now);
+  buckets.set(key, list);
+  return over;
+}
+
+/** A weak console password is refused in production (the console holds every client's license key and bundle secrets). */
+export function weakAdminPassword(pw: string): boolean {
+  return pw.length < 12 || /^(admin|password|change-me.*|changeme.*)$/i.test(pw);
+}
+
 /** Email written unquoted into a sourced .env: no shell metacharacters allowed. */
 export const SAFE_EMAIL_RE = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$/;

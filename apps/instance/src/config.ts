@@ -45,5 +45,5 @@ export const config = {
   publicUrl: (e.PUBLIC_URL ?? "").replace(/\/$/, ""),
   webDir: e.WEB_DIR ?? "apps/web/dist",
   /** Extra browser origins allowed to call the API (the Vite dev server only). */
-  devOrigins: (e.DEV_ORIGINS ?? "").split(",").filter(Boolean),
+  devOrigins: e.NODE_ENV === "production" ? [] : (e.DEV_ORIGINS ?? "").split(",").filter(Boolean),
 };
