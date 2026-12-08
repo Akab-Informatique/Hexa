@@ -124,7 +124,7 @@ export default function UpdatesPage() {
         )}
       </p>
 
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <Stat label={l("Version actuelle", "Current version")} value={s?.current ?? "—"} />
         <Stat label={l("Version cible", "Target version")} value={s?.target ?? "—"} />
       </div>

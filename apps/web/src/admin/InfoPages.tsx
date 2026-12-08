@@ -68,7 +68,7 @@ export function TenantPage() {
   return (
     <>
       <PageHeader title={t("admin.tenant")} />
-      <div className="grid gap-4 md:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <BrandingCard d={d} onChanged={() => { void q.refetch(); }} />
         <section className="glass p-5">
           <h2 className="mb-3 font-semibold">{t("admin.tenantLicense")}</h2>

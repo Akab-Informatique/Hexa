@@ -112,7 +112,7 @@ function HrFile({ staff, onClose, onChanged }: { staff: Staff; onClose: () => vo
       <Tabs tabs={[{ key: "profile", label: l("Fiche", "Profile") }, { key: "banks", label: l("Banques et historique", "Banks and history") }, { key: "docs", label: l("Documents", "Documents") }]} value={tab} onChange={setTab} />
       {tab === "profile" && (
         <>
-          <div className="grid gap-x-4 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-x-4 sm:grid-cols-2">
             {([["jobTitle", "Titre du poste", "Job title", "text"], ["hireDate", "Date d'embauche", "Hire date", "date"], ["phone", "Téléphone", "Phone", "text"], ["emergencyContact", "Contact d'urgence", "Emergency contact", "text"], ["hourlyWage", "Salaire horaire ($)", "Hourly wage ($)", "number"], ["overtimeHours", "Seuil de temps supplémentaire (h/sem.)", "Overtime threshold (h/week)", "number"]] as const).map(([k, fr, en, type]) => (
               <label key={k} className="mb-4 block"><span className="label">{l(fr, en)}</span><input className="input" type={type} step={type === "number" ? "0.01" : undefined} value={p[k]} onChange={(e) => setP({ ...p, [k]: e.target.value })} /></label>))}
             <label className="mb-4 block sm:col-span-2"><span className="label">{l("Notes", "Notes")}</span><textarea className="input" rows={3} value={p.notes} onChange={(e) => setP({ ...p, notes: e.target.value })} /></label>

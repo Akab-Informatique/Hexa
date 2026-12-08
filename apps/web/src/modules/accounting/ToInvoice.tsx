@@ -62,7 +62,7 @@ export function ToInvoice({ rows, from, to, manage, canInvoice, onBulk, onDone }
   if (!clients.length) return <><div className="glass"><Empty>{l("Rien à facturer dans cette période. Approuvez d'abord du travail dans l'onglet « À approuver ».", "Nothing to invoice in this period. Approve some work in the “To approve” tab first.")}</Empty></div>{sendStep}</>;
   const nInvoices = tickedIds.filter((id) => linesOf(id).length).length;
   return (
-    <div className="grid gap-4 lg:grid-cols-[250px_minmax(0,1fr)] xl:grid-cols-[250px_minmax(0,0.9fr)_minmax(0,1.1fr)]">
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-[250px_minmax(0,1fr)] xl:grid-cols-[250px_minmax(0,0.9fr)_minmax(0,1.1fr)]">
       {sendStep}
       <aside className="space-y-2">
         <div className="flex items-center justify-between gap-2 px-1">
@@ -147,7 +147,7 @@ function Panel({ client, cfg, set, lines, lang, manage, busy, setBusy, setError,
     <>
       <div className="space-y-4">
         <p className="text-sm font-medium">{client.name}{!on && <span className="ml-2 text-xs text-muted">({l("non cochée : ne sera pas facturée", "not ticked: will not be invoiced")})</span>}</p>
-        <section className="grid gap-3 sm:grid-cols-2">
+        <section className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <label><span className="label">{l("Date de la facture", "Invoice date")}</span><input className="input" type="date" value={cfg.issueDate} onChange={(e) => set({ issueDate: e.target.value })} /></label>
           <label><span className="label">{l("Échéance exacte (option)", "Exact due date (optional)")}</span><input className="input" type="date" value={cfg.dueDate} onChange={(e) => set({ dueDate: e.target.value })} /><span className="mt-1 block text-[10px] leading-snug text-muted">{p ? `${l("Échéance prévue si envoyée aujourd'hui", "Due day if sent today")} : ${fmtDate(p.dueDate, loc)}` : ""}</span></label>
           <label><span className="label">{l("# bon de commande", "PO number")}{p?.poRequired && <span className="ml-1 text-warn">· {l("requis", "required")}</span>}</span><input className="input" maxLength={60} value={cfg.poNumber} onChange={(e) => set({ poNumber: e.target.value })} /></label>

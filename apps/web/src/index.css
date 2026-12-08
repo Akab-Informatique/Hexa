@@ -125,7 +125,7 @@ select.input option:checked { background: color-mix(in oklab, var(--brand) 45%, 
   select.input, select.input::picker(select) { appearance: base-select; }
   select.input { background-image: none; }
   select.input { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-  select.input::picker-icon { content: "⌄"; font-size: 16px; line-height: 1; color: var(--muted); transition: rotate .2s; }
+  select.input::picker-icon { content: ""; width: 12px; height: 12px; flex: none; background: var(--muted); -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / contain no-repeat; transition: rotate .2s; }
   select.input:open::picker-icon { rotate: 180deg; }
   select.input::picker(select) {
     margin-top: 6px; padding: 6px; border-radius: 14px; max-height: 320px;
@@ -169,6 +169,8 @@ table.grid.trk thead tr:first-child th:first-child, table.grid.trk td.trk-name {
 table.grid.trk td select, table.grid.trk td input.input { max-width: 100%; }
 /* Any table placed directly in a card scrolls inside it, never the page. */
 .glass:has(> table.grid) { overflow-x: auto; }
+table.grid th { white-space: nowrap; } /* short column titles never break into a stack of words on a phone */
+table.grid.nowrap td { white-space: nowrap; } /* number/date/amount lists: one line per row, the card scrolls sideways */
 table.grid td { padding: 11px 12px; border-bottom: 1px solid rgb(255 255 255 / 0.06); vertical-align: middle; }
 table.grid tr:hover td { background: rgb(255 255 255 / 0.03); }
 

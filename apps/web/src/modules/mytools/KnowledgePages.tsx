@@ -36,7 +36,7 @@ export function KbPage() {
       <Toolbar><div className="relative min-w-[240px] flex-1"><Search size={15} className="pointer-events-none absolute left-3 top-3 text-muted" /><input className="input !pl-9" placeholder={l("Rechercher…", "Search…")} value={q} onChange={(e) => setQ(e.target.value)} /></div></Toolbar>
       {list.data?.length === 0 ? <div className="glass"><Empty>{l("Aucun article.", "No articles.")}</Empty></div> : cats.map((c) => (
         <section key={c} className="mb-5"><h2 className="mb-2 text-xs font-medium uppercase tracking-wider text-muted">{c}</h2>
-          <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">{list.data!.filter((a) => a.category === c).map((a) => (
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">{list.data!.filter((a) => a.category === c).map((a) => (
             <button key={a.id} className="glass p-4 text-left transition hover:brightness-125" onClick={() => setView(a.id)}>
               <div className="flex items-start justify-between gap-2"><span className="font-medium">{a.title}</span>{!a.published && <Chip tone="warn">{l("Brouillon", "Draft")}</Chip>}</div>
               <p className="mt-1 line-clamp-2 text-sm text-muted">{a.excerpt}</p><div className="mt-2 text-xs text-muted">{fmtDate(a.updatedAt, loc)}</div></button>))}</div></section>))}
@@ -71,7 +71,7 @@ export function ProceduresPage() {
     <>
       <PageHeader title={l("Procédures", "Procedures")} subtitle={l("Guides étape par étape pour l'équipe", "Step-by-step guides for the team")}
         actions={canEdit && <button className="btn btn-primary" onClick={() => setEdit({})}><Plus size={16} />{l("Nouvelle procédure", "New procedure")}</button>} />
-      <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
         {list.data?.map((p) => (
           <button key={p.id} className="glass p-4 text-left transition hover:brightness-125" onClick={() => setView(p.id)}>
             <div className="flex items-start justify-between gap-2"><span className="font-medium">{p.title}</span>{p.status === "draft" && <Chip tone="warn">{l("Brouillon", "Draft")}</Chip>}</div>
@@ -108,7 +108,7 @@ function ProcedureEditor({ existing, onClose, onSaved }: { existing?: Proc; onCl
   };
   return (
     <Modal title={existing ? l("Modifier la procédure", "Edit procedure") : l("Nouvelle procédure", "New procedure")} onClose={onClose} wide>
-      <div className="grid gap-x-4 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-x-4 sm:grid-cols-2">
         <label className="mb-4 sm:col-span-2"><span className="label">{l("Titre", "Title")} *</span><input className="input" value={title} onChange={(e) => setTitle(e.target.value)} /></label>
         <label className="mb-4"><span className="label">{l("Catégorie", "Category")}</span><input className="input" value={category} onChange={(e) => setCategory(e.target.value)} /></label>
         <label className="mb-4"><span className="label">{l("Statut", "Status")}</span><select className="input" value={status} onChange={(e) => setStatus(e.target.value as "draft" | "published")}><option value="draft">{l("Brouillon", "Draft")}</option><option value="published">{l("Publiée", "Published")}</option></select></label>

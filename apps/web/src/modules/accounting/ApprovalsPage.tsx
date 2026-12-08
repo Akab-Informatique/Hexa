@@ -237,7 +237,7 @@ function ItemsToInvoice({ mode, itemIds, from, to, onClose, onDone }: { mode: "s
             {send && (c.deliver === "no_billing_contact" ? <p className="mb-2 text-xs text-danger">{l("Aucune personne ressource pour la facturation", "No billing contact")} · <ContactsLink id={c.clientId} /></p>
               : c.deliver === "mailjet_not_configured" ? <p className="mb-2 text-xs text-danger">{l("Mailjet n'est pas configuré : envoi impossible.", "Mailjet is not configured: cannot send.")}</p>
               : c.recipient && <p className="mb-2 text-xs text-muted">{l("Destinataire", "Recipient")}: {c.recipient}</p>)}
-            <div className="grid gap-2 sm:grid-cols-4">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-4">
               <label><span className="label">{l("Date de la facture", "Invoice date")}</span><input className="input" type="date" value={o[c.clientId]?.issueDate ?? ""} onChange={(e) => set(c.clientId, { issueDate: e.target.value })} /></label>
               <label><span className="label">{l("Échéance exacte (option)", "Exact due date (optional)")}</span><input className="input" type="date" value={o[c.clientId]?.dueDate ?? ""} onChange={(e) => set(c.clientId, { dueDate: e.target.value })} /></label>
               <label><span className="label">{l("# bon de commande", "PO number")}{c.poRequired && " *"}</span><input className="input" value={o[c.clientId]?.poNumber ?? ""} onChange={(e) => set(c.clientId, { poNumber: e.target.value })} /></label>

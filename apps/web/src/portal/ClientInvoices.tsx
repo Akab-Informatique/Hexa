@@ -32,7 +32,7 @@ export default function ClientInvoices() {
       <Tabs value={tab} onChange={setTab} tabs={[{ key: "open", label: l("Impayées", "Unpaid") }, { key: "paid", label: l("Payées", "Paid") }]} />
       <div className="glass mt-3 overflow-x-auto p-2">
         {rows.length === 0 ? <Empty>{tab === "open" ? l("Rien à payer, merci !", "Nothing to pay, thank you!") : l("Aucune facture payée.", "No paid invoices.")}</Empty> : (
-          <table className="grid"><thead><tr><th>#</th><th>{l("Bon de commande", "PO")}</th><th>{l("Émise", "Issued")}</th><th>{l("Échéance", "Due")}</th><th>Total</th><th>{l("Solde", "Balance")}</th><th>{l("Statut", "Status")}</th></tr></thead>
+          <table className="grid nowrap"><thead><tr><th>#</th><th>{l("Bon de commande", "PO")}</th><th>{l("Émise", "Issued")}</th><th>{l("Échéance", "Due")}</th><th>Total</th><th>{l("Solde", "Balance")}</th><th>{l("Statut", "Status")}</th></tr></thead>
             <tbody>{rows.map((r) => (
               <tr key={r.id} className="cursor-pointer" onClick={() => setOpen(r.id)}><td className="font-medium">{r.number}</td><td className="text-muted">{r.poNumber || "—"}</td><td className="text-muted">{fmtDate(r.issueDate, loc)}</td>
                 <td style={{ color: r.view === "overdue" ? "var(--danger)" : undefined }}>{fmtDate(r.dueDate, loc)}</td><td>{money(Number(r.total), loc)}</td><td>{r.view === "paid" ? "—" : money(r.balance, loc)}</td><td><Chip tone={tone(r.view)}>{label(r.view)}</Chip></td></tr>))}</tbody></table>)}
@@ -85,7 +85,7 @@ function StatementView({ onClose }: { onClose: () => void }) {
         <div id="print-area">
           <div className="mb-3 text-sm text-muted">{l("Au", "As of")} {fmtDate(s.today, loc)}</div>
           {!s.rows.length ? <Empty>{l("Rien à payer : votre compte est à jour.", "Nothing owed: your account is up to date.")}</Empty> : (
-            <table className="grid"><thead><tr><th>#</th><th>{l("Échéance", "Due")}</th><th>{l("Retard", "Late")}</th><th>Total</th><th>{l("Solde", "Balance")}</th></tr></thead>
+            <table className="grid nowrap"><thead><tr><th>#</th><th>{l("Échéance", "Due")}</th><th>{l("Retard", "Late")}</th><th>Total</th><th>{l("Solde", "Balance")}</th></tr></thead>
               <tbody>{s.rows.map((r) => <tr key={r.id}><td className="font-medium">{r.number}</td><td>{fmtDate(r.dueDate, loc)}</td><td style={{ color: r.daysLate ? "var(--danger)" : undefined }}>{r.daysLate ? `${r.daysLate} ${l("j", "d")}` : "—"}</td><td>{money(r.total, loc)}</td><td className="font-medium">{money(r.balance, loc)}</td></tr>)}</tbody></table>)}
           <div className="mt-4 grid grid-cols-2 gap-3 md:grid-cols-6">
             <Stat label={l("Pas échu", "Not due")} value={money(s.buckets.notDue, loc)} /><Stat label="1–30 j" value={money(s.buckets.d1_30, loc)} /><Stat label="31–60 j" value={money(s.buckets.d31_60, loc)} /><Stat label="61–90 j" value={money(s.buckets.d61_90, loc)} /><Stat label="90+ j" value={money(s.buckets.d90, loc)} tone={s.buckets.d90 ? "danger" : undefined} /><Stat label={l("Total dû", "Total owed")} value={money(s.total, loc)} tone={s.pastDue ? "warn" : undefined} />

@@ -15,7 +15,7 @@ export default function MeetingPage() {
     <>
       <PageHeader title={l("Rencontre hebdomadaire", "Weekly meeting")} subtitle={l("Points à discuter, la semaine, la charge de l'équipe et les tendances", "Points to discuss, the week, the team's load and trends")} />
       <div className="space-y-4">
-        <div className="grid items-start gap-4 lg:grid-cols-2"><Points /><WeekPlanner /></div>
+        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2"><Points /><WeekPlanner /></div>
         <Brief />
         <TaxFollowUp />
         <Gauges />

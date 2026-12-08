@@ -17,7 +17,7 @@ export default function ClientContracts() {
     <>
       <PageHeader title={l("Contrats", "Contracts")} subtitle={l("Vos ententes de service avec nous", "Your service agreements with us")} />
       {rows.length === 0 ? <div className="glass"><Empty>{l("Aucun contrat.", "No contracts.")}</Empty></div> : (
-        <div className="grid gap-3 md:grid-cols-2">{rows.map((c) => {
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">{rows.map((c) => {
           const k = kind[c.kind] ?? [c.kind, c.kind], cy = cycle[c.cycle] ?? [c.cycle, c.cycle];
           return (
             <div key={c.id} className="glass p-5">

@@ -106,7 +106,7 @@ export default function ClientDetail() {
       {error && <p role="alert" className="mb-3 text-sm text-danger">{error}</p>}
 
       {active === "info" && (
-        <div className="grid gap-4 md:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <section className="glass p-5">
             <dl className="space-y-2 text-sm">
               {([["email", l("Courriel", "Email")], ["phone", l("Téléphone", "Phone")], ["website", l("Site web", "Website")], ["businessNumber", l("Numéro d'entreprise (NE)", "Business number (NE)")], ["identificationNumber", l("Numéro d'identification (NI)", "Identification number (NI)")], ["neq", "NEQ"], ["ccq", "CCQ"], ["rbq", "RBQ"], ["fiscalYearEnd", l("Fin d'exercice", "Fiscal year end")], ["software", l("Logiciel utilisé", "Software used")]] as const).map(([k, label]) => (
@@ -145,7 +145,7 @@ export default function ClientDetail() {
           <div className="mb-3 flex items-center justify-between"><p className="text-xs text-muted">{l("★ contact principal · reçu = contact de facturation (son courriel reçoit les factures)", "★ main contact · receipt = billing contact (its email receives invoices)")}</p>
             {can("clients.contacts.edit") && <button className="btn btn-primary" onClick={() => setDialog({ kind: "contact" })}><Plus size={15} />{l("Contact", "Contact")}</button>}</div>
           {c.contacts.length === 0 ? <div className="glass"><Empty>{l("Aucun contact.", "No contacts.")}</Empty></div> : (
-            <div className="grid gap-3 md:grid-cols-2">{c.contacts.map((k) => (
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">{c.contacts.map((k) => (
               <div key={k.id} className="glass p-4" style={k.isPrimary ? { borderColor: "var(--warn)" } : k.isBilling ? { borderColor: "var(--ok)" } : undefined}>
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0"><div className="font-medium">{k.name}</div><div className="text-xs text-muted">{k.title}</div></div>
@@ -232,7 +232,7 @@ function BillingTab({ c, editable, onSaved }: { c: Detail; editable: boolean; on
   };
   return (
     <section className="glass max-w-2xl p-5">
-      <div className="grid gap-x-4 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-x-4 sm:grid-cols-2">
         <label className="mb-4 block sm:col-span-2"><span className="label">{l("Courriel de facturation", "Billing email")}</span><input className="input" type="email" disabled={!editable} value={v.billingEmail} onChange={(e) => setV({ ...v, billingEmail: e.target.value })} />
           <span className="mt-1 block text-xs text-muted">{c.billingContactId ? l("Suit le courriel du contact de facturation.", "Follows the billing contact's email.") : l("Saisi à la main. Choisissez un contact de facturation (reçu) pour le lier.", "Typed by hand. Pick a billing contact (receipt) to link it.")}</span></label>
         <label className="mb-4 block"><span className="label">{l("Délai de paiement (jours)", "Payment terms (days)")}</span><input className="input" type="number" min="0" disabled={!editable} placeholder={l("Défaut du cabinet", "Firm default")} value={v.termsDays} onChange={(e) => setV({ ...v, termsDays: e.target.value })} /></label>

@@ -59,7 +59,7 @@ export function TaxFollowUp() {
         <h2 className="font-semibold">{l("Suivi fiscal : ce mois-ci et le mois prochain", "Tax follow-up: this month and next")}</h2>
         <Link to="/tracking" className="text-xs">{l("Ouvrir le calendrier", "Open the calendar")}</Link>
       </div>
-      <div className="grid gap-5 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         {q.data.months.map((m, idx) => {
           // Only the firm's own DAS: 'us' = fed/prov/ccq, 'them_ccq_us' = ccq; any other label is not ours. The server already sends open boxes only.
           const keysOf = (d: Das) => ((d.filer === "us" ? ["fed", "prov", "ccq"] : d.filer === "them_ccq_us" ? ["ccq"] : []) as ("fed" | "prov" | "ccq")[]).filter((k) => d[k] !== undefined);

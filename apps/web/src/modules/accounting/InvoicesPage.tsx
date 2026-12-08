@@ -59,7 +59,7 @@ function InvoicesList() {
   return (
     <>
       <PageHeader title={l("Factures", "Invoices")} subtitle={l("Toutes les factures aux clients", "All customer invoices")}
-        actions={<div className="flex gap-2">{can("accounting.invoices.manage") && <button className="btn" onClick={() => setSettings(true)}>{l("Paramètres de facturation", "Billing settings")}</button>}{can("accounting.invoices.manage") && <button className="btn" onClick={() => setReminders(true)}><BellRing size={15} />{l("Rappels automatiques", "Automatic reminders")}</button>}{client && <button className="btn" onClick={() => setStatementFor(client)}>{l("Relevé de compte", "Account statement")}</button>}{can("accounting.invoices.edit", "accounting.invoices.manage") && <button className="btn btn-primary" onClick={() => setOpen("new")}><Plus size={16} />{l("Nouvelle facture", "New invoice")}</button>}</div>} />
+        actions={<div className="flex flex-wrap gap-2">{can("accounting.invoices.manage") && <button className="btn" onClick={() => setSettings(true)}>{l("Paramètres de facturation", "Billing settings")}</button>}{can("accounting.invoices.manage") && <button className="btn" onClick={() => setReminders(true)}><BellRing size={15} />{l("Rappels automatiques", "Automatic reminders")}</button>}{client && <button className="btn" onClick={() => setStatementFor(client)}>{l("Relevé de compte", "Account statement")}</button>}{can("accounting.invoices.edit", "accounting.invoices.manage") && <button className="btn btn-primary" onClick={() => setOpen("new")}><Plus size={16} />{l("Nouvelle facture", "New invoice")}</button>}</div>} />
       <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
         <Stat label={l("Factures (filtre)", "Invoices (filter)")} value={list.data?.total ?? 0} /><Stat label={l("Montant", "Amount")} value={money(list.data?.totals.amount, loc)} />
         <Stat label={l("Solde à recevoir", "Balance receivable")} value={money(list.data?.totals.balance, loc)} tone={list.data?.totals.balance ? "warn" : undefined} />
@@ -73,7 +73,7 @@ function InvoicesList() {
       </Toolbar>
       <div className="glass overflow-x-auto p-2">
         {rows.length === 0 ? <Empty>{l("Aucune facture pour ce filtre.", "No invoices for this filter.")}</Empty> : (
-          <table className="grid"><thead><tr>{th("number", "#")}{th("client", l("Client", "Client"))}<th>{l("Bon de commande", "PO")}</th>{th("issued", l("Émise", "Issued"))}{th("due", l("Échéance", "Due"))}{th("total", "Total")}{th("balance", l("Solde", "Balance"))}<th>{l("Statut", "Status")}</th><th /></tr></thead>
+          <table className="grid nowrap"><thead><tr>{th("number", "#")}{th("client", l("Client", "Client"))}<th>{l("Bon de commande", "PO")}</th>{th("issued", l("Émise", "Issued"))}{th("due", l("Échéance", "Due"))}{th("total", "Total")}{th("balance", l("Solde", "Balance"))}<th>{l("Statut", "Status")}</th><th /></tr></thead>
             <tbody>{rows.map((i) => (
               <tr key={i.id} className="cursor-pointer" onClick={() => setOpen(i.id)}><td className="font-medium">{i.number}</td><td>{i.clientName}</td><td className="text-muted">{i.poNumber || "—"}</td><td className="text-muted">{fmtDate(i.issueDate, loc)}</td>
                 <td style={{ color: i.view === "overdue" ? "var(--danger)" : undefined }}>{fmtDate(i.dueDate, loc)}{i.view === "overdue" && <span className="ml-1 text-xs">({Math.round((Date.parse(today) - Date.parse(String(i.dueDate).slice(0, 10))) / 86_400_000)} j)</span>}</td>

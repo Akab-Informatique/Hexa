@@ -171,7 +171,7 @@ function EntryDialog({ types, week, date, entry, onDone, onClose }: { types: TTy
 
   return (
     <Modal title={entry ? l("Modifier l'entrée", "Edit entry") : l("Nouvelle entrée", "New entry")} onClose={onClose}>
-      <div className="grid gap-x-4 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-x-4 sm:grid-cols-2">
         <label className="mb-4 block"><span className="label">{l("Type", "Type")}</span><select className="input" value={typeKey} disabled={Boolean(entry)} onChange={(e) => { setTypeKey(e.target.value); const k = types.find((t) => t.key === e.target.value)?.kind; setBillable(k === "work"); }}>{manual.map((t) => <option key={t.key} value={t.key}>{l(t.labelFr, t.labelEn)}</option>)}</select></label>
         <label className="mb-4 block"><span className="label">{l("Date", "Date")}</span><input className="input" type="date" value={workDate} min={week.start} max={addDays(week.start, 6)} onChange={(e) => setWorkDate(e.target.value)} /></label>
         {kind === "workday" && (<>
@@ -246,7 +246,7 @@ function Report({ people, label }: { people: DirUser[]; label: (k: string) => st
             <Stat label={l("Temps client", "Client time")} value={hm(r.clientMinutes)} /><Stat label={l("Facturable", "Billable")} value={hm(r.billableMinutes)} />
             <Stat label={l("Productivité", "Productivity")} value={r.productivityPct == null ? "—" : `${r.productivityPct} %`} />
           </div>
-          <div className="grid gap-4 md:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <section className="glass p-4"><h2 className="mb-2 text-sm font-semibold">{l("Par type", "By type")}</h2>{Object.entries(r.byType).map(([k, v]) => <div key={k} className="flex justify-between border-b border-white/5 py-1.5 text-sm"><span>{label(k)}</span><b>{hm(v)}</b></div>)}{!Object.keys(r.byType).length && <Empty>—</Empty>}</section>
             <section className="glass p-4"><h2 className="mb-2 text-sm font-semibold">{l("Par client", "By client")}</h2>{r.byClient.map((c) => <div key={c.name} className="flex justify-between border-b border-white/5 py-1.5 text-sm"><span>{c.name}</span><span><b>{hm(c.minutes)}</b> <span className="text-muted">/ {hm(c.billableMinutes)} {l("fact.", "billable")}</span></span></div>)}{!r.byClient.length && <Empty>—</Empty>}</section>
           </div>

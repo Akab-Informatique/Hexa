@@ -84,7 +84,7 @@ function CalendarView() {
         <button className="btn !p-2" onClick={() => void q.refetch()} aria-label="refresh"><RefreshCw size={15} /></button>
       </div>
       {q.error && <p role="alert" className="mb-3 text-sm text-danger">{errMsg(q.error, "Error") === "ms_reauth" ? l("Microsoft demande de vous reconnecter : rechargez la page.", "Microsoft asks you to sign in again: reload the page.") : errMsg(q.error, "Error")}</p>}
-      <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
         {days.map((d) => (
           <section key={d} className="glass p-3" style={{ borderColor: d === today ? "var(--warn)" : undefined }}>
             <h3 className="mb-2 text-sm font-semibold capitalize">{new Date(`${d}T12:00:00`).toLocaleDateString(loc, { weekday: "long", day: "numeric", month: "short" })}</h3>

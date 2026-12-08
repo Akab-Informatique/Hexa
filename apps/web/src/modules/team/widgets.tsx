@@ -83,7 +83,7 @@ function UpcomingDeadlines() {
   return (
     <Card title={l("Échéances des 14 prochains jours", "Deadlines, next 14 days")} to="/tasks">
       {!rows.length ? <p className="text-sm text-muted">{l("Aucune échéance.", "No deadlines.")}</p> : (
-        <ul className="grid gap-x-6 gap-y-1.5 text-sm sm:grid-cols-2">{rows.slice(0, 10).map((t) => <li key={t.id} className="flex justify-between gap-2"><Link to={`/tasks?open=${t.id}`} className="truncate no-underline text-[var(--fg)]">{t.title}{t.clientName ? <span className="text-xs text-muted"> · {t.clientName}</span> : null}</Link><span className="shrink-0 text-xs text-muted">{fmtDate(t.dueDate, loc)}</span></li>)}</ul>)}
+        <ul className="grid grid-cols-1 gap-x-6 gap-y-1.5 text-sm sm:grid-cols-2">{rows.slice(0, 10).map((t) => <li key={t.id} className="flex justify-between gap-2"><Link to={`/tasks?open=${t.id}`} className="truncate no-underline text-[var(--fg)]">{t.title}{t.clientName ? <span className="text-xs text-muted"> · {t.clientName}</span> : null}</Link><span className="shrink-0 text-xs text-muted">{fmtDate(t.dueDate, loc)}</span></li>)}</ul>)}
     </Card>
   );
 }

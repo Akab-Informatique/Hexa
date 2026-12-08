@@ -59,7 +59,7 @@ function SaleDialog({ clientId, products, onDone, onClose }: { clientId: string;
   const ok = Boolean(chosen) && total != null && total > 0 && !busy;
   return (
     <Modal title={l("Vendre un produit", "Sell a product")} onClose={onClose}>
-      <form className="grid gap-3 sm:grid-cols-2" onSubmit={async (e) => {
+      <form className="grid grid-cols-1 gap-3 sm:grid-cols-2" onSubmit={async (e) => {
         e.preventDefault(); if (!ok) return; setBusy(true); setErr("");
         try { await api(`/api/clients/${clientId}/products`, { body: { serviceId: sel, quantity: Number(qty), priceCents: price === "" ? undefined : priceCents, note: note.trim() || undefined, date: day, idempotencyKey: key.current } }); await onDone(); onClose(); }
         catch (x) { setErr(codeText(errMsg(x, "Error"), l)); setBusy(false); }
@@ -94,7 +94,7 @@ function AttachDialog({ clientId, services, onDone, onClose }: { clientId: strin
   const ok = Boolean(chosen) && (price === "" || priceCents != null) && Number(qty) > 0 && !busy && (!end || end >= start);
   return (
     <Modal title={l("Service à prix fixe", "Fixed-price service")} onClose={onClose}>
-      <form className="grid gap-3 sm:grid-cols-2" onSubmit={async (e) => {
+      <form className="grid grid-cols-1 gap-3 sm:grid-cols-2" onSubmit={async (e) => {
         e.preventDefault(); if (!ok) return; setBusy(true); setErr("");
         try { await api(`/api/clients/${clientId}/services`, { body: { serviceId: sel, priceCents: can("clients.billing.manage") && priceCents != null ? priceCents : undefined, quantity: Number(qty), startsOn: start, endsOn: end || null } }); await onDone(); onClose(); }
         catch (x) { setErr(codeText(errMsg(x, "Error"), l)); setBusy(false); }

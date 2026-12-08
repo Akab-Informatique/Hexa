@@ -53,7 +53,7 @@ export default function ExpensesPage() {
         <>
           <label className="mb-3 flex items-center gap-2 text-sm"><input type="checkbox" className="h-4 w-4 accent-[var(--brand)]" checked={all} onChange={(e) => setAll(e.target.checked)} />{l("Afficher aussi les rapports traités et payés", "Also show handled and paid reports")}</label>
           {!reps.data?.length ? <div className="glass"><Empty>{l("Aucun rapport. Créez-en un pour la période de vos dépenses.", "No report. Create one for the period of your expenses.")}</Empty></div> : (
-            <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">{reps.data.map((r) => (
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">{reps.data.map((r) => (
               <button key={r.id} onClick={() => setOpenId(r.id)} className="glass p-4 text-left transition hover:brightness-110">
                 <div className="flex items-start gap-3"><FolderOpen className="mt-0.5 shrink-0 text-brand" size={20} /><div className="min-w-0 flex-1"><div className="truncate font-medium">{r.title}</div><div className="text-xs text-muted">{fmtDate(r.periodStart, loc)} → {fmtDate(r.periodEnd, loc)}</div></div><Chip tone={stateTone(r.state)}>{l(...stateText[r.state]!)}</Chip></div>
                 <div className="mt-3 text-sm text-muted">{r.count} {l("dépense(s)", "expense(s)")} · {total(r.totalCents, r.totalKm, loc, l)}</div>
@@ -78,7 +78,7 @@ function NewReport({ onClose, onDone }: { onClose: () => void; onDone: (id: stri
   return (
     <Modal title={l("Nouveau rapport de dépenses", "New expense report")} onClose={onClose}>
       <label className="mb-4 block"><span className="label">{l("Titre", "Title")}</span><input className="input" value={title} onChange={(e) => setTitle(e.target.value)} /></label>
-      <div className="grid gap-x-4 sm:grid-cols-2"><label className="mb-4 block"><span className="label">{l("Du", "From")}</span><input className="input" type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label><label className="mb-4 block"><span className="label">{l("Au", "To")}</span><input className="input" type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label></div>
+      <div className="grid grid-cols-1 gap-x-4 sm:grid-cols-2"><label className="mb-4 block"><span className="label">{l("Du", "From")}</span><input className="input" type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label><label className="mb-4 block"><span className="label">{l("Au", "To")}</span><input className="input" type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label></div>
       {error && <p role="alert" className="mb-3 text-sm text-danger">{error}</p>}
       <div className="flex justify-end gap-2"><button className="btn" onClick={onClose}>{l("Annuler", "Cancel")}</button>
         <button className="btn btn-primary" disabled={!title.trim()} onClick={async () => { try { const r = await api<{ id: string }>("/api/expenses/reports", { body: { title, periodStart: from, periodEnd: to } }); onClose(); await onDone(r.id); } catch (e) { setError(codeText(errMsg(e, "Error"), l)); } }}>{l("Créer", "Create")}</button></div>
@@ -104,7 +104,7 @@ function ReportView({ id, onBack }: { id: string; onBack: () => void }) {
   return (
     <>
       <PageHeader title={d.title} subtitle={`${fmtDate(d.periodStart, loc)} → ${fmtDate(d.periodEnd, loc)} · ${total(d.totalCents, d.totalKm, loc, l)}`}
-        actions={<div className="flex gap-2"><button className="btn" onClick={onBack}><ArrowLeft size={15} />{l("Retour", "Back")}</button>
+        actions={<div className="flex flex-wrap gap-2"><button className="btn" onClick={onBack}><ArrowLeft size={15} />{l("Retour", "Back")}</button>
           {d.editable && <button className="btn" onClick={() => setDlg({})}><Plus size={15} />{l("Dépense", "Expense")}</button>}
           {canSend && <button className="btn btn-primary" onClick={() => confirmDo(l("Envoyer ce rapport pour approbation ?", "Send this report for approval?"), () => void run(() => api(`/api/expenses/reports/${id}/submit`, { method: "POST" })))}><Send size={15} />{l("Envoyer", "Send")}</button>}
           {d.mine && d.state !== "paid" && <button className="btn btn-danger !p-2" aria-label="delete" onClick={() => confirmDo(l("Supprimer ce rapport et ses dépenses ?", "Delete this report and its expenses?"), () => void api(`/api/expenses/reports/${id}`, { method: "DELETE" }).then(onBack).catch((e) => setError(codeText(errMsg(e, "Error"), l))))}><Trash2 size={15} /></button>}</div>} />
@@ -181,7 +181,7 @@ function ItemDialog({ report, item, fav, onDone, onClose }: { report: Detail; it
 
   return (
     <Modal title={item ? l("Modifier la dépense", "Edit expense") : l("Nouvelle dépense", "New expense")} onClose={onClose} wide>
-      <div className="grid gap-x-4 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-x-4 sm:grid-cols-2">
         <label className="mb-4 block"><span className="label">{l("Type", "Type")}</span><select className="input" disabled={Boolean(item)} value={tk} onChange={(e) => { setTypeKey(e.target.value); setBillable(types.data?.find((x) => x.key === e.target.value)?.billable ?? false); }}>{types.data?.map((x) => <option key={x.key} value={x.key}>{l(x.labelFr, x.labelEn)}</option>)}</select></label>
         <label className="mb-4 block"><span className="label">{l("Date", "Date")}</span><input className="input" type="date" min={report.periodStart} max={report.periodEnd} value={spentOn} onChange={(e) => setSpentOn(e.target.value)} /></label>
         {trip ? (<>
