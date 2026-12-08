@@ -103,7 +103,7 @@ run("instance", "apps/instance/src/index.ts", {
   LICENSE_KEY: get("LICENSE_KEY"),
   CONSOLE_URL: `http://127.0.0.1:${CONSOLE_PORT}`,
   LICENSE_CHECK_MINUTES: "0.25", // dev: a suspend shows within seconds
-  APP_VERSION: "0.1.0",
+  APP_VERSION: JSON.parse(fs.readFileSync("package.json", "utf8")).version, // matches the repo so the dev stack never offers an "update" to an older pinned version
   INITIAL_ADMIN_EMAIL: get("INITIAL_ADMIN_EMAIL"),
   INITIAL_ADMIN_PASSWORD: get("INITIAL_ADMIN_PASSWORD"),
   APP_SECRET: get("APP_SECRET"),
