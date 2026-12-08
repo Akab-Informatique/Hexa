@@ -90,7 +90,8 @@ taskRoutes.get("/", requirePermission(...VIEW), async (c) => {
       order by (x.status = 'done'), x.due_date nulls last, array_position(array['urgent','high','normal','low'], x.priority), x.created_at desc limit 500`,
     args,
   );
-  return c.json(camelRows(r));
+  // Lists never show the description (the task window loads the full task): up to 20 000 characters x 500 rows is dead weight.
+  return c.json(camelRows<{ description?: string }>(r).map((t) => ({ ...t, description: (t.description ?? "").slice(0, 160) })));
 });
 
 /** The Pipeline's "my day": everything that needs me today, in order of urgency. */

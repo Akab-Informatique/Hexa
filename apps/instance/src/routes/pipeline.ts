@@ -222,15 +222,17 @@ pipelineRoutes.post("/tasks/:id/files", requirePermission(...EDIT), async (c) =>
 });
 /** Always a download, never shown in the page. */
 pipelineRoutes.get("/files/:fid", async (c) => {
-  const f = (await pool.query(`select f.* from task_files f join tasks t on t.id = f.task_id where f.id::text = $2 and ${VISIBLE}`, [auth(c).user.id, c.req.param("fid")])).rows[0];
+  if (!isUuid(c.req.param("fid"))) return c.json({ error: "not found" }, 404);
+  const f = (await pool.query(`select f.* from task_files f join tasks t on t.id = f.task_id where f.id = $2 and ${VISIBLE}`, [auth(c).user.id, c.req.param("fid")])).rows[0];
   if (!f) return c.json({ error: "not found" }, 404);
   return new Response(Buffer.from(f.data_b64, "base64"), { headers: { "content-type": "application/octet-stream", "x-content-type-options": "nosniff", "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(f.name)}` } });
 });
 pipelineRoutes.delete("/files/:fid", requirePermission(...EDIT), async (c) => {
-  const f = (await pool.query("select task_id from task_files where id::text = $1", [c.req.param("fid")])).rows[0];
+  if (!isUuid(c.req.param("fid"))) return c.json({ ok: true });
+  const f = (await pool.query("select task_id from task_files where id = $1", [c.req.param("fid")])).rows[0];
   if (!f) return c.json({ ok: true });
   const t = await editable(c, f.task_id);
   if (!t || t === "forbidden") return c.json({ error: "forbidden" }, 403);
-  await pool.query("delete from task_files where id::text = $1", [c.req.param("fid")]);
+  await pool.query("delete from task_files where id = $1", [c.req.param("fid")]);
   return c.json({ ok: true });
 });
