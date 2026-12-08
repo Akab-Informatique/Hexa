@@ -116,7 +116,7 @@ export default function TasksPage() {
       </Toolbar>
 
       <div className="glass overflow-x-auto p-2">
-        {list.data?.length === 0 ? <Empty>{l("Aucune tâche.", "No tasks.")}</Empty> : (
+        {list.isError ? <p role="alert" className="p-4 text-sm text-danger">{l("Impossible de charger les tâches.", "Could not load the tasks.")}</p> : list.isLoading ? <p className="p-4 text-sm text-muted">…</p> : list.data?.length === 0 ? <Empty>{l("Aucune tâche.", "No tasks.")}</Empty> : (
           <table className="grid">
             <thead><tr><th style={{ width: 40 }} /><th>{l("Tâche", "Task")}</th><th>{l("Client", "Client")}</th><th>{l("Assignée à", "Assignee")}</th><th>{l("Échéance", "Due")}</th><th className="text-right">{l("Temps", "Time")}</th><th>{l("Priorité", "Priority")}</th><th>{l("Statut", "Status")}</th></tr></thead>
             <tbody>{list.data?.map((t) => (

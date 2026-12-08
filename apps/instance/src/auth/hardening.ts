@@ -14,7 +14,7 @@ export const APP_CSP = [
   "font-src 'self' data:",
   "connect-src 'self'",
   "frame-src 'self' blob:",
-  "object-src 'none'",
+  "object-src 'self' blob:", // Chrome's built-in PDF viewer (invoice and file previews in a frame) is checked against object-src as well; no plugins exist, so this only lets it show our own PDFs
   "base-uri 'self'",
   "form-action 'self'",
   "frame-ancestors 'self'",
