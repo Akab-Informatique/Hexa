@@ -22,7 +22,7 @@ export const fr = {
     command_pipeline: "Opérations", portal: "Portail", evolutions: "Évolutions du portail",
     tasks_all: "Tâches",
     management: "Gestion", docs_sharepoint: "Documentation", services_catalogue: "Services", accounting_contracts: "Contrats", clients_all: "Clients", tracking: "Suivi fiscal",
-    accounting: "Comptabilité interne", accounting_invoices: "Factures", accounting_approvals: "Travail à facturer", accounting_vendors: "Fournisseurs et paiements",
+    accounting: "Comptabilité interne", accounting_invoices: "Factures", accounting_approvals: "Travail à facturer", accounting_clientbills: "Factures reçues des clients", accounting_vendors: "Fournisseurs et paiements",
     hr_staff: "Ressources humaines",
   },
   dashboard: {

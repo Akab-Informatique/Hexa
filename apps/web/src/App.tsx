@@ -41,10 +41,14 @@ const ClientDetail = lazy(() => import("./modules/clients/ClientDetail"));
 const InvoicesPage = lazy(() => import("./modules/accounting/InvoicesPage"));
 const ApprovalsPage = lazy(() => import("./modules/accounting/ApprovalsPage"));
 const VendorsPage = lazy(() => import("./modules/accounting/VendorsPage"));
+const ClientBillsPage = lazy(() => import("./modules/accounting/ClientBillsPage"));
+const ClientBillStaffDetail = lazy(() => import("./modules/accounting/ClientBillStaffDetail"));
 const HrPage = lazy(() => import("./modules/hr/HrPage"));
 const ClientHome = lazy(() => import("./portal/ClientHome"));
 const ClientInvoices = lazy(() => import("./portal/ClientInvoices"));
 const ClientContracts = lazy(() => import("./portal/ClientContracts"));
+const ClientBills = lazy(() => import("./portal/ClientBills"));
+const ClientBillDetail = lazy(() => import("./portal/ClientBillDetail"));
 const ClientSettings = lazy(() => import("./portal/ClientSettings"));
 
 /** Small accessible fallback; sits inside the shell so the menu stays put while a page loads. */
@@ -60,7 +64,7 @@ export default function App() {
   if (pathname === "/set-password") return <SetPassword />; // opened from the welcome email, before any sign-in
   return (
     <AuthProvider>
-      {({ me, can }) => (me.stage !== "ready" ? <Login /> : me.user?.kind === "client" ? <ClientSigned userLocale={me.user.locale} can={can} /> : <Signed userLocale={me.user?.locale} can={can} />)}
+      {({ me, can }) => (me.stage !== "ready" ? <Login /> : me.user?.kind === "client" ? <ClientSigned userLocale={me.user.locale} billRole={me.user.billRole} can={can} /> : <Signed userLocale={me.user?.locale} can={can} />)}
     </AuthProvider>
   );
 }
@@ -71,7 +75,7 @@ const PAGES: Record<string, ReactNode> = {
   "/my/calendar": <Wait><ConnectPage kind="calendar" /></Wait>, "/my/mail": <Wait><ConnectPage kind="mail" /></Wait>, "/my/timesheet": <Wait><TimesheetPage /></Wait>, "/my/expenses": <Wait><ExpensesPage /></Wait>, "/my/kb": <Wait><KbPage /></Wait>, "/my/procedures": <Wait><ProceduresPage /></Wait>,
   "/command/pipeline": <Wait><PipelinePage /></Wait>,
   "/clients": <Wait><ClientsPage /></Wait>, "/tracking": <Wait><TrackingPage /></Wait>, "/tasks": <Wait><TasksPage /></Wait>, "/docs": <Wait><DocsPage /></Wait>,
-  "/accounting/invoices": <Wait><InvoicesPage /></Wait>, "/accounting/contracts": <Wait><ContractsPage /></Wait>, "/services": <Wait><ServicesPage /></Wait>, "/accounting/approvals": <Wait><ApprovalsPage /></Wait>, "/accounting/vendors": <Wait><VendorsPage /></Wait>, "/hr": <Wait><HrPage /></Wait>, "/evolutions": <Wait><EvolutionsPage /></Wait>,
+  "/accounting/invoices": <Wait><InvoicesPage /></Wait>, "/accounting/contracts": <Wait><ContractsPage /></Wait>, "/services": <Wait><ServicesPage /></Wait>, "/accounting/approvals": <Wait><ApprovalsPage /></Wait>, "/accounting/vendors": <Wait><VendorsPage /></Wait>, "/accounting/client-bills": <Wait><ClientBillsPage /></Wait>, "/hr": <Wait><HrPage /></Wait>, "/evolutions": <Wait><EvolutionsPage /></Wait>,
 };
 
 function Signed({ userLocale, can }: { userLocale?: "fr" | "en"; can: (...k: string[]) => boolean }) {
@@ -90,6 +94,7 @@ function Signed({ userLocale, can }: { userLocale?: "fr" | "en"; can: (...k: str
     <Routes>
       <Route element={<AppShell />}>
         {items.map((i) => <Route key={i.path} path={i.path} element={can(...(Array.isArray(i.permission) ? i.permission : [i.permission])) ? PAGES[i.path] : denied} />)}
+        <Route path="/accounting/client-bills/:id" element={can("accounting.clientbills.view", "accounting.clientbills.manage") ? <Wait><ClientBillStaffDetail /></Wait> : denied} />
         <Route path="/clients/:id" element={can("clients.view") ? <Wait><ClientDetail /></Wait> : denied} />
       </Route>
       <Route path="/admin" element={<AdminLayout />}>
@@ -109,7 +114,7 @@ function Signed({ userLocale, can }: { userLocale?: "fr" | "en"; can: (...k: str
 }
 
 /** Client portal users: their own shell and pages; anything else goes back to the home page. */
-function ClientSigned({ userLocale, can }: { userLocale?: "fr" | "en"; can: (...k: string[]) => boolean }) {
+function ClientSigned({ userLocale, billRole, can }: { userLocale?: "fr" | "en"; billRole?: "entry" | "approver" | null; can: (...k: string[]) => boolean }) {
   const { t } = useTranslation();
   useEffect(() => {
     try { if (userLocale && !localStorage.getItem("hexa.lang")) setLanguage(userLocale); } catch { /* ignore */ }
@@ -120,6 +125,8 @@ function ClientSigned({ userLocale, can }: { userLocale?: "fr" | "en"; can: (...
       <Route element={<ClientShell />}>
         <Route index element={can("clientportal.view") ? <Wait><ClientHome /></Wait> : denied} />
         <Route path="/invoices" element={can("clientportal.invoices.view") ? <Wait><ClientInvoices /></Wait> : denied} />
+        <Route path="/bills" element={billRole && can("clientportal.view") ? <Wait><ClientBills /></Wait> : denied} />
+        <Route path="/bills/:id" element={billRole && can("clientportal.view") ? <Wait><ClientBillDetail /></Wait> : denied} />
         <Route path="/contracts" element={can("clientportal.contracts.view") ? <Wait><ClientContracts /></Wait> : denied} />
         <Route path="/documents" element={can("clientportal.docs.view") ? <Wait><DocsPage /></Wait> : denied} />
         <Route path="/settings" element={<Wait><ClientSettings /></Wait>} />

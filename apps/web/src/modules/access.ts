@@ -13,6 +13,7 @@ export const MODIFY: Record<string, string[]> = {
   "/accounting/invoices": ["accounting.invoices.edit"],
   "/accounting/contracts": ["clients.contracts.edit"],
   "/services": ["services.manage"],
+  "/accounting/client-bills": ["accounting.clientbills.manage"],
   "/accounting/vendors": ["accounting.vendors.manage"],
   "/hr": ["hr.manage"],
   "/evolutions": ["evolutions.edit"],

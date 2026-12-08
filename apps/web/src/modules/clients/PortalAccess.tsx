@@ -7,7 +7,7 @@ import { fmtDate, useL, useLocale } from "../../lib/l";
 import { Chip, confirmDo, Empty, errMsg } from "../../components/kit";
 import { Modal } from "../../components/ui";
 
-interface Contact { id: string; name: string; email: string; title: string; userId: string | null; active: boolean | null; lastLoginAt: string | null }
+interface Contact { id: string; name: string; email: string; title: string; userId: string | null; active: boolean | null; lastLoginAt: string | null; billRole?: "entry" | "approver" | null }
 interface Rule { id: string; driveId: string; driveName: string; path: string; level: string }
 interface Portal { contacts: Contact[]; rules: Rule[]; mail: boolean }
 
@@ -22,6 +22,7 @@ export function PortalAccess({ clientId }: { clientId: string }) {
   const [link, setLink] = useState<string | null>(null);
   const [folder, setFolder] = useState(false);
   const manage = can("clients.users.manage");
+  const billManage = can("accounting.clientbills.manage");
   const refresh = () => qc.invalidateQueries({ queryKey: ["client-portal", clientId] });
   const code: Record<string, [string, string]> = {
     contact_email_missing: ["Ce contact n'a pas de courriel valide.", "This contact has no valid email."], email_used: ["Ce courriel est déjà utilisé par un autre compte.", "This email is already used by another account."],
@@ -48,6 +49,11 @@ export function PortalAccess({ clientId }: { clientId: string }) {
               <li key={k.id} className="flex flex-wrap items-center gap-3 p-2">
                 <div className="min-w-0 flex-1"><div className="text-sm font-medium">{k.name}</div><div className="text-xs text-muted">{k.email || l("pas de courriel", "no email")}{on && k.lastLoginAt ? ` · ${l("dernière connexion", "last sign-in")} ${fmtDate(k.lastLoginAt, loc)}` : ""}</div></div>
                 <Chip tone={on ? "ok" : "off"}>{on ? (k.lastLoginAt ? l("Accès actif", "Access on") : l("Invité", "Invited")) : k.userId ? l("Accès retiré", "Access removed") : l("Aucun accès", "No access")}</Chip>
+                {on && billManage && (
+                  <label className="flex min-w-0 items-center gap-1 text-xs text-muted">{l("Factures fournisseurs", "Supplier bills")}
+                    <select className="input !w-auto !py-1 text-xs" aria-label={l("Rôle factures fournisseurs", "Supplier bills role")} value={k.billRole ?? ""}
+                      onChange={(e) => void act(() => api(`/api/clients/${clientId}/portal/${k.id}/bill-role`, { method: "PUT", body: { role: e.target.value || null } }), ["Rôle enregistré.", "Role saved."])}>
+                      <option value="">{l("Aucun", "None")}</option><option value="entry">{l("Saisie", "Entry")}</option><option value="approver">{l("Approbation", "Approver")}</option></select></label>)}
                 {manage && (on
                   ? <><button className="btn !py-1 text-xs" onClick={() => void act(() => api(`/api/clients/${clientId}/portal/${k.id}/resend`, { body: {} }), ["", ""])}><Mail size={13} />{l("Renvoyer le lien", "Resend link")}</button>
                       <button className="btn btn-danger !py-1 text-xs" onClick={() => confirmDo(l("Retirer l'accès au portail ?", "Remove portal access?"), () => void act(() => api(`/api/clients/${clientId}/portal/${k.id}`, { method: "DELETE" }), ["Accès retiré.", "Access removed."]))}><UserMinus size={13} />{l("Retirer", "Remove")}</button></>
@@ -55,6 +61,7 @@ export function PortalAccess({ clientId }: { clientId: string }) {
               </li>);
           })}</ul>)}
         {msg && <p role="status" className="p-2 text-sm" style={{ color: msg.ok ? "var(--ok)" : "var(--danger)" }}>{msg.text}</p>}
+        {billManage && <p className="p-2 text-xs text-muted">{l("Rôle Approbation : la double authentification (application) est exigée à la prochaine connexion de la personne.", "Approver role: two-factor authentication (authenticator app) is required at the person's next sign-in.")}</p>}
         <p className="p-2 text-xs text-muted">{l("Le contact reçoit un courriel avec un lien pour choisir son mot de passe. Il ne voit que les données de cette entreprise.", "The contact gets an email with a link to choose a password. They only see this company's data.")}</p>
       </div>
 

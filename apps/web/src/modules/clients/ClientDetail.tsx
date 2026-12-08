@@ -1,4 +1,5 @@
 import { PortalAccess } from "./PortalAccess";
+import { ClientBillsTab } from "./ClientBillsTab";
 import { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -27,7 +28,7 @@ interface Detail {
   referralSource: string; referralName: string; referralClientId: string | null; referralClientName: string | null; referralDetail: string; hourlyRate?: number | null; defaultHourlyRate?: number; [k: string]: unknown;
 }
 interface InvoiceRow { id: string; number: string; status: string; view: string; total: number; balance: number; issueDate: string; dueDate: string }
-type Tab = "info" | "contacts" | "contracts" | "tasks" | "invoices" | "billing" | "tracking";
+type Tab = "info" | "contacts" | "contracts" | "tasks" | "invoices" | "billing" | "tracking" | "bills";
 
 export default function ClientDetail() {
   const { id = "" } = useParams();
@@ -38,7 +39,7 @@ export default function ClientDetail() {
   const { can } = useAuth();
   const qc = useQueryClient();
   const [sp] = useSearchParams();
-  const [tab, setTab] = useState<Tab | "">(() => { const t = sp.get("tab"); return t && ["info", "contacts", "contracts", "tasks", "invoices", "billing", "tracking"].includes(t) ? (t as Tab) : ""; });
+  const [tab, setTab] = useState<Tab | "">(() => { const t = sp.get("tab"); return t && ["info", "contacts", "contracts", "tasks", "invoices", "billing", "tracking", "bills"].includes(t) ? (t as Tab) : ""; });
   const [dialog, setDialog] = useState<null | { kind: "client" } | { kind: "contact"; row?: Contact } | { kind: "newContract" } | { kind: "order" }>(null);
   const [openContract, setOpenContract] = useState<string | null>(null);
   const [error, setError] = useState("");
@@ -52,13 +53,14 @@ export default function ClientDetail() {
   const refresh = async () => { await qc.invalidateQueries({ queryKey: ["client", id] }); await qc.invalidateQueries({ queryKey: ["clients"] }); };
 
   const allowed: Record<Tab, boolean> = {
-    info: true, contacts: can("clients.contacts.view"), contracts: can("clients.contracts.view"), tasks: can("tasks.view", "command.pipeline.view"), invoices: invoiceRight, billing: billingRight, tracking: can("clients.tracking.view", "clients.tracking.edit"),
+    info: true, contacts: can("clients.contacts.view"), contracts: can("clients.contracts.view"), tasks: can("tasks.view", "command.pipeline.view"), invoices: invoiceRight, billing: billingRight, tracking: can("clients.tracking.view", "clients.tracking.edit"), bills: can("accounting.clientbills.view", "accounting.clientbills.manage"),
   };
   const labels: Record<Tab, string> = {
     info: l("Infos", "Info"), contacts: `${l("Contacts", "Contacts")}${c ? ` (${c.contacts.length})` : ""}`, contracts: `${l("Contrats", "Contracts")}${c ? ` (${c.contracts.length})` : ""}`,
-    tasks: l("Tâches", "Tasks"), invoices: l("Factures", "Invoices"), billing: l("Facturation", "Invoicing"), tracking: l("Suivi fiscal", "Tax follow-up"),
+    tasks: l("Tâches", "Tasks"), invoices: l("Factures", "Invoices"), billing: l("Facturation", "Invoicing"), tracking: l("Suivi fiscal", "Tax follow-up"), bills: l("Factures fournisseurs", "Supplier bills"),
   };
-  const ordered = (order.data?.order ?? (["info", "contacts", "contracts", "tasks", "invoices", "billing", "tracking"] as Tab[])).filter((k) => allowed[k]);
+  // "bills" comes last: the saved order comes from the server, which does not know this tab.
+  const ordered = [...(order.data?.order ?? (["info", "contacts", "contracts", "tasks", "invoices", "billing", "tracking"] as Tab[])), "bills" as Tab].filter((k, i, a) => a.indexOf(k) === i && allowed[k]);
   // The first tab of the shared order is the one a client page opens on.
   const active = (tab && ordered.includes(tab) ? tab : ordered[0] ?? "info") as Tab;
 
@@ -193,6 +195,7 @@ export default function ClientDetail() {
         </section>
       )}
 
+      {active === "bills" && <ClientBillsTab clientId={id} />}
       {active === "billing" && <BillingTab c={c} editable={can("clients.billing.manage")} onSaved={refresh} />}
 
       {dialog?.kind === "client" && (

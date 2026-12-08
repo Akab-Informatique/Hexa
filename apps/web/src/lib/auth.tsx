@@ -6,7 +6,7 @@ import { clearPopupSeen } from "./notifications";
 export type Stage = "anonymous" | "mfa" | "mfa-setup" | "password" | "ready";
 export interface User {
   id: string; email: string; name: string; kind: "staff" | "client"; locale: "fr" | "en";
-  isMaster: boolean; totpEnabled: boolean; clientId: string | null;
+  isMaster: boolean; totpEnabled: boolean; clientId: string | null; billRole?: "entry" | "approver" | null;
 }
 interface Me { stage: Stage; user?: User; rights?: string[]; mfaRequired?: boolean }
 interface Ctx {

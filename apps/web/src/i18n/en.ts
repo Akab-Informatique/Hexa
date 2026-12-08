@@ -23,7 +23,7 @@ export const en: Dict = {
     command_pipeline: "Operations",
     tasks_all: "Tasks",
     management: "Management", docs_sharepoint: "Documentation", services_catalogue: "Services", accounting_contracts: "Contracts", clients_all: "Clients", tracking: "Tax follow-up",
-    accounting: "Internal accounting", accounting_invoices: "Invoices", accounting_approvals: "Work to bill", accounting_vendors: "Vendors and payments",
+    accounting: "Internal accounting", accounting_invoices: "Invoices", accounting_approvals: "Work to bill", accounting_clientbills: "Bills received from clients", accounting_vendors: "Vendors and payments",
     hr_staff: "Human resources",
   },
   dashboard: {

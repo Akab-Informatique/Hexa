@@ -1,4 +1,4 @@
-import { BookOpen, Briefcase, CalendarCheck, CalendarDays, CheckSquare, Clock, FileText, FolderOpen, Inbox, LayoutDashboard, ListChecks, Receipt, Truck, UserCog, Users, Workflow, Wrench, ClipboardCheck, Landmark, Wallet, Package, FileSignature, Lightbulb, type LucideIcon } from "lucide-react";
+import { BookOpen, Briefcase, CalendarCheck, CalendarDays, CheckSquare, Clock, FileText, FolderOpen, Inbox, LayoutDashboard, ListChecks, Receipt, Truck, UserCog, Users, Workflow, Wrench, ClipboardCheck, FileCheck2, Landmark, Wallet, Package, FileSignature, Lightbulb, type LucideIcon } from "lucide-react";
 
 export interface NavItem {
   path: string;
@@ -35,6 +35,7 @@ export const NAV: NavSection[] = [
     { path: "/accounting/invoices", labelKey: "nav.accounting_invoices", icon: Receipt, permission: ["accounting.invoices.view", "accounting.invoices.edit", "accounting.invoices.manage"] },
     { path: "/accounting/contracts", labelKey: "nav.accounting_contracts", icon: FileSignature, permission: ["clients.contracts.view"] },
     { path: "/services", labelKey: "nav.services_catalogue", icon: Package, permission: ["services.view", "services.manage"] },
+    { path: "/accounting/client-bills", labelKey: "nav.accounting_clientbills", icon: FileCheck2, permission: ["accounting.clientbills.view", "accounting.clientbills.manage"] },
     { path: "/accounting/vendors", labelKey: "nav.accounting_vendors", icon: Truck, permission: ["accounting.vendors.view", "accounting.vendors.manage"] },
     { path: "/hr", labelKey: "nav.hr_staff", icon: UserCog, permission: ["hr.view", "hr.manage"] },
   ] },

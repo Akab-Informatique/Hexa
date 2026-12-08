@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { FolderOpen, Home, LogOut, Menu, Receipt, ScrollText, Settings, X } from "lucide-react";
+import { FileCheck2, FolderOpen, Home, LogOut, Menu, Receipt, ScrollText, Settings, X } from "lucide-react";
 import { useAuth } from "../lib/auth";
 import { api } from "../lib/api";
 import { useL } from "../lib/l";
@@ -12,6 +12,7 @@ import { BrandMark, LanguageToggle } from "../components/ui";
 export const CLIENT_NAV = [
   { path: "/", right: "clientportal.view", icon: Home, fr: "Accueil", en: "Home" },
   { path: "/invoices", right: "clientportal.invoices.view", icon: Receipt, fr: "Factures", en: "Invoices" },
+  { path: "/bills", right: "clientportal.view", icon: FileCheck2, fr: "Factures fournisseurs", en: "Supplier bills", needsBillRole: true },
   { path: "/contracts", right: "clientportal.contracts.view", icon: ScrollText, fr: "Contrats", en: "Contracts" },
   { path: "/documents", right: "clientportal.docs.view", icon: FolderOpen, fr: "Documents", en: "Documents" },
   { path: "/settings", right: "clientportal.view", icon: Settings, fr: "Mon compte", en: "My account" },
@@ -25,7 +26,7 @@ export default function ClientShell() {
   const { pathname } = useLocation();
   const [drawer, setDrawer] = useState(false);
   useEffect(() => setDrawer(false), [pathname]);
-  const items = CLIENT_NAV.filter((i) => can(i.right));
+  const items = CLIENT_NAV.filter((i) => can(i.right) && (!("needsBillRole" in i) || Boolean(me.user?.billRole)));
 
   const sidebar = (
     <aside className="glass flex h-full w-64 flex-col p-4" aria-label="Navigation">
