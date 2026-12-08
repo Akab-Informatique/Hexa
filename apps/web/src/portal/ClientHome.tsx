@@ -27,11 +27,11 @@ export default function ClientHome() {
           <Link to="/invoices" className="glass flex items-center justify-center p-4 text-sm font-medium hover:brightness-125">{l("Voir mes factures", "See my invoices")}</Link>
         </div>
       )}
-      {can("clientportal.board.view") && (
+      {can("clientportal.board.view") && (board.data ?? []).length > 0 && (
         <>
           <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-muted">{l("Messages", "Messages")}</h2>
           <div className="space-y-3">
-            {(board.data ?? []).length === 0 ? <div className="glass"><Empty>{l("Aucun message pour le moment.", "No messages yet.")}</Empty></div> : board.data!.map((m) => (
+            {board.data!.map((m) => (
               <article key={m.id} className="glass p-5" style={m.pinned ? { borderColor: "var(--brand)" } : undefined}>
                 <div className="flex items-start justify-between gap-3"><h3 className="font-semibold">{m.title}</h3>{m.pinned && <Pin size={14} className="shrink-0 text-muted" />}</div>
                 <div className="mb-2 text-xs text-muted">{fmtDate(m.createdAt, loc)}{m.authorName ? ` · ${m.authorName}` : ""}</div>
