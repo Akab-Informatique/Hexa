@@ -60,7 +60,7 @@ meetingRoutes.put("/points/order", needManage, async (c) => {
 
 meetingRoutes.patch("/points/:id", needEdit, async (c) => {
   const row = (await pool.query("select author_id from meeting_points where id::text = $1", [c.req.param("id")])).rows[0];
-  if (!row) return c.json({ error: "not found" }, 404);
+  if (!row) return c.json({ error: "not_found" }, 404);
   const d = await body(c, z.object({ done: z.boolean().optional(), archived: z.boolean().optional(), title: z.string().min(1).max(300).optional(), body: z.string().max(5000).optional(), snoozeUntil: Day.nullable().optional() }));
   // Anyone in the meeting settles, puts off or restores a point; only the author or a manager rewrites it.
   if ((d.title !== undefined || d.body !== undefined) && row.author_id !== auth(c).user.id && !manage(c)) return c.json({ error: "forbidden" }, 403);
@@ -92,7 +92,7 @@ meetingRoutes.get("/points/:id/notes", async (c) => {
 });
 meetingRoutes.post("/points/:id/notes", needEdit, async (c) => {
   const d = await body(c, z.object({ body: z.string().min(1).max(5000) }));
-  if (!(await pool.query("select 1 from meeting_points where id::text = $1", [c.req.param("id")])).rowCount) return c.json({ error: "not found" }, 404);
+  if (!(await pool.query("select 1 from meeting_points where id::text = $1", [c.req.param("id")])).rowCount) return c.json({ error: "not_found" }, 404);
   await pool.query("insert into meeting_point_notes (point_id, user_id, body) values ($1,$2,$3)", [c.req.param("id"), auth(c).user.id, d.body]);
   return c.json({ ok: true }, 201);
 });
@@ -139,7 +139,7 @@ meetingRoutes.put("/events/:id", needManage, async (c) => {
   const d = await body(c, EventInput);
   if (d.start && d.end && d.end <= d.start) return c.json({ error: "event_times" }, 400);
   const r = await pool.query("update meeting_events set event_date = $2, start_time = $3, end_time = $4, title = $5, note = coalesce($6,''), user_id = $7 where id::text = $1", [c.req.param("id"), d.date, d.start ?? null, d.end ?? null, d.title, d.note, d.userId ?? null]);
-  return r.rowCount ? c.json({ ok: true }) : c.json({ error: "not found" }, 404);
+  return r.rowCount ? c.json({ ok: true }) : c.json({ error: "not_found" }, 404);
 });
 meetingRoutes.delete("/events/:id", needManage, async (c) => {
   await pool.query("delete from meeting_events where id::text = $1", [c.req.param("id")]);
@@ -149,7 +149,7 @@ meetingRoutes.delete("/events/:id", needManage, async (c) => {
 // Absences are added and removed from the week planner (the same rows HR and timesheets read).
 meetingRoutes.post("/absences", needManage, async (c) => {
   const d = await body(c, z.object({ userId: z.string().uuid(), kind: z.enum(["vacation", "sick", "training", "personal", "other"]), startsOn: Day, endsOn: Day, note: z.string().max(500).optional() }));
-  if (d.endsOn < d.startsOn) return c.json({ error: "the end date is before the start date" }, 400);
+  if (d.endsOn < d.startsOn) return c.json({ error: "end_before_start" }, 400);
   const r = await pool.query("insert into absences (user_id, kind, starts_on, ends_on, note, created_by) values ($1,$2,$3,$4,coalesce($5,''),$6) returning id", [d.userId, d.kind, d.startsOn, d.endsOn, d.note, auth(c).user.id]);
   return c.json({ id: r.rows[0].id }, 201);
 });
@@ -183,7 +183,7 @@ meetingRoutes.patch("/projects/:id", needEdit, async (c) => {
   const r = await pool.query(
     "update meeting_projects set name = coalesce($2,name), client_id = case when $3 then $4 else client_id end, due_date = case when $5 then $6::date else due_date end, status = coalesce($7,status) where id::text = $1",
     [id, d.name ?? null, d.clientId !== undefined, d.clientId ?? null, d.dueDate !== undefined, d.dueDate ?? null, d.status ?? null]);
-  if (!r.rowCount) return c.json({ error: "not found" }, 404);
+  if (!r.rowCount) return c.json({ error: "not_found" }, 404);
   if (d.memberIds) {
     await pool.query("delete from meeting_project_members where project_id::text = $1", [id]);
     for (const u of d.memberIds) await pool.query("insert into meeting_project_members select id, $2 from meeting_projects where id::text = $1 on conflict do nothing", [id, u]);

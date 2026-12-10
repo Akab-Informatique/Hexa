@@ -36,6 +36,7 @@ import { timeAdminRoutes } from "./routes/timeAdmin.ts";
 import { serviceRoutes } from "./routes/services.ts";
 import { invoicingRoutes } from "./routes/invoicing.ts";
 import { creditNoteRoutes } from "./routes/creditNotes.ts";
+import { reportRoutes } from "./routes/reports.ts";
 import { meetingRoutes } from "./routes/meeting.ts";
 import { pipelineRoutes } from "./routes/pipeline.ts";
 import { vendorPaymentRoutes } from "./routes/vendorPayments.ts";
@@ -45,8 +46,11 @@ import { microsoftRoutes } from "./routes/microsoft.ts";
 import { quickbooksRoutes } from "./routes/quickbooks.ts";
 import { classRoutes } from "./routes/classes.ts";
 import { directoryRoutes } from "./routes/directory.ts";
+import { massMailingRoutes, publicUnsubscribeRoutes } from "./routes/massMailing.ts";
+import { ensureIcons } from "./lib/brandingIcons.ts";
 import { integrationRoutes } from "./routes/integrations.ts";
-import { ZodError } from "zod";
+import { z, ZodError } from "zod";
+import { errorText, frZodErrorMap, pgError, zodIssues } from "@hexa/shared/errors";
 
 async function updater<T>(path: string, init?: RequestInit): Promise<T | null> {
   if (!config.updaterUrl) return null;
@@ -62,6 +66,9 @@ async function updater<T>(path: string, init?: RequestInit): Promise<T | null> {
   }
 }
 
+// Validation messages are in Québec French everywhere (a schema with its own message keeps it).
+z.setErrorMap(frZodErrorMap);
+
 export function buildApp(): Hono<Env> {
   const app = new Hono<Env>();
 
@@ -73,6 +80,17 @@ export function buildApp(): Hono<Env> {
   const gzip = compress();
   app.use("*", securityHeaders);
   app.use("/api/*", (c, next) => (NO_COMPRESS.test(c.req.path) ? next() : gzip(c, next)));
+  // Every JSON error answer carries `message` in French next to its `error` code (set here once, so no route can forget it).
+  app.use("/api/*", async (c, next) => {
+    await next();
+    const res = c.res;
+    if (res.status < 400 || !res.headers.get("content-type")?.includes("application/json")) return;
+    const data = (await res.clone().json().catch(() => null)) as Record<string, unknown> | null;
+    if (!data || typeof data.error !== "string" || data.message !== undefined) return;
+    const headers = new Headers(res.headers);
+    headers.delete("content-length");
+    c.res = new Response(JSON.stringify({ ...data, message: errorText(data.error) }), { status: res.status, headers });
+  });
   app.use("/api/*", requestSizeLimit);
   app.use("/api/*", sameOriginWrites);
   app.use("/api/*", loadAuth);
@@ -80,6 +98,8 @@ export function buildApp(): Hono<Env> {
   app.use("/api/config", rateLimit("public", 300));
   app.use("/api/branding/*", rateLimit("public", 300));
   app.use("/api/version", rateLimit("public", 300));
+  app.use("/api/public/*", rateLimit("public-unsub", 30)); // unsubscribe links: a person clicks once; 30 a minute per address is generous
+  app.post("/api/mass-mailings/preview", rateLimit("mass-preview", 60));
   app.use("/api/*", async (c, next) => (c.req.method === "GET" && /\/pdf$|\/preview-pdf$/.test(c.req.path) ? rateLimit("pdf", 120)(c, next) : next()));
   app.post("/api/accounting/invoices/preview-pdf", rateLimit("pdf", 120));
   app.use("/api/admin/branding/*", async (c, next) => (c.req.method !== "GET" && /(from-site|-from-url)$/.test(c.req.path) ? rateLimit("import", 30)(c, next) : next())); // admins only and SSRF-guarded: 30 leaves room for a few tries without allowing a crawl
@@ -95,7 +115,7 @@ export function buildApp(): Hono<Env> {
   // The firm's own logo, uploaded in Administration. Public: the sign-in screen shows it.
   app.get("/api/branding/logo", async (c) => {
     const logo = await getSetting<{ type: string; b64: string }>("branding_logo");
-    if (!logo) return c.json({ error: "not found" }, 404);
+    if (!logo) return c.json({ error: "not_found" }, 404);
     return new Response(Buffer.from(logo.b64, "base64"), { headers: {
       "content-type": logo.type, "x-content-type-options": "nosniff", "cache-control": "public, max-age=3600",
       "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
@@ -104,11 +124,26 @@ export function buildApp(): Hono<Env> {
   // The tab icon (public: the sign-in screen sets it before anyone is signed in).
   app.get("/api/branding/favicon", async (c) => {
     const icon = await getSetting<{ type: string; b64: string }>("branding_favicon");
-    if (!icon) return c.json({ error: "not found" }, 404);
+    if (!icon) return c.json({ error: "not_found" }, 404);
     return new Response(Buffer.from(icon.b64, "base64"), { headers: {
       "content-type": icon.type, "x-content-type-options": "nosniff", "cache-control": "public, max-age=3600",
       "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
     } });
+  });
+  // Square tab icons built from the logo (public: the sign-in screen sets them). An uploaded PNG tab icon keeps priority for the 32 one.
+  const pngReply = (b64: string) => new Response(Buffer.from(b64, "base64"), { headers: { "content-type": "image/png", "x-content-type-options": "nosniff", "cache-control": "public, max-age=3600" } });
+  const explicitPng = async () => { const f = await getSetting<{ type: string; b64: string }>("branding_favicon"); return f?.type === "image/png" ? f : null; };
+  app.get("/api/branding/icon-32.png", async (c) => {
+    const f = await explicitPng();
+    if (f) return pngReply(f.b64);
+    const i = await ensureIcons();
+    return i ? pngReply(i.i32.b64) : c.json({ error: "not_found" }, 404);
+  });
+  app.get("/api/branding/apple-touch-icon.png", async (c) => {
+    const i = await ensureIcons();
+    if (i) return pngReply(i.i180.b64);
+    const f = await explicitPng();
+    return f ? pngReply(f.b64) : c.json({ error: "not_found" }, 404);
   });
   app.get("/api/config", (c) => {
     const lic = license.current();
@@ -127,6 +162,8 @@ export function buildApp(): Hono<Env> {
   app.route("/api/admin/time", timeAdminRoutes);
   app.route("/api/admin/classes", classRoutes);
   app.route("/api/admin", adminRoutes);
+  app.route("/api/mass-mailings", massMailingRoutes);
+  app.route("/api/public", publicUnsubscribeRoutes);
 
   // Business modules. Each route file enforces its own permissions (see packages/shared/src/permissions.ts).
   app.route("/api/clients", portalAdminRoutes);
@@ -150,6 +187,7 @@ export function buildApp(): Hono<Env> {
   app.route("/api/accounting", mailingRoutes);
   app.route("/api/accounting", emailTemplateRoutes);
   app.route("/api/accounting", vendorPaymentRoutes);
+  app.route("/api/reports", reportRoutes);
   app.route("/api/accounting", creditNoteRoutes);
   app.route("/api/accounting", invoicingRoutes);
   app.route("/api/accounting", accountingRoutes);
@@ -161,11 +199,12 @@ export function buildApp(): Hono<Env> {
   app.route("/api/directory", directoryRoutes);
 
   app.onError((err, c) => {
-    if (err instanceof ZodError) return c.json({ error: err.issues.map((i) => i.path.join(".") + ": " + i.message).join("; ") }, 400);
-    // A malformed id in the address (not a uuid, not a number) is a missing record, not a server fault.
-    if ((err as { code?: string }).code === "22P02") return c.json({ error: "not found" }, 404);
+    if (err instanceof ZodError) return c.json({ error: "validation", ...zodIssues(err) }, 400);
+    // Database refusals the person can act on (duplicate, still in use, missing field, bad value; a malformed id in the address is a missing record).
+    const pg = pgError((err as { code?: string }).code);
+    if (pg) return c.json({ error: pg.error, message: errorText(pg.error) }, pg.status);
     console.error(err);
-    return c.json({ error: "internal error" }, 500);
+    return c.json({ error: "internal", message: errorText("internal") }, 500);
   });
 
   // Module routes require a signed-in user and a usable license.
@@ -190,7 +229,7 @@ export function buildApp(): Hono<Env> {
   // "Check now": ask the console right away instead of waiting for the hourly check.
   let lastManualCheck = 0;
   app.post("/api/update/check", requirePermission("admin.updates.install"), async (c) => {
-    if (Date.now() - lastManualCheck < 5_000) return c.json({ error: "too many checks" }, 429);
+    if (Date.now() - lastManualCheck < 5_000) return c.json({ error: "too_many_checks" }, 429);
     lastManualCheck = Date.now();
     await license.check();
     return c.json(await updateStatus());
@@ -199,14 +238,14 @@ export function buildApp(): Hono<Env> {
   app.post("/api/update/apply", requirePermission("admin.updates.install"), async (c) => {
     const a = c.get("auth")!;
     const target = license.current().pinnedVersion;
-    if (!VERSION_RE.test(target) || compareVersions(target, config.version) <= 0) return c.json({ error: "no update available" }, 409);
+    if (!VERSION_RE.test(target) || compareVersions(target, config.version) <= 0) return c.json({ error: "no_update" }, 409);
     const res = await updater<{ accepted?: boolean; error?: string }>("/apply", { method: "POST", body: JSON.stringify({ version: target }) });
-    if (!res) return c.json({ error: "updater unreachable" }, 502);
+    if (!res) return c.json({ error: "updater_unreachable" }, 502);
     if (res.accepted) await audit("update.applied", { userId: a.user.id, target, detail: { from: config.version, to: target }, ip: clientIp(c) });
     return c.json(res, res.accepted ? 202 : 409);
   });
 
-  app.all("/api/*", (c) => c.json({ error: "not found" }, 404));
+  app.all("/api/*", (c) => c.json({ error: "not_found" }, 404));
 
   // ---- Single-page app: static assets, with index.html fallback for client-side routes ----
   const index = path.resolve(config.webDir, "index.html");

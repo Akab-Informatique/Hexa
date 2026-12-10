@@ -27,6 +27,8 @@ const ExpensesPage = lazy(() => import("./modules/mytools/ExpensesPage"));
 const TimeTypesPage = lazy(() => import("./admin/TimeTypesPage"));
 const ClassesPage = lazy(() => import("./admin/ClassesPage"));
 const UpdatesPage = lazy(() => import("./admin/UpdatesPage"));
+const MassMailingPage = lazy(() => import("./modules/mailing/MassMailingPage"));
+const UnsubscribePage = lazy(() => import("./modules/mailing/UnsubscribePage"));
 const ContractsPage = lazy(() => import("./modules/accounting/ContractsPage"));
 const ServicesPage = lazy(() => import("./modules/accounting/ServicesPage"));
 const KbPage = lazy(() => import("./modules/mytools/KnowledgePages").then((m) => ({ default: m.KbPage })));
@@ -38,6 +40,7 @@ const TasksPage = lazy(() => import("./modules/tasks/TasksPage"));
 const ClientsPage = lazy(() => import("./modules/clients/ClientsPage"));
 const TrackingPage = lazy(() => import("./modules/clients/TrackingPage"));
 const ClientDetail = lazy(() => import("./modules/clients/ClientDetail"));
+const WeeklyBilledPage = lazy(() => import("./modules/accounting/WeeklyBilledPage"));
 const InvoicesPage = lazy(() => import("./modules/accounting/InvoicesPage"));
 const ApprovalsPage = lazy(() => import("./modules/accounting/ApprovalsPage"));
 const VendorsPage = lazy(() => import("./modules/accounting/VendorsPage"));
@@ -60,6 +63,9 @@ export default function App() {
   useBranding(); // applies the tenant's colors to the whole app, including the login screen
   const { pathname } = useLocation();
   const license = useLicense();
+  // Public page opened from the unsubscribe link of a mass email: no sign-in, no license screen (the law requires the way out to keep working).
+  const unsub = /^\/desabonnement\/([^/]+)\/?$/.exec(pathname);
+  if (unsub) return <Wait><UnsubscribePage token={decodeURIComponent(unsub[1]!)} /></Wait>;
   if (!license.usable) return <SuspendedScreen />; // suspended, expired or unverified: nothing else is shown, signed in or not
   if (pathname === "/set-password") return <SetPassword />; // opened from the welcome email, before any sign-in
   return (
@@ -75,7 +81,7 @@ const PAGES: Record<string, ReactNode> = {
   "/my/calendar": <Wait><ConnectPage kind="calendar" /></Wait>, "/my/mail": <Wait><ConnectPage kind="mail" /></Wait>, "/my/timesheet": <Wait><TimesheetPage /></Wait>, "/my/expenses": <Wait><ExpensesPage /></Wait>, "/my/kb": <Wait><KbPage /></Wait>, "/my/procedures": <Wait><ProceduresPage /></Wait>,
   "/command/pipeline": <Wait><PipelinePage /></Wait>,
   "/clients": <Wait><ClientsPage /></Wait>, "/tracking": <Wait><TrackingPage /></Wait>, "/tasks": <Wait><TasksPage /></Wait>, "/docs": <Wait><DocsPage /></Wait>,
-  "/accounting/invoices": <Wait><InvoicesPage /></Wait>, "/accounting/contracts": <Wait><ContractsPage /></Wait>, "/services": <Wait><ServicesPage /></Wait>, "/accounting/approvals": <Wait><ApprovalsPage /></Wait>, "/accounting/vendors": <Wait><VendorsPage /></Wait>, "/accounting/client-bills": <Wait><ClientBillsPage /></Wait>, "/hr": <Wait><HrPage /></Wait>, "/evolutions": <Wait><EvolutionsPage /></Wait>,
+  "/accounting/invoices": <Wait><InvoicesPage /></Wait>, "/accounting/weekly-billed": <Wait><WeeklyBilledPage /></Wait>, "/accounting/contracts": <Wait><ContractsPage /></Wait>, "/services": <Wait><ServicesPage /></Wait>, "/accounting/approvals": <Wait><ApprovalsPage /></Wait>, "/accounting/vendors": <Wait><VendorsPage /></Wait>, "/accounting/client-bills": <Wait><ClientBillsPage /></Wait>, "/hr": <Wait><HrPage /></Wait>, "/evolutions": <Wait><EvolutionsPage /></Wait>,
 };
 
 function Signed({ userLocale, can }: { userLocale?: "fr" | "en"; can: (...k: string[]) => boolean }) {
@@ -107,6 +113,7 @@ function Signed({ userLocale, can }: { userLocale?: "fr" | "en"; can: (...k: str
         <Route path="classes" element={can("admin.classes.manage") ? <Wait><ClassesPage /></Wait> : denied} />
         <Route path="audit" element={can("admin.audit.view") ? <Wait><AuditPage /></Wait> : denied} />
         <Route path="updates" element={can("admin.updates.install") ? <Wait><UpdatesPage /></Wait> : denied} />
+        <Route path="mailing" element={can("mailing.mass.send") ? <Wait><MassMailingPage /></Wait> : denied} />
       </Route>
       <Route path="*" element={<Navigate to={first?.path ?? "/admin"} replace />} />
     </Routes>

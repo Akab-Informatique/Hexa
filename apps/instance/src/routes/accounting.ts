@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { computeInvoice, DEFAULT_RATES, addDays, todayISO, type TaxRates } from "@hexa/shared/billing";
+import { computeInvoice, DEFAULT_ADMIN_FEE, DEFAULT_RATES, addDays, todayISO, type AdminFeeSetting, type TaxRates } from "@hexa/shared/billing";
 import { pool } from "../db.ts";
 import { audit } from "../auth/access.ts";
 import { requirePermission, type Env } from "../auth/session.ts";
@@ -16,9 +16,12 @@ accountingRoutes.onError((e, c) => {
   throw e;
 });
 
-export interface AccountingSettings extends TaxRates { paymentTermsDays: number; invoicePrefix: string; creditPrefix: string; firmAddress: string; gstNumber: string; qstNumber: string; invoiceFooter: string; legalName: string; phone: string; email: string; website: string; paymentInstructions: string; invoiceDigits: number; defaultLang: "fr" | "en"; fromName: string; replyTo: string; ccEmail: string; bccEmail: string }
-const DEFAULTS: AccountingSettings = { ...DEFAULT_RATES, paymentTermsDays: 30, invoicePrefix: "F-", creditPrefix: "NC-", firmAddress: "", gstNumber: "", qstNumber: "", invoiceFooter: "", legalName: "", phone: "", email: "", website: "", paymentInstructions: "", invoiceDigits: 0, defaultLang: "fr", fromName: "", replyTo: "", ccEmail: "", bccEmail: "" };
-export const settings = async (): Promise<AccountingSettings> => ({ ...DEFAULTS, ...((await getSetting<Partial<AccountingSettings>>("accounting")) ?? {}) });
+export interface AccountingSettings extends TaxRates { paymentTermsDays: number; invoicePrefix: string; creditPrefix: string; firmAddress: string; gstNumber: string; qstNumber: string; invoiceFooter: string; legalName: string; phone: string; email: string; website: string; paymentInstructions: string; invoiceDigits: number; defaultLang: "fr" | "en"; fromName: string; replyTo: string; ccEmail: string; bccEmail: string; adminFee: AdminFeeSetting }
+const DEFAULTS: AccountingSettings = { ...DEFAULT_RATES, paymentTermsDays: 30, invoicePrefix: "F-", creditPrefix: "NC-", firmAddress: "", gstNumber: "", qstNumber: "", invoiceFooter: "", legalName: "", phone: "", email: "", website: "", paymentInstructions: "", invoiceDigits: 0, defaultLang: "fr", fromName: "", replyTo: "", ccEmail: "", bccEmail: "", adminFee: DEFAULT_ADMIN_FEE };
+export const settings = async (): Promise<AccountingSettings> => {
+  const stored = (await getSetting<Partial<AccountingSettings>>("accounting")) ?? {};
+  return { ...DEFAULTS, ...stored, adminFee: { ...DEFAULT_ADMIN_FEE, ...(stored.adminFee ?? {}) } };
+};
 
 // The settings, plus what the next invoice / credit note number will look like (read from the sequences, nothing is taken).
 accountingRoutes.get("/settings", requirePermission("accounting.invoices.view", "accounting.approvals.view"), async (c) => {
@@ -26,8 +29,8 @@ accountingRoutes.get("/settings", requirePermission("accounting.invoices.view", 
   return c.json({ ...s, nextInvoiceNumber: await previewNumber("invoice", s.invoicePrefix, s.invoiceDigits), nextCreditNumber: await previewNumber("credit", s.creditPrefix, s.invoiceDigits) });
 });
 const hasControl = (v: string) => [...v].some((ch) => ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127 || ch === "<" || ch === ">");
-const optEmail = z.string().trim().max(200).refine((v) => v === "" || validEmail(v), "invalid_email");
-const noControl = z.string().trim().max(100).refine((v) => !hasControl(v), "invalid_name");
+const optEmail = z.string().trim().max(200).refine((v) => v === "" || validEmail(v), "Adresse courriel invalide");
+const noControl = z.string().trim().max(100).refine((v) => !hasControl(v), "Nom invalide");
 
 // Sets where the numbering goes next. Forward only (409 number_not_forward); padding and prefix never rewrite old numbers.
 accountingRoutes.post("/numbering", requirePermission("accounting.invoices.manage"), async (c) => {
@@ -38,9 +41,10 @@ accountingRoutes.post("/numbering", requirePermission("accounting.invoices.manag
   return c.json({ ok: true, ...r, preview: await previewNumber(d.kind, d.kind === "invoice" ? s.invoicePrefix : s.creditPrefix, s.invoiceDigits) });
 });
 accountingRoutes.put("/settings", requirePermission("accounting.invoices.manage"), async (c) => {
-  const d = await body(c, z.object({ gst: z.number().min(0).max(30), qst: z.number().min(0).max(30), paymentTermsDays: z.number().int().min(0).max(365), invoicePrefix: z.string().max(10), creditPrefix: z.string().max(10).optional(), firmAddress: z.string().max(300).optional(), gstNumber: z.string().max(40).optional(), qstNumber: z.string().max(40).optional(), invoiceFooter: z.string().max(600).optional() , legalName: z.string().max(200).optional(), phone: z.string().max(60).optional(), email: z.string().max(200).optional(), website: z.string().max(200).optional(), paymentInstructions: z.string().max(2000).optional(), invoiceDigits: z.number().int().min(0).max(10).optional(), defaultLang: z.enum(["fr", "en"]).optional(), fromName: noControl.optional(), replyTo: optEmail.optional(), ccEmail: optEmail.optional(), bccEmail: optEmail.optional() }));
-  await setSetting("accounting", { ...(await settings()), ...d });
-  await audit("accounting.settings", { userId: auth(c).user.id });
+  const d = await body(c, z.object({ gst: z.number().min(0).max(30), qst: z.number().min(0).max(30), paymentTermsDays: z.number().int().min(0).max(365), invoicePrefix: z.string().max(10), creditPrefix: z.string().max(10).optional(), firmAddress: z.string().max(300).optional(), gstNumber: z.string().max(40).optional(), qstNumber: z.string().max(40).optional(), invoiceFooter: z.string().max(600).optional() , legalName: z.string().max(200).optional(), phone: z.string().max(60).optional(), email: z.string().max(200).optional(), website: z.string().max(200).optional(), paymentInstructions: z.string().max(2000).optional(), invoiceDigits: z.number().int().min(0).max(10).optional(), defaultLang: z.enum(["fr", "en"]).optional(), fromName: noControl.optional(), replyTo: optEmail.optional(), ccEmail: optEmail.optional(), bccEmail: optEmail.optional(), adminFee: z.object({ enabled: z.boolean(), percent: z.number().min(0).max(50).refine((n) => Math.abs(Math.round(n * 1000) - n * 1000) < 1e-6) }).optional() }));
+  const before = await settings();
+  await setSetting("accounting", { ...before, ...d });
+  await audit("accounting.settings", { userId: auth(c).user.id, detail: d.adminFee ? { adminFee: { before: before.adminFee, after: d.adminFee } } : undefined });
   return c.json({ ok: true });
 });
 
@@ -49,15 +53,15 @@ const isPng = (b: Buffer) => b.length > 8 && b.subarray(0, 8).equals(Buffer.from
 const isJpg = (b: Buffer) => b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff;
 accountingRoutes.get("/settings/invoice-logo", requirePermission("accounting.invoices.view", "accounting.approvals.view"), async (c) => {
   const logo = await getSetting<{ type: string; b64: string }>("invoice_logo");
-  if (!logo) return c.json({ error: "not found" }, 404);
+  if (!logo) return c.json({ error: "not_found" }, 404);
   return new Response(Buffer.from(logo.b64, "base64"), { headers: { "content-type": logo.type, "x-content-type-options": "nosniff", "cache-control": "private, no-store", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox" } });
 });
 accountingRoutes.put("/settings/invoice-logo", requirePermission("accounting.invoices.manage"), async (c) => {
   const data = Buffer.from(await c.req.arrayBuffer());
-  if (!data.length) return c.json({ error: "empty file" }, 400);
-  if (data.length > 1024 * 1024) return c.json({ error: "logo too large (1 MB maximum)" }, 413);
+  if (!data.length) return c.json({ error: "empty_file" }, 400);
+  if (data.length > 1024 * 1024) return c.json({ error: "logo_too_large_1mb" }, 413);
   const type = isPng(data) ? "image/png" : isJpg(data) ? "image/jpeg" : "";
-  if (!type) return c.json({ error: "logo must be a PNG or JPG image" }, 400);
+  if (!type) return c.json({ error: "logo_type_png_jpg" }, 400);
   await setSetting("invoice_logo", { type, b64: data.toString("base64") });
   await audit("accounting.invoice_logo_set", { userId: auth(c).user.id });
   return c.json({ ok: true });

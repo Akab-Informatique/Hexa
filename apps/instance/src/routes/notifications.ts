@@ -25,7 +25,7 @@ notificationRoutes.post("/read-all", async (c) => {
 
 notificationRoutes.post("/:id/read", async (c) => {
   const id = c.req.param("id");
-  if (!isUuid(id)) return c.json({ error: "not found" }, 404);
+  if (!isUuid(id)) return c.json({ error: "not_found" }, 404);
   const r = await pool.query("update notifications set read_at = coalesce(read_at, now()) where id = $1 and user_id = $2", [id, auth(c).user.id]);
-  return r.rowCount ? c.json({ ok: true }) : c.json({ error: "not found" }, 404);
+  return r.rowCount ? c.json({ ok: true }) : c.json({ error: "not_found" }, 404);
 });

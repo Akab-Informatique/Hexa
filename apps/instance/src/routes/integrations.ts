@@ -62,7 +62,7 @@ integrationRoutes.get("/", requirePermission("admin.integrations.view", "admin.i
 
 integrationRoutes.put("/:provider", requirePermission("admin.integrations.manage"), async (c) => {
   const def = PROVIDERS[c.req.param("provider")];
-  if (!def) return c.json({ error: "unknown provider" }, 404);
+  if (!def) return c.json({ error: "unknown_provider" }, 404);
   const d = await body(c, z.object({ values: z.record(z.string().max(2000)).default({}), enabled: z.boolean().optional() }));
   const existing = (await pool.query("select config, secret_enc from integrations where provider = $1", [c.req.param("provider")])).rows[0];
   const config: Record<string, string> = { ...(existing?.config ?? {}) };
@@ -71,7 +71,7 @@ integrationRoutes.put("/:provider", requirePermission("admin.integrations.manage
     const v = d.values[f.key];
     if (v === undefined) continue;
     // An empty secret field means "keep the stored one"; plain fields can be cleared.
-    if (f.secret) { if (v !== "") secrets[f.key] = v; } else if (f.options && v && !f.options.includes(v)) return c.json({ error: `invalid ${f.key}` }, 400); else config[f.key] = v;
+    if (f.secret) { if (v !== "") secrets[f.key] = v; } else if (f.options && v && !f.options.includes(v)) return c.json({ error: "invalid_option", field: f.key }, 400); else config[f.key] = v;
   }
   await pool.query(
     `insert into integrations (provider, config, secret_enc, enabled, updated_by, updated_at) values ($1, $2::jsonb, $3, $4, $5, now())

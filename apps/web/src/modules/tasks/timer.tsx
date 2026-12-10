@@ -3,10 +3,10 @@ import { useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Clock, Pause, Play, Square } from "lucide-react";
 import { MIN_TIMER_SECONDS } from "@hexa/shared";
-import { api, ApiError } from "../../lib/api";
+import { api, ApiError, sharedText } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { todayISO, useL } from "../../lib/l";
-import { errMsg } from "../../components/kit";
+import { errCode, errMsg } from "../../components/kit";
 import { Modal } from "../../components/ui";
 
 export interface Running { taskId: string; title: string; clientId: string | null; clientName: string | null; startedAt: string; pausedAt?: string | null }
@@ -66,7 +66,7 @@ export function AddTimeDialog({ task, onClose }: { task: { id: string; title: st
     try {
       await api("/api/time/entries", { body: { workDate: day, typeKey: "work", minutes, taskId: task.id, clientId: task.clientId, description: desc.trim(), billable: task.clientId ? billable : false } });
       onClose();
-    } catch (e) { const c = errMsg(e, "Error"); setError(TIME_ERRORS[c] ? l(...TIME_ERRORS[c]!) : c); } finally { setBusy(false); }
+    } catch (e) { const c = errCode(e); setError(TIME_ERRORS[c] ? l(...TIME_ERRORS[c]!) : sharedText(c, l)); } finally { setBusy(false); }
   };
   return (
     <Modal title={l("Ajouter du temps", "Add time")} onClose={onClose}>
@@ -94,7 +94,7 @@ export function EditTimeDialog({ entry, onClose }: { entry: TaskTimeEntry; onClo
     try {
       await api(`/api/time/entries/${entry.id}`, { method: "PATCH", body: { description: desc.trim(), minutes: Number(minutes), billable: entry.hasClient ? billable : false } });
       onClose();
-    } catch (e) { const c = errMsg(e, "Error"); setError(TIME_ERRORS[c] ? l(...TIME_ERRORS[c]!) : c); } finally { setBusy(false); }
+    } catch (e) { const c = errCode(e); setError(TIME_ERRORS[c] ? l(...TIME_ERRORS[c]!) : sharedText(c, l)); } finally { setBusy(false); }
   };
   return (
     <Modal title={l("Modifier le temps", "Edit time")} onClose={onClose}>
@@ -139,7 +139,7 @@ export function useTimerActions() {
     refresh,
     start: async (taskId: string): Promise<"ok" | "busy"> => {
       try { await api("/api/tasks/timer/start", { body: { taskId } }); await refresh(); await qc.invalidateQueries({ queryKey: ["task", taskId] }); await qc.invalidateQueries({ queryKey: ["tasks"] }); return "ok"; }
-      catch (e) { if (e instanceof ApiError && e.message === "timer_running") return "busy"; throw e; }
+      catch (e) { if (e instanceof ApiError && e.code === "timer_running") return "busy"; throw e; }
     },
     /** null = the stretch was under 5 minutes and nothing was recorded (no prompt to show). */
     stop: async (): Promise<Stopped | null> => { const r = await api<Stopped | Discarded>("/api/tasks/timer/stop", { body: {} }); await refresh(); return "discarded" in r && r.discarded ? null : (r as Stopped); },
@@ -164,7 +164,7 @@ export function LogTimeDialog({ seg, onClose }: { seg: Stopped; onClose: () => v
     try {
       await api(`/api/tasks/segments/${seg.segmentId}/log`, { body: { description: desc.trim(), minutes: Number(minutes), billable: seg.clientId ? billable : false } });
       await refresh(); onClose();
-    } catch (e) { const c = errMsg(e, "Error"); setError(codes[c] ? l(...codes[c]!) : c); } finally { setBusy(false); }
+    } catch (e) { const c = errCode(e); setError(codes[c] ? l(...codes[c]!) : sharedText(c, l)); } finally { setBusy(false); }
   };
   const valid = desc.trim().length > 0 && minutes.trim() !== "" && Number(minutes) >= 0 && Number(minutes) <= 1440;
   return (
@@ -214,7 +214,7 @@ export function TimerBar() {
   const [notice, setNotice] = useState(false);
   useEffect(() => { if (!notice) return; const id = setTimeout(() => setNotice(false), 5000); return () => clearTimeout(id); }, [notice]);
   if (!enabled || (!run && !state?.pendingCount && !log && !notice)) return null;
-  const doStop = async () => { setError(""); try { const r = await stop(); setLog(r); setNotice(r === null); } catch (e) { setError(errMsg(e, "Error")); } };
+  const doStop = async () => { setError(""); try { const r = await stop(); setLog(r); setNotice(r === null); } catch (e) { setError(errMsg(e)); } };
   return (
     <>
       <div className="fixed bottom-4 right-4 z-30 flex max-w-[calc(100vw-2rem)] flex-wrap items-center gap-3 rounded-2xl border border-white/15 p-3 shadow-2xl" style={{ background: "color-mix(in oklab, #0b0a14 82%, var(--brand))", backdropFilter: "blur(14px)" }} role="status">
@@ -223,7 +223,7 @@ export function TimerBar() {
             <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${run.pausedAt ? "" : "animate-pulse"}`} style={run.pausedAt ? { background: "var(--warn)" } : { background: "var(--ok)", boxShadow: "0 0 10px var(--ok)" }} />
             <button className="min-w-0 max-w-[220px] truncate text-left text-sm font-medium hover:underline" onClick={() => nav(`/tasks?open=${run.taskId}`)} title={l("Ouvrir la tâche", "Open the task")}>{run.title}</button>
             <span className="font-mono text-base tabular-nums">{clock(elapsed)}</span>
-            <button className="btn !px-3 !py-1.5 text-xs" onClick={() => void (run.pausedAt ? resume() : pause()).catch((e) => setError(errMsg(e, "Error")))}>{run.pausedAt ? <Play size={12} /> : <Pause size={12} />}{run.pausedAt ? l("Reprendre", "Resume") : l("Pause", "Pause")}</button>
+            <button className="btn !px-3 !py-1.5 text-xs" onClick={() => void (run.pausedAt ? resume() : pause()).catch((e) => setError(errMsg(e)))}>{run.pausedAt ? <Play size={12} /> : <Pause size={12} />}{run.pausedAt ? l("Reprendre", "Resume") : l("Pause", "Pause")}</button>
             <button className="btn btn-danger !px-3 !py-1.5 text-xs" onClick={() => void doStop()}><Square size={12} fill="currentColor" />{l("Arrêter", "Stop")}</button>
           </>
         )}

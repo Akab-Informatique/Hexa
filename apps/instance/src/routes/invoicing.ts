@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { z } from "zod";
-import { aging, computeInvoice, dueAfterSent, roundCents, todayISO } from "@hexa/shared/billing";
+import { adminFeeDescription, aging, computeWithAdminFee, dueAfterSent, roundCents, todayISO } from "@hexa/shared/billing";
 import { pool } from "../db.ts";
 import { audit } from "../auth/access.ts";
 import { requirePermission, type Env } from "../auth/session.ts";
@@ -15,8 +15,9 @@ import { billingRecipient } from "../lib/billingContact.ts";
 import { invoicePdf, pdfHeaders, previewInvoicePdf } from "../lib/documentPdf.ts";
 import { onInvoiceSent } from "../lib/firmPayTask.ts";
 import { ServiceError } from "../lib/services.ts";
+import { buildInvoiceLines, planLineEdit, type BuiltLine, type ItemForLine } from "../lib/invoiceLines.ts";
 import { settings } from "./accounting.ts";
-import { auth, body, buildUpdate, camel, camelRows, isUuid } from "./util.ts";
+import { auth, body, buildUpdate, camel, camelRows, can, fail, isUuid } from "./util.ts";
 
 // Work to bill and invoices, modelled on the reference portal:
 // - work to bill is filtered by a time frame, approved (by hand or by a client's auto-approve rule), edited or set aside
@@ -50,16 +51,21 @@ const TASK_JOIN = (user: string) => `left join timesheet_entries te on b.source 
 /** The time frame applies to the work date; a line with no date is always shown. */
 const FRAME = "($3::date is null or b.work_date is null or b.work_date >= $3) and ($4::date is null or b.work_date is null or b.work_date <= $4)";
 
+/** The task type filter of the work to bill: '' (all), 'standard' or 'impot'. Items with no task count as standard. */
+const taskTypeOf = (v: string | undefined) => (v === "standard" || v === "impot" ? v : "");
+
 invoicingRoutes.get("/billing-items", requirePermission("accounting.approvals.view", "accounting.approvals.manage"), async (c) => {
   const status = c.req.query("status") ?? "pending";
   const client = c.req.query("client");
   const r = await pool.query(
-    `select b.*, cl.name as client_name, u.name as created_by_name, k.name as contract_name, t.id as task_id, t.title as task_title
+    `select b.*, cl.name as client_name, u.name as created_by_name, k.name as contract_name, t.id as task_id, t.title as task_title, tt.task_type
        from billing_items b join clients cl on cl.id = b.client_id left join users u on u.id = b.created_by left join client_contracts k on k.id = b.contract_id
        ${TASK_JOIN("$5")}
+       left join tasks tt on tt.id = te.task_id
       where ($1 = 'all' or b.status = $1) and ($2::uuid is null or b.client_id = $2) and ${FRAME}
+        and ($6 = '' or coalesce(tt.task_type, 'standard') = $6)
       order by cl.name, k.name nulls first, b.work_date nulls last, b.created_at limit 2000`,
-    [["pending", "approved", "excluded", "invoiced", "all"].includes(status) ? status : "pending", client && isUuid(client) ? client : null, dayOrNull(c.req.query("from")), dayOrNull(c.req.query("to")), auth(c).user.id]);
+    [["pending", "approved", "excluded", "invoiced", "all"].includes(status) ? status : "pending", client && isUuid(client) ? client : null, dayOrNull(c.req.query("from")), dayOrNull(c.req.query("to")), auth(c).user.id, taskTypeOf(c.req.query("taskType"))]);
   return c.json(camelRows(r));
 });
 
@@ -67,8 +73,10 @@ invoicingRoutes.get("/billing-items", requirePermission("accounting.approvals.vi
 invoicingRoutes.get("/billing-items/summary", requirePermission("accounting.approvals.view", "accounting.approvals.manage"), async (c) => {
   const r = await pool.query(
     `select b.status, count(*)::int as n, coalesce(sum(b.quantity * b.unit_price), 0) as total from billing_items b
-      where ($1::date is null or b.work_date is null or b.work_date >= $1) and ($2::date is null or b.work_date is null or b.work_date <= $2) group by b.status`,
-    [dayOrNull(c.req.query("from")), dayOrNull(c.req.query("to"))]);
+       left join timesheet_entries te on b.source = 'time' and te.id = b.source_id left join tasks tt on tt.id = te.task_id
+      where ($1::date is null or b.work_date is null or b.work_date >= $1) and ($2::date is null or b.work_date is null or b.work_date <= $2)
+        and ($3 = '' or coalesce(tt.task_type, 'standard') = $3) group by b.status`,
+    [dayOrNull(c.req.query("from")), dayOrNull(c.req.query("to")), taskTypeOf(c.req.query("taskType"))]);
   const out: Record<string, { count: number; total: number }> = { pending: { count: 0, total: 0 }, approved: { count: 0, total: 0 }, excluded: { count: 0, total: 0 }, invoiced: { count: 0, total: 0 } };
   for (const x of r.rows) out[x.status] = { count: x.n, total: roundCents(Number(x.total)) };
   return c.json(out);
@@ -84,10 +92,10 @@ invoicingRoutes.post("/billing-items", requirePermission("accounting.approvals.m
 invoicingRoutes.patch("/billing-items/:id", requirePermission("accounting.approvals.manage"), async (c) => {
   const d = await body(c, ItemInput.omit({ clientId: true }).partial());
   const { sets, values } = buildUpdate(d, { description: "description", quantity: "quantity", unitPrice: "unit_price", workDate: "work_date" }, 2);
-  if (!sets.length) return c.json({ error: "nothing to update" }, 400);
+  if (!sets.length) return c.json({ error: "nothing_to_update" }, 400);
   const keep = d.unitPrice !== undefined ? ", rate_source = case when source = 'time' then 'manual' else rate_source end" : "";
   const r = await pool.query(`update billing_items set ${sets.join(", ")}${keep} where id = $1 and status in ('pending','approved','excluded') returning id`, [c.req.param("id"), ...values]);
-  return r.rowCount ? c.json({ ok: true }) : c.json({ error: "not found or already invoiced" }, 409);
+  return r.rowCount ? c.json({ ok: true }) : c.json({ error: "not_found_or_invoiced" }, 409);
 });
 
 /** Set aside with a reason: "billed" = already invoiced elsewhere (never brought back by an import). */
@@ -101,19 +109,63 @@ invoicingRoutes.post("/billing-items/decision", requirePermission("accounting.ap
 });
 
 // =============================== Invoices ===============================
-const LineInput = z.object({ description: z.string().min(1).max(500), quantity: z.number().min(0.01).max(100000), unitPrice: z.number().min(-1e7).max(1e7), taxable: z.boolean().default(true), billingItemId: z.string().uuid().nullable().optional() });
+const LineInput = z.object({
+  id: z.string().uuid().optional(), kind: z.enum(["normal", "admin_fee"]).optional(),
+  description: z.string().min(1).max(500), quantity: z.number().min(0.01).max(100000), unitPrice: z.number().min(-1e7).max(1e7), taxable: z.boolean().default(true),
+  amount: z.number().min(-1e8).max(1e8).optional(), billingItemId: z.string().uuid().nullable().optional(),
+});
 
 /** Anything that runs queries: the pool, or one connection that holds a transaction. */
 type Db = { query: (sql: string, params?: unknown[]) => Promise<any> };
 type Settings = Awaited<ReturnType<typeof settings>>;
+/** A line to write: the billing items it covers come from the server (never from the client), except for a new manual invoice. */
+type WriteLine = z.infer<typeof LineInput> & { billingItemIds?: string[] };
 
-async function writeInvoiceLines(invoiceId: string, lines: z.infer<typeof LineInput>[], db: Db = pool, s?: Settings) {
-  const calc = computeInvoice(lines.map((l) => ({ quantity: l.quantity, unitPrice: l.unitPrice, taxable: l.taxable })), s ?? await settings());
+/**
+ * Rewrites the lines of an invoice and its totals. The administration fee line (kind 'admin_fee') is never taken from `lines`:
+ * it is recomputed here when the invoice has `feeApplies`, as the percent of all the other lines, then taxed like them.
+ * A line keeps the id it was sent with (so its item links stay), and each line is linked to the billing items it covers.
+ */
+async function writeInvoiceLines(invoiceId: string, lines: WriteLine[], db: Db = pool, s?: Settings, feeApplies = false) {
+  const sett = s ?? await settings();
+  const normal = lines.filter((l) => l.kind !== "admin_fee");
+  const calc = computeWithAdminFee(normal.map((l) => ({ quantity: l.quantity, unitPrice: l.unitPrice, taxable: l.taxable, ...(l.amount !== undefined ? { amount: l.amount } : {}) })), sett, feeApplies ? sett.adminFee.percent : null);
   await db.query("delete from invoice_lines where invoice_id = $1", [invoiceId]);
-  for (const [i, l] of calc.lines.entries()) {
-    await db.query("insert into invoice_lines (invoice_id, position, description, quantity, unit_price, taxable, amount, billing_item_id) values ($1,$2,$3,$4,$5,$6,$7,$8)", [invoiceId, i, lines[i]!.description, l.quantity, l.unitPrice, l.taxable, l.amount, lines[i]!.billingItemId ?? null]);
+  const seen = new Set<string>();
+  for (const [i, l] of normal.entries()) {
+    const r = calc.lines[i]!;
+    const ids = [...new Set([...(l.billingItemIds ?? []), ...(l.billingItemId ? [l.billingItemId] : [])])];
+    const id = l.id && !seen.has(l.id) ? l.id : null;
+    if (id) seen.add(id);
+    const ins = await db.query(
+      "insert into invoice_lines (id, invoice_id, position, description, quantity, unit_price, taxable, amount, billing_item_id, kind) values (coalesce($9::uuid, gen_random_uuid()),$1,$2,$3,$4,$5,$6,$7,$8,'normal') returning id",
+      [invoiceId, i, l.description, r.quantity, r.unitPrice, r.taxable, r.amount, ids.length === 1 ? ids[0] : null, id]);
+    if (ids.length) await db.query("insert into invoice_line_items (line_id, billing_item_id) select $1, b.id from billing_items b where b.id = any($2::uuid[]) on conflict do nothing", [ins.rows[0].id, ids]);
+  }
+  if (calc.feeLine) {
+    await db.query("insert into invoice_lines (invoice_id, position, description, quantity, unit_price, taxable, amount, kind) values ($1,$2,$3,1,$4,true,$4,'admin_fee')", [invoiceId, normal.length, adminFeeDescription(sett.adminFee.percent), calc.fee]);
   }
   await db.query("update invoices set subtotal = $2, gst = $3, qst = $4, total = $5 where id = $1", [invoiceId, calc.subtotal, calc.gst, calc.qst, calc.total]);
+}
+
+/** The lines of an invoice as kept in the audit log. */
+async function linesSnapshot(db: Db, invoiceId: string) {
+  return (await db.query("select kind, description, quantity, unit_price, taxable, amount from invoice_lines where invoice_id = $1 order by position", [invoiceId])).rows
+    .map((l: any) => ({ kind: l.kind, description: l.description, quantity: Number(l.quantity), unitPrice: Number(l.unit_price), taxable: l.taxable, amount: Number(l.amount) }));
+}
+
+const ITEM_SQL = `select b.*, k.name as contract_name, tk.id as task_id, tk.number as task_number, tk.title as task_title
+  from billing_items b left join client_contracts k on k.id = b.contract_id
+  left join timesheet_entries te on b.source = 'time' and te.id = b.source_id left join tasks tk on tk.id = te.task_id`;
+const toItem = (r: any): ItemForLine => ({
+  id: r.id, source: r.source, description: r.description, quantity: Number(r.quantity), unitPrice: Number(r.unit_price), taxable: r.taxable !== false,
+  workDate: r.work_date ? String(r.work_date).slice(0, 10) : null, contractName: r.contract_name, taskId: r.task_id, taskNumber: r.task_number, taskTitle: r.task_title,
+});
+const asWrite = (ls: BuiltLine[]): WriteLine[] => ls.map((l) => ({ description: l.description, quantity: l.quantity, unitPrice: l.unitPrice, taxable: l.taxable, billingItemIds: l.billingItemIds }));
+/** Does an invoice made now for this client carry the administration fee? (firm setting and client flag) */
+async function feeAppliesFor(clientId: string, s: Settings, db: Db = pool): Promise<boolean> {
+  if (!s.adminFee.enabled || s.adminFee.percent <= 0) return false;
+  return (await db.query("select admin_fee_enabled from clients where id = $1", [clientId])).rows[0]?.admin_fee_enabled !== false;
 }
 
 async function termsOf(clientId: string): Promise<number> {
@@ -130,7 +182,7 @@ export async function finalizeInvoice(id: string, userId: string | null): Promis
   if (!inv) throw new Fail(404, "not_found");
   const due = inv.due_manual ? null : dueAfterSent(todayISO(), await termsOf(inv.client_id));
   const r = await pool.query("update invoices set status = 'sent', sent_at = now(), due_date = coalesce($2, due_date) where id = $1 and status = 'draft' returning number", [id, due]);
-  if (!r.rowCount) throw new Fail(409, "cannot send an invoice that is " + inv.status);
+  if (!r.rowCount) throw new Fail(409, "invoice_cannot_send", { status: inv.status });
   await audit("invoice.send", { userId, target: id });
   await onInvoiceSent(id, userId).catch((e) => console.error("[firm-pay]", id, e));
   return { quickbooks: await autoSyncInvoice(id, userId) };
@@ -138,16 +190,17 @@ export async function finalizeInvoice(id: string, userId: string | null): Promis
 
 interface Dates { issueDate?: string; dueDate?: string; poNumber?: string }
 /** `tx` runs it on one transaction connection; then `pre` (settings and the client's terms, read beforehand) keeps it off the pool. */
-async function newInvoice(clientId: string, userId: string, lines: z.infer<typeof LineInput>[], o: Dates & { notes?: string } = {}, tx: Db = pool, pre?: { s: Settings; terms: number }): Promise<string> {
+async function newInvoice(clientId: string, userId: string, lines: WriteLine[], o: Dates & { notes?: string } = {}, tx: Db = pool, pre?: { s: Settings; terms: number }): Promise<string> {
   const s = pre?.s ?? await settings();
   const today = todayISO();
   // The due day counts from the day it goes out (today), not from the issue date written on it. A due date typed by hand is kept.
   const due = o.dueDate ?? dueAfterSent(today, pre?.terms ?? await termsOf(clientId));
   const number = await allocateNumber(tx, "invoice", s.invoicePrefix, s.invoiceDigits);
+  const feeApplies = await feeAppliesFor(clientId, s, tx);
   const r = await tx.query(
-    "insert into invoices (number, client_id, issue_date, due_date, due_manual, po_number, notes, created_by) values ($1,$2,$3,$4,$5,$6,$7,$8) returning id",
-    [number, clientId, o.issueDate ?? today, due, Boolean(o.dueDate), o.poNumber ?? "", o.notes ?? "", userId]);
-  await writeInvoiceLines(r.rows[0].id, lines, tx, s);
+    "insert into invoices (number, client_id, issue_date, due_date, due_manual, po_number, notes, created_by, admin_fee_applies) values ($1,$2,$3,$4,$5,$6,$7,$8,$9) returning id",
+    [number, clientId, o.issueDate ?? today, due, Boolean(o.dueDate), o.poNumber ?? "", o.notes ?? "", userId, feeApplies]);
+  await writeInvoiceLines(r.rows[0].id, lines, tx, s, feeApplies);
   return r.rows[0].id as string;
 }
 
@@ -189,22 +242,31 @@ invoicingRoutes.get("/invoices", requirePermission(...INV_VIEW), async (c) => {
   return c.json({ rows, total: t.n, page, size, totals: { amount: roundCents(Number(t.total)), balance: dollars(Number(t.balance)) } });
 });
 
-/** viewerId (staff only) adds the task link of time lines; the client portal passes none. */
-export async function invoiceDetail(id: string, viewerId?: string) {
+/**
+ * viewerId (staff only) adds the task link of time lines; the client portal passes none.
+ * `withWorked` (administrators only) adds per line the hours really worked (timesheet minutes of its items).
+ */
+export async function invoiceDetail(id: string, viewerId?: string, withWorked = false) {
   if (!isUuid(id)) throw new Fail(404, "not_found");
   const r = (await pool.query(`${WITH_PAID} select v.*, cl.address, cl.city, cl.province, cl.postal_code, cl.billing_email, cl.email as client_email, cl.terms_days from v join clients cl on cl.id = v.client_id where v.id = $2`, [todayISO(), id])).rows[0];
   if (!r) throw new Fail(404, "not_found");
+  const LINE_B = "left join lateral (select b.* from invoice_line_items li join billing_items b on b.id = li.billing_item_id where li.line_id = l.id order by b.work_date nulls last limit 1) b on true";
+  const WORKED = withWorked
+    ? "(select round(sum(te2.minutes) / 60.0, 2) from invoice_line_items li2 join billing_items b2 on b2.id = li2.billing_item_id and b2.source = 'time' join timesheet_entries te2 on te2.id = b2.source_id where li2.line_id = l.id)"
+    : "null::numeric";
   const [lines, payments] = await Promise.all([
     viewerId
-      ? pool.query(`select l.*, k.name as contract_name, t.id as task_id, t.title as task_title from invoice_lines l left join billing_items b on b.id = l.billing_item_id left join client_contracts k on k.id = b.contract_id
+      ? pool.query(`select l.*, k.name as contract_name, t.id as task_id, t.title as task_title, ${WORKED} as worked_hours from invoice_lines l ${LINE_B} left join client_contracts k on k.id = b.contract_id
           ${TASK_JOIN("$2")} where l.invoice_id = $1 order by l.position`, [id, viewerId])
-      : pool.query("select l.*, k.name as contract_name from invoice_lines l left join billing_items b on b.id = l.billing_item_id left join client_contracts k on k.id = b.contract_id where l.invoice_id = $1 order by l.position", [id]),
+      : pool.query(`select l.*, k.name as contract_name from invoice_lines l ${LINE_B} left join client_contracts k on k.id = b.contract_id where l.invoice_id = $1 order by l.position`, [id]),
     pool.query("select p.id, p.paid_on, p.amount_cents, p.method, p.reference, p.note, u.name as by_name from invoice_payments p left join users u on u.id = p.created_by where p.invoice_id = $1 order by p.paid_on, p.created_at", [id]),
   ]);
-  return { ...camel<Record<string, unknown>>(r), paid: dollars(Number(r.paid_cents)), balance: roundCents(Number(r.total) - dollars(Number(r.paid_cents))), lines: camelRows(lines), payments: camelRows(payments), rates: await settings(), recipient: await billingRecipient(r.client_id) };
+  const lineRows = camelRows<Record<string, unknown>>(lines).map((l) => { if (!withWorked) delete l.workedHours; else if (l.workedHours != null) l.workedHours = Number(l.workedHours); return l; });
+  return { ...camel<Record<string, unknown>>(r), paid: dollars(Number(r.paid_cents)), balance: roundCents(Number(r.total) - dollars(Number(r.paid_cents))), lines: lineRows, payments: camelRows(payments), rates: await settings(), recipient: await billingRecipient(r.client_id) };
 }
 
-invoicingRoutes.get("/invoices/:id", requirePermission(...INV_VIEW), async (c) => c.json(await invoiceDetail(c.req.param("id"), auth(c).user.id)));
+// The hours really worked per line are for administrators only (admin.time.manage: time administration).
+invoicingRoutes.get("/invoices/:id", requirePermission(...INV_VIEW), async (c) => c.json(await invoiceDetail(c.req.param("id"), auth(c).user.id, can(c, "admin.time.manage"))));
 
 /** The invoice as a PDF (staff with the invoice view right). The client portal has its own, limited to the client's invoices. */
 invoicingRoutes.get("/invoices/:id/pdf", requirePermission(...INV_VIEW), async (c) => {
@@ -220,18 +282,26 @@ invoicingRoutes.get("/invoices/:id/pdf", requirePermission(...INV_VIEW), async (
  */
 invoicingRoutes.post("/invoices/preview-pdf", requirePermission("accounting.invoices.edit", "accounting.invoices.manage"), async (c) => {
   const d = await body(c, z.object({
-    clientId: z.string().uuid(), itemIds: z.array(z.string().uuid()).min(1).max(2000), issueDate: Day.optional(), dueDate: Day.optional(),
+    clientId: z.string().uuid(), itemIds: z.array(z.string().uuid()).max(2000).optional(), issueDate: Day.optional(), dueDate: Day.optional(),
     poNumber: z.string().max(60).optional(), notes: z.string().max(2000).optional(), lang: z.enum(["fr", "en"]).optional(),
+    // The lines as they are on screen, not saved yet (a draft being edited): drawn as they are, the fee line recomputed.
+    lines: z.array(LineInput).min(1).max(200).optional(), invoiceId: z.string().uuid().optional(), adminFee: z.boolean().optional(),
   }));
-  const rows = (await pool.query(
-    `select b.*, k.name as contract_name from billing_items b left join client_contracts k on k.id = b.contract_id
-      where b.status = 'approved' and b.client_id = $1 and b.id = any($2::uuid[]) order by b.work_date nulls last, b.created_at`, [d.clientId, d.itemIds])).rows;
-  if (!rows.length) throw new Fail(404, "no_items");
-  const lines = rows.map((it) => ({
-    description: `${it.contract_name ? `${it.contract_name} · ` : ""}${it.description}${it.work_date ? ` (${String(it.work_date).slice(0, 10)})` : ""}`,
-    quantity: Number(it.quantity), unitPrice: Number(it.unit_price), taxable: it.taxable !== false,
-  }));
-  const p = await previewInvoicePdf(d.clientId, lines, d);
+  let lines: { description: string; quantity: number; unitPrice: number; taxable: boolean; amount?: number }[];
+  if (d.lines) lines = d.lines.filter((l) => l.kind !== "admin_fee");
+  else {
+    if (!d.itemIds?.length) throw new Fail(400, "no_items");
+    const rows = (await pool.query(`${ITEM_SQL} where b.status = 'approved' and b.client_id = $1 and b.id = any($2::uuid[]) order by b.work_date nulls last, b.created_at`, [d.clientId, d.itemIds])).rows;
+    if (!rows.length) throw new Fail(404, "no_items");
+    lines = buildInvoiceLines(rows.map(toItem));
+  }
+  let number: string | undefined, adminFee: boolean | undefined;
+  if (d.invoiceId) {
+    const inv = (await pool.query("select number, admin_fee_applies, client_id from invoices where id = $1", [d.invoiceId])).rows[0];
+    if (!inv || inv.client_id !== d.clientId) throw new Fail(404, "not_found");
+    number = inv.number; adminFee = d.adminFee ?? inv.admin_fee_applies;
+  }
+  const p = await previewInvoicePdf(d.clientId, lines, { ...d, number, adminFee: d.invoiceId ? adminFee : d.adminFee });
   return new Response(new Uint8Array(p.buffer), { headers: pdfHeaders(p.filename, true) });
 });
 
@@ -276,7 +346,7 @@ invoicingRoutes.post("/invoices/from-items", requirePermission("accounting.invoi
     clients: z.array(z.object({ clientId: z.string().uuid(), issueDate: Day.optional(), dueDate: Day.optional(), poNumber: z.string().max(60).optional(), notes: z.string().max(2000).optional() })).max(500).optional(),
   }));
   const items = (await pool.query(
-    `select b.*, k.name as contract_name from billing_items b left join client_contracts k on k.id = b.contract_id
+    `${ITEM_SQL}
       where b.status = 'approved' and ($1::uuid is null or b.client_id = $1) and (cardinality($2::uuid[]) = 0 or b.id = any($2::uuid[]))
         and ($3::date is null or b.work_date is null or b.work_date >= $3) and ($4::date is null or b.work_date is null or b.work_date <= $4)
       order by b.client_id, b.work_date nulls last, b.created_at`, [d.clientId ?? null, [...new Set([...(d.ids ?? []), ...(d.itemIds ?? [])])], d.from ?? null, d.to ?? null])).rows;
@@ -292,17 +362,17 @@ invoicingRoutes.post("/invoices/from-items", requirePermission("accounting.invoi
     const cl = (await pool.query("select name, po_required, invoice_notes from clients where id = $1", [clientId])).rows[0];
     const o = d.clients?.find((x) => x.clientId === clientId) ?? { clientId };
     if (cl.po_required && !o.poNumber?.trim()) { skipped.push({ clientId, name: cl.name, reason: "po_required" }); continue; }
-    const toLines = (rs: typeof rows) => rs.map((it) => ({
-      description: `${it.contract_name ? `${it.contract_name} · ` : ""}${it.description}${it.work_date ? ` (${String(it.work_date).slice(0, 10)})` : ""}`,
-      quantity: Number(it.quantity), unitPrice: Number(it.unit_price), taxable: it.taxable !== false, billingItemId: it.id as string,
-    }));
+    // One line per task (time grouped by task and rate); other items one line each.
+    const toLines = (rs: typeof rows) => buildInvoiceLines(rs.map(toItem));
     const terms = await termsOf(clientId);
     // Sending needs somewhere to send to: checked before anything is claimed, so a skipped client keeps its approved work.
     const can = d.preview || send ? await canDeliver(clientId) : { ok: true as const };
     if (send && !can.ok) { skipped.push({ clientId, name: cl.name, reason: can.reason }); continue; }
     if (d.preview) {
-      const calc = computeInvoice(toLines(rows).map((l) => ({ quantity: l.quantity, unitPrice: l.unitPrice, taxable: l.taxable })), s);
-      preview.push({ clientId, name: cl.name, count: rows.length, subtotal: calc.subtotal, gst: calc.gst, qst: calc.qst, total: calc.total, dueDate: o.dueDate ?? dueAfterSent(todayISO(), terms), poRequired: cl.po_required, defaultNotes: cl.invoice_notes, deliver: can.ok ? null : can.reason, recipient: (await billingRecipient(clientId)).email });
+      const ls = toLines(rows);
+      const feeOn = await feeAppliesFor(clientId, s);
+      const calc = computeWithAdminFee(ls.map((l) => ({ quantity: l.quantity, unitPrice: l.unitPrice, taxable: l.taxable })), s, feeOn ? s.adminFee.percent : null);
+      preview.push({ clientId, name: cl.name, count: rows.length, lines: ls.length + (calc.feeLine ? 1 : 0), adminFee: calc.fee, subtotal: calc.subtotal, gst: calc.gst, qst: calc.qst, total: calc.total, dueDate: o.dueDate ?? dueAfterSent(todayISO(), terms), poRequired: cl.po_required, defaultNotes: cl.invoice_notes, deliver: can.ok ? null : can.reason, recipient: (await billingRecipient(clientId)).email });
       continue;
     }
     // Claim, invoice and mark in one transaction on one connection. The conditional update takes the row locks: a concurrent
@@ -314,10 +384,8 @@ invoicingRoutes.post("/invoices/from-items", requirePermission("accounting.invoi
       const claimed = (await db.query("update billing_items set status = 'invoiced' where id = any($1::uuid[]) and status = 'approved' returning id", [rows.map((r) => r.id)])).rows.map((r: { id: string }) => r.id);
       if (!claimed.length) { await db.query("rollback"); continue; }
       // Build the invoice from what was actually claimed, read again under the lock.
-      const fresh = (await db.query(
-        `select b.*, k.name as contract_name from billing_items b left join client_contracts k on k.id = b.contract_id
-          where b.id = any($1::uuid[]) order by b.work_date nulls last, b.created_at`, [claimed])).rows;
-      const id = await newInvoice(clientId, auth(c).user.id, toLines(fresh), { issueDate: o.issueDate, dueDate: o.dueDate, poNumber: o.poNumber, notes: o.notes ?? cl.invoice_notes }, db, { s, terms });
+      const fresh = (await db.query(`${ITEM_SQL} where b.id = any($1::uuid[]) order by b.work_date nulls last, b.created_at`, [claimed])).rows;
+      const id = await newInvoice(clientId, auth(c).user.id, asWrite(toLines(fresh)), { issueDate: o.issueDate, dueDate: o.dueDate, poNumber: o.poNumber, notes: o.notes ?? cl.invoice_notes }, db, { s, terms });
       await db.query("update billing_items set invoice_id = $2 where id = any($1::uuid[])", [claimed, id]);
       await db.query("commit");
       created.push(id);
@@ -345,16 +413,93 @@ invoicingRoutes.post("/invoices/from-items", requirePermission("accounting.invoi
   return c.json(d.preview ? { clients: preview, skipped, unavailable } : { created, skipped, results, unavailable });
 });
 
+/**
+ * Edits a draft. Lines sent with the id they have keep the billing items they cover; a new line covers none; a line that is no
+ * longer sent gives its items back to 'approved' (work to bill again). The fee line is recomputed, never taken from the request.
+ */
 invoicingRoutes.put("/invoices/:id", requirePermission("accounting.invoices.edit", "accounting.invoices.manage"), async (c) => {
-  const inv = (await pool.query("select status, due_date from invoices where id = $1", [c.req.param("id")])).rows[0];
-  if (!inv) return c.json({ error: "not found" }, 404);
-  if (inv.status !== "draft") return c.json({ error: "only drafts can be edited" }, 409);
-  const d = await body(c, z.object({ lines: z.array(LineInput).min(1).max(200), issueDate: Day.optional(), dueDate: Day.optional(), poNumber: z.string().max(60).optional(), notes: z.string().max(2000).optional() }));
-  // A due date the user changed is theirs: it is not recomputed when the invoice goes out.
-  const manual = d.dueDate !== undefined && d.dueDate !== String(inv.due_date).slice(0, 10);
-  await pool.query("update invoices set issue_date = coalesce($2, issue_date), due_date = coalesce($3, due_date), due_manual = due_manual or $4, po_number = coalesce($5, po_number), notes = coalesce($6, notes) where id = $1", [c.req.param("id"), d.issueDate ?? null, d.dueDate ?? null, manual, d.poNumber ?? null, d.notes ?? null]);
-  await writeInvoiceLines(c.req.param("id"), d.lines);
-  await autoPushDraft(c.req.param("id"), auth(c).user.id); // keeps the QuickBooks copy of a draft in step ("push at creation" mode)
+  const id = c.req.param("id");
+  if (!isUuid(id)) return c.json({ error: "not_found" }, 404);
+  const d = await body(c, z.object({ lines: z.array(LineInput).min(1).max(200), issueDate: Day.optional(), dueDate: Day.optional(), poNumber: z.string().max(60).optional(), notes: z.string().max(2000).optional(), adminFeeApplies: z.boolean().optional() }));
+  const s = await settings();
+  const db = await pool.connect();
+  let released = 0;
+  try {
+    await db.query("begin");
+    const inv = (await db.query("select status, due_date, number, admin_fee_applies from invoices where id = $1 for update", [id])).rows[0];
+    if (!inv) { await db.query("rollback"); return c.json({ error: "not_found" }, 404); }
+    if (inv.status !== "draft") { await db.query("rollback"); return c.json({ error: "only_drafts_can_be_edited" }, 409); }
+    const before = await linesSnapshot(db, id);
+    const existing = (await db.query(
+      `select l.id, coalesce(array_agg(li.billing_item_id) filter (where li.billing_item_id is not null), '{}') as item_ids from invoice_lines l
+         left join invoice_line_items li on li.line_id = l.id where l.invoice_id = $1 and l.kind = 'normal' group by l.id`, [id])).rows.map((r: any) => ({ id: r.id as string, itemIds: r.item_ids as string[] }));
+    const incoming = d.lines.filter((l) => l.kind !== "admin_fee");
+    if (!incoming.length) { await db.query("rollback"); return fail(c, 400, "no_lines"); }
+    const known = new Set(existing.map((l) => l.id));
+    const keptIds = [...new Set(incoming.map((l) => l.id).filter((x): x is string => Boolean(x) && known.has(x!)))];
+    const plan = planLineEdit(existing, keptIds);
+    if (plan.release.length) released = (await db.query("update billing_items set status = 'approved', invoice_id = null where id = any($1::uuid[]) and invoice_id = $2 and status = 'invoiced'", [plan.release, id])).rowCount ?? 0;
+    const lines: WriteLine[] = incoming.map((l) => ({ ...l, id: l.id && plan.keep.has(l.id) ? l.id : undefined, billingItemId: undefined, billingItemIds: l.id ? plan.keep.get(l.id) ?? [] : [] }));
+    // The fee toggle: off is always allowed; on only while the firm has the fee on.
+    const feeApplies = d.adminFeeApplies === undefined ? Boolean(inv.admin_fee_applies) : d.adminFeeApplies && s.adminFee.enabled;
+    // A due date the user changed is theirs: it is not recomputed when the invoice goes out.
+    const manual = d.dueDate !== undefined && d.dueDate !== String(inv.due_date).slice(0, 10);
+    await db.query("update invoices set issue_date = coalesce($2, issue_date), due_date = coalesce($3, due_date), due_manual = due_manual or $4, po_number = coalesce($5, po_number), notes = coalesce($6, notes), admin_fee_applies = $7 where id = $1", [id, d.issueDate ?? null, d.dueDate ?? null, manual, d.poNumber ?? null, d.notes ?? null, feeApplies]);
+    await writeInvoiceLines(id, lines, db, s, feeApplies);
+    const after = await linesSnapshot(db, id);
+    const tot = (await db.query("select subtotal, gst, qst, total from invoices where id = $1", [id])).rows[0];
+    await db.query("commit");
+    await audit("invoice.draft_updated", { userId: auth(c).user.id, target: id, detail: { number: inv.number, before, after, releasedItems: released, adminFeeApplies: { before: Boolean(inv.admin_fee_applies), after: feeApplies }, totals: tot } });
+  } catch (e) {
+    await db.query("rollback").catch(() => {});
+    throw e;
+  } finally {
+    db.release();
+  }
+  await autoPushDraft(id, auth(c).user.id); // keeps the QuickBooks copy of a draft in step ("push at creation" mode)
+  return c.json({ ok: true, released });
+});
+
+/**
+ * Deletes a draft: its work to bill goes back to 'approved', then its lines and the invoice go. Only drafts (an invoice that
+ * went out is cancelled with a credit note). The number it held is not reused: the gap is expected and noted in the audit.
+ */
+invoicingRoutes.delete("/invoices/:id", requirePermission("accounting.invoices.manage"), async (c) => {
+  const id = c.req.param("id");
+  if (!isUuid(id)) return c.json({ error: "not_found" }, 404);
+  const head = (await pool.query("select status, quickbooks_id from invoices where id = $1", [id])).rows[0];
+  if (!head) return c.json({ error: "not_found" }, 404);
+  if (head.status !== "draft") return fail(c, 409, "invoice_not_draft", { status: head.status });
+  // A draft that reached QuickBooks ("push at creation") is voided there first; if that fails nothing changes here.
+  if (head.quickbooks_id) {
+    try { await voidInvoice(String(head.quickbooks_id)); }
+    catch (e) {
+      const code = e instanceof ServiceError ? e.code : "";
+      return c.json({ error: "quickbooks_void_failed", reason: code || "unknown" }, code === "quickbooks_not_connected" || code === "quickbooks_not_configured" || code === "qb_reauth" ? 409 : 502);
+    }
+  }
+  const db = await pool.connect();
+  let snapshot: unknown;
+  try {
+    await db.query("begin");
+    const inv = (await db.query("select i.*, cl.name as client_name from invoices i join clients cl on cl.id = i.client_id where i.id = $1 for update of i", [id])).rows[0];
+    if (!inv) { await db.query("rollback"); return c.json({ error: "not_found" }, 404); }
+    if (inv.status !== "draft") { await db.query("rollback"); return fail(c, 409, "invoice_not_draft", { status: inv.status }); }
+    const lines = await linesSnapshot(db, id);
+    const items = (await db.query("update billing_items set status = 'approved', invoice_id = null where invoice_id = $1 returning id", [id])).rows.map((r: { id: string }) => r.id);
+    await db.query("delete from invoice_lines where invoice_id = $1", [id]); // the links go with them (cascade)
+    await db.query("delete from invoices where id = $1", [id]);
+    snapshot = { number: inv.number, clientId: inv.client_id, client: inv.client_name, issueDate: String(inv.issue_date).slice(0, 10), dueDate: String(inv.due_date).slice(0, 10), poNumber: inv.po_number, notes: inv.notes,
+      adminFeeApplies: inv.admin_fee_applies, lines, subtotal: Number(inv.subtotal), gst: Number(inv.gst), qst: Number(inv.qst), total: Number(inv.total), releasedItems: items.length,
+      note: "Le numéro de cette facture ne sera pas réutilisé : un trou dans la numérotation est normal. / This invoice number is not reused: a gap in the numbering is expected." };
+    await db.query("commit");
+  } catch (e) {
+    await db.query("rollback").catch(() => {});
+    throw e;
+  } finally {
+    db.release();
+  }
+  await audit("invoice.draft_deleted", { userId: auth(c).user.id, target: id, detail: snapshot });
   return c.json({ ok: true });
 });
 
@@ -366,9 +511,9 @@ invoicingRoutes.post("/invoices/:id/action", requirePermission("accounting.invoi
   const { action } = await body(c, z.object({ action: z.enum(["send", "pay", "void"]) }));
   const id = c.req.param("id");
   const inv = (await pool.query("select status, total, client_id, due_manual, quickbooks_id from invoices where id = $1", [id])).rows[0];
-  if (!inv) return c.json({ error: "not found" }, 404);
+  if (!inv) return c.json({ error: "not_found" }, 404);
   const allowed: Record<string, string[]> = { send: ["draft"], pay: ["sent"], void: ["draft", "sent"] };
-  if (!allowed[action]!.includes(inv.status)) return c.json({ error: `cannot ${action} an invoice that is ${inv.status}` }, 409);
+  if (!allowed[action]!.includes(inv.status)) return c.json({ error: "invoice_action_refused", action, status: inv.status }, 409);
   if (action === "send") {
     const fin = await finalizeInvoice(id, auth(c).user.id);
     return c.json({ ok: true, quickbooks: fin.quickbooks });

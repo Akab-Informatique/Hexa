@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "../../lib/api";
+import { api, ApiError } from "../../lib/api";
 import { useL } from "../../lib/l";
-import { errMsg } from "../../components/kit";
+import { errCode, errMsg } from "../../components/kit";
 import { Modal } from "../../components/ui";
 import { codeText } from "../../admin/IntegrationPanels";
 import { EmailTemplatesDialog } from "./EmailTemplates";
 
-interface Settings { gst: number; qst: number; paymentTermsDays: number; invoicePrefix: string; creditPrefix?: string; firmAddress?: string; gstNumber?: string; qstNumber?: string; invoiceFooter?: string; legalName?: string; phone?: string; email?: string; website?: string; paymentInstructions?: string; invoiceDigits?: number; defaultLang?: "fr" | "en"; fromName?: string; replyTo?: string; ccEmail?: string; bccEmail?: string; nextInvoiceNumber?: string; nextCreditNumber?: string }
+interface Settings { adminFee?: { enabled: boolean; percent: number }; gst: number; qst: number; paymentTermsDays: number; invoicePrefix: string; creditPrefix?: string; firmAddress?: string; gstNumber?: string; qstNumber?: string; invoiceFooter?: string; legalName?: string; phone?: string; email?: string; website?: string; paymentInstructions?: string; invoiceDigits?: number; defaultLang?: "fr" | "en"; fromName?: string; replyTo?: string; ccEmail?: string; bccEmail?: string; nextInvoiceNumber?: string; nextCreditNumber?: string }
 
 /** Firm-wide billing settings: tax rates, terms, numbering and the details printed on invoices. */
 export function BillingSettings({ onClose }: { onClose: () => void }) {
@@ -19,17 +19,17 @@ export function BillingSettings({ onClose }: { onClose: () => void }) {
   const [msg, setMsg] = useState("");
   useEffect(() => {
     const s = q.data;
-    if (s && !v) setV({ gst: String(s.gst), qst: String(s.qst), paymentTermsDays: String(s.paymentTermsDays), invoicePrefix: s.invoicePrefix ?? "", creditPrefix: s.creditPrefix ?? "", firmAddress: s.firmAddress ?? "", legalName: s.legalName ?? "", phone: s.phone ?? "", email: s.email ?? "", website: s.website ?? "", paymentInstructions: s.paymentInstructions ?? "", gstNumber: s.gstNumber ?? "", qstNumber: s.qstNumber ?? "", invoiceFooter: s.invoiceFooter ?? "", invoiceDigits: String(s.invoiceDigits ?? 0), defaultLang: s.defaultLang ?? "fr", fromName: s.fromName ?? "", replyTo: s.replyTo ?? "", ccEmail: s.ccEmail ?? "", bccEmail: s.bccEmail ?? "" });
+    if (s && !v) setV({ adminFeeEnabled: (s.adminFee?.enabled ?? true) ? "1" : "0", adminFeePercent: String(s.adminFee?.percent ?? 5), gst: String(s.gst), qst: String(s.qst), paymentTermsDays: String(s.paymentTermsDays), invoicePrefix: s.invoicePrefix ?? "", creditPrefix: s.creditPrefix ?? "", firmAddress: s.firmAddress ?? "", legalName: s.legalName ?? "", phone: s.phone ?? "", email: s.email ?? "", website: s.website ?? "", paymentInstructions: s.paymentInstructions ?? "", gstNumber: s.gstNumber ?? "", qstNumber: s.qstNumber ?? "", invoiceFooter: s.invoiceFooter ?? "", invoiceDigits: String(s.invoiceDigits ?? 0), defaultLang: s.defaultLang ?? "fr", fromName: s.fromName ?? "", replyTo: s.replyTo ?? "", ccEmail: s.ccEmail ?? "", bccEmail: s.bccEmail ?? "" });
   }, [q.data, v]);
   const set = (k: string, x: string) => setV((p) => ({ ...(p ?? {}), [k]: x }));
   const save = async () => {
     if (!v) return;
     setError(""); setMsg("");
     try {
-      await api("/api/accounting/settings", { method: "PUT", body: { gst: Number(v.gst), qst: Number(v.qst), paymentTermsDays: Number(v.paymentTermsDays), invoicePrefix: v.invoicePrefix, creditPrefix: v.creditPrefix, legalName: v.legalName, phone: v.phone, email: v.email, website: v.website, paymentInstructions: v.paymentInstructions, firmAddress: v.firmAddress, gstNumber: v.gstNumber, qstNumber: v.qstNumber, invoiceFooter: v.invoiceFooter, invoiceDigits: Number(v.invoiceDigits || 0), defaultLang: v.defaultLang === "en" ? "en" : "fr", fromName: v.fromName, replyTo: v.replyTo, ccEmail: v.ccEmail, bccEmail: v.bccEmail } });
+      await api("/api/accounting/settings", { method: "PUT", body: { adminFee: { enabled: v.adminFeeEnabled !== "0", percent: Number(String(v.adminFeePercent).replace(",", ".")) }, gst: Number(v.gst), qst: Number(v.qst), paymentTermsDays: Number(v.paymentTermsDays), invoicePrefix: v.invoicePrefix, creditPrefix: v.creditPrefix, legalName: v.legalName, phone: v.phone, email: v.email, website: v.website, paymentInstructions: v.paymentInstructions, firmAddress: v.firmAddress, gstNumber: v.gstNumber, qstNumber: v.qstNumber, invoiceFooter: v.invoiceFooter, invoiceDigits: Number(v.invoiceDigits || 0), defaultLang: v.defaultLang === "en" ? "en" : "fr", fromName: v.fromName, replyTo: v.replyTo, ccEmail: v.ccEmail, bccEmail: v.bccEmail } });
       await qc.invalidateQueries({ queryKey: ["acct-settings"] }); await qc.invalidateQueries({ queryKey: ["acct-settings-full"] });
       setMsg(l("Enregistré", "Saved"));
-    } catch (e) { setError(errMsg(e, "Error")); }
+    } catch (e) { setError(errMsg(e)); }
   };
   const [templates, setTemplates] = useState(false);
   const [nextNo, setNextNo] = useState<{ invoice: string; credit: string }>({ invoice: "", credit: "" });
@@ -41,7 +41,7 @@ export function BillingSettings({ onClose }: { onClose: () => void }) {
       await api("/api/accounting/numbering", { body: { kind, next: n } });
       setNextNo((p) => ({ ...p, [kind]: "" })); await qc.invalidateQueries({ queryKey: ["acct-settings-full"] });
       setMsg(l("Numérotation mise à jour.", "Numbering updated."));
-    } catch (e) { const c = errMsg(e, "Error"); setError(c === "number_not_forward" ? l("Le prochain numéro doit être supérieur au dernier numéro utilisé.", "The next number must be higher than the last number used.") : codeText(c, l)); }
+    } catch (e) { const c = errCode(e); setError(c === "number_not_forward" ? l("Le prochain numéro doit être supérieur au dernier numéro utilisé.", "The next number must be higher than the last number used.") : codeText(c, l)); }
   };
   const [logoV, setLogoV] = useState(Date.now());
   const [hasLogo, setHasLogo] = useState(true);
@@ -50,9 +50,9 @@ export function BillingSettings({ onClose }: { onClose: () => void }) {
     setError("");
     try {
       const r = await fetch("/api/accounting/settings/invoice-logo", { method: "PUT", headers: { "content-type": "application/octet-stream" }, body: f });
-      if (!r.ok) throw new Error(((await r.json().catch(() => ({}))) as { error?: string }).error ?? "Error");
+      if (!r.ok) throw new ApiError(r.status, await r.json().catch(() => null));
       setHasLogo(true); setLogoV(Date.now()); setMsg(l("Logo enregistré", "Logo saved"));
-    } catch (e) { setError(errMsg(e, "Error")); }
+    } catch (e) { setError(errMsg(e)); }
   };
   const field = (k: string, label: string, type = "text", step?: string) => <label className="mb-3 block"><span className="label">{label}</span><input className="input" type={type} step={step} value={v?.[k] ?? ""} onChange={(e) => set(k, e.target.value)} /></label>;
   return (
@@ -69,6 +69,9 @@ export function BillingSettings({ onClose }: { onClose: () => void }) {
               <div className="flex gap-2"><input className="input max-w-40" type="number" min="1" placeholder={l("Nouveau numéro", "New number")} value={nextNo[k]} onChange={(e) => setNextNo((p) => ({ ...p, [k]: e.target.value }))} /><button className="btn" type="button" disabled={!nextNo[k]} onClick={() => void setNext(k)}>{l("Définir", "Set")}</button></div>
               <span className="mt-1 block text-xs text-muted">{l("On ne peut que avancer. Les zéros et le préfixe ne touchent que les nouveaux numéros.", "Forward only. Padding and prefix only affect new numbers.")}</span>
             </div>)}
+            <div className="mb-3 sm:col-span-3"><label className="flex items-center gap-2 text-sm"><input type="checkbox" className="h-4 w-4 accent-[var(--brand)]" checked={v.adminFeeEnabled !== "0"} onChange={(e) => set("adminFeeEnabled", e.target.checked ? "1" : "0")} />{l("Ajouter des frais d'administration aux nouvelles factures", "Add an administration fee to new invoices")}</label>
+              <div className="mt-2 flex items-center gap-2"><input className="input max-w-24" type="number" min="0" max="50" step="0.001" disabled={v.adminFeeEnabled === "0"} value={v.adminFeePercent ?? "5"} onChange={(e) => set("adminFeePercent", e.target.value)} aria-label={l("Pourcentage des frais d'administration", "Administration fee percent")} /><span className="text-sm">%</span></div>
+              <span className="mt-1 block text-xs text-muted">{l("Ligne taxable (TPS/TVQ) calculée sur le total des autres lignes, seulement pour les factures créées après l'activation. Chaque client peut être exclu dans sa fiche (Facturation).", "A taxable line (GST/QST) computed on the total of the other lines, only for invoices created after it is switched on. Each client can be excluded in its billing tab.")}</span></div>
             {field("gstNumber", l("Numéro de TPS", "GST number"))}{field("qstNumber", l("Numéro de TVQ", "QST number"))}<div />
           </div>
           <div className="mb-3 grid gap-x-4 sm:grid-cols-4">

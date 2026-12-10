@@ -1,4 +1,4 @@
-import { computeInvoice, dueAfterSent, roundCents, todayISO } from "@hexa/shared/billing";
+import { adminFeeDescription, computeWithAdminFee, dueAfterSent, roundCents, todayISO } from "@hexa/shared/billing";
 import { getSetting, pool } from "../db.ts";
 import * as license from "../license.ts";
 import { settings } from "../routes/accounting.ts";
@@ -47,22 +47,25 @@ export async function invoicePdf(id: string, asSent = false, lang?: "fr" | "en")
   return { buffer: await renderPdf(doc), filename: safeFilename(docLang(lang, r.invoice_lang) === "en" ? "Invoice" : "Facture", r.number), number: r.number };
 }
 
-export interface PreviewLine { description: string; quantity: number; unitPrice: number; taxable: boolean }
+export interface PreviewLine { description: string; quantity: number; unitPrice: number; taxable: boolean; amount?: number }
 /**
  * The PDF of an invoice that does not exist yet (approved work about to be invoiced): drawn by the same generator, watermarked,
  * with the number the next invoice would get shown but NOT taken from the sequence. Nothing is written.
  */
-export async function previewInvoicePdf(clientId: string, lines: PreviewLine[], o: { issueDate?: string; dueDate?: string; poNumber?: string; notes?: string; lang?: "fr" | "en" }): Promise<BuiltPdf> {
-  const cl = (await pool.query("select name, invoice_lang, terms_days, address, city, province, postal_code from clients where id = $1", [clientId])).rows[0];
+export async function previewInvoicePdf(clientId: string, lines: PreviewLine[], o: { issueDate?: string; dueDate?: string; poNumber?: string; notes?: string; lang?: "fr" | "en"; number?: string; adminFee?: boolean }): Promise<BuiltPdf> {
+  const cl = (await pool.query("select name, invoice_lang, terms_days, address, city, province, postal_code, admin_fee_enabled from clients where id = $1", [clientId])).rows[0];
   if (!cl) throw new ServiceError(404, "not_found");
   const rates = await settings();
-  const calc = computeInvoice(lines.map((l) => ({ quantity: l.quantity, unitPrice: l.unitPrice, taxable: l.taxable })), rates);
-  const number = await previewNumber("invoice", rates.invoicePrefix, rates.invoiceDigits);
+  // The fee line is computed here (never taken from the lines sent): the same rule as the invoice itself.
+  const percent = (o.adminFee ?? (rates.adminFee.enabled && cl.admin_fee_enabled !== false)) ? rates.adminFee.percent : null;
+  const calc = computeWithAdminFee(lines.map((l) => ({ quantity: l.quantity, unitPrice: l.unitPrice, taxable: l.taxable, ...(l.amount !== undefined ? { amount: l.amount } : {}) })), rates, percent);
+  const allLines = calc.feeLine ? [...lines, { description: adminFeeDescription(percent!), quantity: 1, unitPrice: calc.fee, taxable: true }] : lines;
+  const number = o.number ?? await previewNumber("invoice", rates.invoicePrefix, rates.invoiceDigits);
   const lang = o.lang ?? (cl.invoice_lang === "en" ? "en" : "fr");
   const doc: PdfDoc = {
     kind: "invoice", number, status: "preview", issueDate: o.issueDate ?? todayISO(), dueDate: o.dueDate ?? dueAfterSent(todayISO(), cl.terms_days ?? rates.paymentTermsDays), poNumber: o.poNumber ?? "", termsDays: Math.max(0, Math.round((Date.parse(o.dueDate ?? dueAfterSent(todayISO(), cl.terms_days ?? rates.paymentTermsDays)) - Date.parse(o.issueDate ?? todayISO())) / 86_400_000)),
     client: { name: cl.name, address: cl.address ?? "", city: cl.city ?? "", province: cl.province ?? "", postalCode: cl.postal_code ?? "" },
-    lines: calc.lines.map((l, i) => ({ description: lines[i]!.description, quantity: l.quantity, unitPrice: l.unitPrice, amount: l.amount })),
+    lines: calc.lines.map((l, i) => ({ description: allLines[i]!.description, quantity: l.quantity, unitPrice: l.unitPrice, amount: l.amount })),
     subtotal: calc.subtotal, gst: calc.gst, qst: calc.qst, total: calc.total, rates: { gst: rates.gst, qst: rates.qst }, notes: o.notes ?? "", firm: await firmInfo(), lang,
   };
   return { buffer: await renderPdf(doc), filename: safeFilename(lang === "en" ? "Preview" : "Apercu", number), number };

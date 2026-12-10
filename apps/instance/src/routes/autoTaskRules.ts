@@ -30,14 +30,14 @@ const Rule = z.object({
   assigneeUserId: z.string().uuid().nullable().optional(),
 }).superRefine((d, ctx) => {
   const bad = (path: string, message: string) => ctx.addIssue({ code: "custom", path: [path], message });
-  if (d.cadence === "weekly" && !d.weekday) bad("weekday", "weekday required");
-  if ((d.cadence === "monthly" || d.cadence === "quarterly" || d.cadence === "yearly") && !d.dayOfMonth) bad("dayOfMonth", "day required");
-  if (d.cadence === "yearly" && !d.month) bad("month", "month required");
-  if (d.cadence === "quarterly" && d.month != null && d.month > 3) bad("month", "month of the quarter is 1 to 3");
-  if (d.dueAfterDays != null && d.dueDayOfMonth != null) bad("dueDayOfMonth", "one due setting only");
-  if (d.scope === "class" && !d.scopeClassKey) bad("scopeClassKey", "class required");
-  if (d.scope === "clients" && !d.clientIds.length) bad("clientIds", "clients required");
-  if (d.assigneeMode === "user" && !d.assigneeUserId) bad("assigneeUserId", "user required");
+  if (d.cadence === "weekly" && !d.weekday) bad("weekday", "Choisissez un jour de la semaine");
+  if ((d.cadence === "monthly" || d.cadence === "quarterly" || d.cadence === "yearly") && !d.dayOfMonth) bad("dayOfMonth", "Indiquez le jour du mois");
+  if (d.cadence === "yearly" && !d.month) bad("month", "Choisissez un mois");
+  if (d.cadence === "quarterly" && d.month != null && d.month > 3) bad("month", "Le mois du trimestre est de 1 à 3");
+  if (d.dueAfterDays != null && d.dueDayOfMonth != null) bad("dueDayOfMonth", "Un seul réglage d'échéance à la fois");
+  if (d.scope === "class" && !d.scopeClassKey) bad("scopeClassKey", "Choisissez une classe");
+  if (d.scope === "clients" && !d.clientIds.length) bad("clientIds", "Choisissez au moins un client");
+  if (d.assigneeMode === "user" && !d.assigneeUserId) bad("assigneeUserId", "Choisissez une personne");
 });
 type RuleInput = z.infer<typeof Rule>;
 
@@ -125,14 +125,14 @@ autoTaskRuleRoutes.post("/", PERM, async (c) => {
 
 autoTaskRuleRoutes.patch("/:id", PERM, async (c) => {
   const id = c.req.param("id");
-  if (!isUuid(id)) return c.json({ error: "not found" }, 404);
+  if (!isUuid(id)) return c.json({ error: "not_found" }, 404);
   const raw = await c.req.json().catch(() => ({}));
   // Light toggle: only { enabled }.
   const toggle = z.object({ enabled: z.boolean() }).strict().safeParse(raw);
   let enabled: boolean;
   if (toggle.success) {
     const r = await pool.query("update auto_task_rules set enabled = $2, updated_at = now() where id = $1 returning name", [id, toggle.data.enabled]);
-    if (!r.rowCount) return c.json({ error: "not found" }, 404);
+    if (!r.rowCount) return c.json({ error: "not_found" }, 404);
     enabled = toggle.data.enabled;
     await audit(enabled ? "auto_task_rule.enabled" : "auto_task_rule.disabled", { userId: auth(c).user.id, target: r.rows[0].name });
   } else {
@@ -144,7 +144,7 @@ autoTaskRuleRoutes.patch("/:id", PERM, async (c) => {
       await db.query("begin");
       const r = await db.query(
         `update auto_task_rules set ${COLS.split(", ").map((k, i) => `${k} = $${i + 2}`).join(", ")}, updated_at = now() where id = $1 returning id`, [id, ...values(d)]);
-      if (!r.rowCount) { await db.query("rollback"); return c.json({ error: "not found" }, 404); }
+      if (!r.rowCount) { await db.query("rollback"); return c.json({ error: "not_found" }, 404); }
       await db.query("delete from auto_task_rule_clients where rule_id = $1", [id]);
       await setClients(db, id, d.clientIds);
       await db.query("commit");
@@ -163,12 +163,12 @@ autoTaskRuleRoutes.patch("/:id", PERM, async (c) => {
 
 autoTaskRuleRoutes.delete("/:id", PERM, async (c) => {
   const id = c.req.param("id");
-  if (!isUuid(id)) return c.json({ error: "not found" }, 404);
+  if (!isUuid(id)) return c.json({ error: "not_found" }, 404);
   const db = await pool.connect();
   try {
     await db.query("begin");
     const r = await db.query("delete from auto_task_rules where id = $1 returning name", [id]);
-    if (!r.rowCount) { await db.query("rollback"); return c.json({ error: "not found" }, 404); }
+    if (!r.rowCount) { await db.query("rollback"); return c.json({ error: "not_found" }, 404); }
     await db.query("delete from auto_task_log where rule = $1", [`custom:${id}`]);   // tasks already created stay
     await db.query("commit");
     await audit("auto_task_rule.deleted", { userId: auth(c).user.id, target: r.rows[0].name });
@@ -184,9 +184,9 @@ autoTaskRuleRoutes.delete("/:id", PERM, async (c) => {
 /** Runs one rule now (what is due in its current window). With ?dry=1 it only lists what it would create. */
 autoTaskRuleRoutes.post("/:id/run", PERM, async (c) => {
   const id = c.req.param("id");
-  if (!isUuid(id)) return c.json({ error: "not found" }, 404);
+  if (!isUuid(id)) return c.json({ error: "not_found" }, 404);
   const [rule] = await loadRules({ ruleId: id, enabledOnly: false });
-  if (!rule) return c.json({ error: "not found" }, 404);
+  if (!rule) return c.json({ error: "not_found" }, 404);
   if (!rule.enabled) return c.json({ error: "rule_disabled" }, 409);
   const dry = c.req.query("dry") === "1";
   const made = await runCustomRule(id, { dry });

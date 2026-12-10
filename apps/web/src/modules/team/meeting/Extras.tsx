@@ -89,7 +89,7 @@ export function Projects() {
   const refresh = () => qc.invalidateQueries({ queryKey: ["meeting-projects"] });
   const today = todayISO();
   const fields: FieldDef[] = [{ name: "name", label: ["Dossier", "Engagement"], required: true, span: 2 }, { name: "clientId", label: ["Client", "Client"], type: "client" }, { name: "dueDate", label: ["À livrer le", "Due"], type: "date" }];
-  const run = async (fn: () => Promise<unknown>) => { try { setError(""); await fn(); await refresh(); } catch (e) { setError(errMsg(e, "Error")); } };
+  const run = async (fn: () => Promise<unknown>) => { try { setError(""); await fn(); await refresh(); } catch (e) { setError(errMsg(e)); } };
   return (
     <section className="glass p-5">
       <div className="mb-3 flex items-center gap-2"><h2 className="mr-auto font-semibold">{l("Dossiers en cours", "Engagements in progress")}</h2>

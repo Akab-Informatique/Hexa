@@ -86,7 +86,7 @@ function BlockDialog({ date, draft, onClose, onDone }: { date: string; draft: Bl
       if (draft.id) await api(`/api/pipeline/blocks/${draft.id}`, { method: "PATCH", body: { title: title.trim(), start, end } });
       else await api("/api/pipeline/blocks", { body: { date, title: title.trim(), start, end } });
       await onDone();
-    } catch (e) { setError(errMsg(e, "Error")); }
+    } catch (e) { setError(errMsg(e)); }
   };
   return (
     <Modal title={draft.id ? l("Bloc réservé", "Reserved block") : l("Nouveau bloc réservé", "New reserved block")} onClose={onClose}>
@@ -98,7 +98,7 @@ function BlockDialog({ date, draft, onClose, onDone }: { date: string; draft: Bl
       </div>
       {error && <p role="alert" className="mb-3 text-sm text-danger">{error}</p>}
       <div className="flex flex-wrap justify-between gap-2">
-        {draft.id ? <button className="btn btn-danger" onClick={() => void api(`/api/pipeline/blocks/${draft.id}`, { method: "DELETE" }).then(onDone).catch((e) => setError(errMsg(e, "Error")))}>{l("Supprimer", "Delete")}</button> : <span />}
+        {draft.id ? <button className="btn btn-danger" onClick={() => void api(`/api/pipeline/blocks/${draft.id}`, { method: "DELETE" }).then(onDone).catch((e) => setError(errMsg(e)))}>{l("Supprimer", "Delete")}</button> : <span />}
         <div className="flex gap-2"><button className="btn" onClick={onClose}>{l("Annuler", "Cancel")}</button><button className="btn btn-primary" disabled={!valid} onClick={() => void save()}>{l("Enregistrer", "Save")}</button></div>
       </div>
     </Modal>
@@ -141,7 +141,7 @@ function MyDay({ onOpen, onNew }: { onOpen: (id: string) => void; onNew: (defaul
   const mine = useQuery({ queryKey: ["pipeline", "mine"], queryFn: () => api<TaskRow[]>("/api/tasks?assignee=me&status=open&parent=none"), enabled: !who });
   const d = q.data;
   const refresh = async () => { await qc.invalidateQueries({ queryKey: ["pipeline"] }); await qc.invalidateQueries({ queryKey: ["tasks"] }); await qc.invalidateQueries({ queryKey: ["w-open-tasks"] }); };
-  const act = async (fn: () => Promise<unknown>) => { try { setError(""); await fn(); await refresh(); } catch (e) { setError(errMsg(e, "Error")); } };
+  const act = async (fn: () => Promise<unknown>) => { try { setError(""); await fn(); await refresh(); } catch (e) { setError(errMsg(e)); } };
   const act2 = act;
   const done = (id: string) => act(() => api(`/api/tasks/${id}`, { method: "PATCH", body: { status: "done" } }));
   const start = (id: string) => act(() => api(`/api/tasks/${id}`, { method: "PATCH", body: { status: "doing" } }));
@@ -312,7 +312,7 @@ function Board({ onOpen }: { onOpen: (id: string) => void }) {
   const board = useQuery({ queryKey: ["pipeline", "board", scope], queryFn: () => api<TaskRow[]>(`/api/tasks?${scope === "me" ? "assignee=me&" : ""}parent=none&status=all`) });
   const move = async (id: string, status: string) => {
     try { await api(`/api/tasks/${id}`, { method: "PATCH", body: { status } }); await qc.invalidateQueries({ queryKey: ["pipeline"] }); await qc.invalidateQueries({ queryKey: ["tasks"] }); }
-    catch (e) { alert(e instanceof Error ? e.message : "Error"); }
+    catch (e) { alert(errMsg(e)); }
   };
   return (
     <>

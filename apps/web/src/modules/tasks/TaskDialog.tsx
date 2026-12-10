@@ -8,7 +8,7 @@ import { fmtDate, useL, useLocale } from "../../lib/l";
 import { Chip, errMsg, FormFields, useUsers, type FieldDef } from "../../components/kit";
 import { Modal } from "../../components/ui";
 import FilePreview from "../../components/FilePreview";
-import type { TaskRow } from "./TasksPage";
+import { TaskTypeBadge, type TaskRow } from "./TasksPage";
 import { AddTimeDialog, autoStartPref, clock, EditTimeDialog, LogTimeDialog, minLabel, setAutoStartPref, useElapsed, useTimerActions, useTimerState, SHORT_NOTICE, type Stopped, type TaskTimeEntry } from "./timer";
 
 interface Full extends TaskRow {
@@ -55,6 +55,8 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
   const [closing, setClosing] = useState(false);
   const [short, setShort] = useState(false); // last stop was under 5 min: nothing recorded
   const closeOk = useRef(false);
+  const clientOk = useRef(false);
+  const [impact, setImpact] = useState<null | { total: number; movable: number; billed: number }>(null); // the client was changed and the task has time: confirm first
   const tried = useRef(false);
   const segs = useQuery({ queryKey: ["task-segments", taskId], queryFn: () => api<{ id: string; minutes: number; startedAt: string }[]>(`/api/tasks/${taskId}/segments`), enabled: Boolean(taskId) && timer.enabled });
   const runHere = Boolean(taskId) && timer.state?.running?.taskId === taskId;
@@ -76,9 +78,12 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
   const t = detail.data;
   if (taskId && !t) return null;
   const form = values ?? (t
-    ? { ...t, assigneeId: t.assigneeId ?? "", clientId: t.clientId ?? "", dueDate: t.dueDate ?? "", startDate: t.startDate ?? "", startTime: t.startTime ?? "", dueTime: t.dueTime ?? "", remindEveryDays: t.remindEveryDays ?? "", estimateMinutes: t.estimateMinutes ?? "", waitsForId: t.waitsForId ?? "", tags: t.tags.join(", "), recEvery: t.recurrence?.every ?? "", recUnit: t.recurrence?.unit ?? "week", recUntil: t.recurrence?.until ?? "" }
+    ? { ...t, assigneeId: t.assigneeId ?? "", clientId: t.clientId ?? "", dueDate: t.dueDate ?? "", startDate: t.startDate ?? "", startTime: t.startTime ?? "", dueTime: t.dueTime ?? "", remindEveryDays: t.remindEveryDays ?? "", estimateMinutes: t.estimateMinutes ?? "", waitsForId: t.waitsForId ?? "", tags: t.tags.join(", "), taskType: t.taskType ?? "standard", hourlyRate: t.hourlyRate ?? "", recEvery: t.recurrence?.every ?? "", recUnit: t.recurrence?.unit ?? "week", recUntil: t.recurrence?.until ?? "" }
     : { status: "todo", priority: "normal", kind: "normal", visibility: "team", assigneeId: me.user?.id, recUnit: "week", ...defaults });
   const editable = !t || can("tasks.manage", "command.pipeline.manage") || t.createdBy === me.user?.id || Boolean(t.assignees?.some((a) => a.id === me.user?.id)) || t.assigneeId === me.user?.id;
+  const canRate = can("clients.billing.manage", "accounting.approvals.manage", "accounting.invoices.manage");
+  const links = useQuery({ queryKey: ["task-client-links", form.clientId], queryFn: () => api<{ id: string; clientId: string; name: string; kind: string; label: string }[]>(`/api/tasks/client-links/${form.clientId}`), enabled: Boolean(form.clientId) && editable });
+  const kindLabel = (k: string, label: string) => (k === "spouse" ? l("Conjoint(e)", "Spouse") : k === "married" ? l("Marié(e)", "Married") : k === "parent" ? l("Parent", "Parent") : k === "child" ? l("Enfant", "Child") : label || l("Autre", "Other"));
   const selViewers = viewerIds ?? t?.viewers.map((v) => v.id) ?? [];
   // New task with a client: the client's resource person is the default assignee, until the user picks people.
   const defaultsGive = Boolean(defaults && ("assigneeIds" in defaults || "assigneeId" in defaults));
@@ -92,6 +97,8 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
     { name: "status", label: ["Statut", "Status"], type: "select", required: true, options: [{ value: "todo", label: ["Nouvelle", "New"] }, { value: "taken", label: ["Prise en charge", "Taken over"] }, { value: "doing", label: ["En cours", "In progress"] }, { value: "blocked", label: ["En attente du client", "Waiting for customer"] }, { value: "done", label: ["Terminée", "Completed"] }] },
     { name: "priority", label: ["Priorité", "Priority"], type: "select", required: true, options: [{ value: "low", label: ["Basse", "Low"] }, { value: "normal", label: ["Normale", "Normal"] }, { value: "high", label: ["Haute", "High"] }, { value: "urgent", label: ["Urgente", "Urgent"] }] },
     { name: "clientId", label: ["Client", "Client"], type: "client", required: true },
+    { name: "taskType", label: ["Type (Standard / Impôt)", "Type (Standard / Tax)"], type: "select", required: true, options: [{ value: "standard", label: ["Standard", "Standard"] }, { value: "impot", label: ["Impôt", "Tax"] }] },
+    ...(canRate ? [{ name: "hourlyRate", label: ["Taux horaire de la tâche", "Task hourly rate"] as [string, string], type: "number" as const, hint: ["Facultatif : remplace le taux du client pour le temps de cette tâche", "Optional: replaces the client rate for this task's time"] as [string, string] }] : []),
     { name: "kind", label: ["Type de tâche", "Kind of task"], type: "select", required: true, options: [{ value: "normal", label: ["Normale", "Normal"] }, { value: "continuous", label: ["Continue (rappel tous les n jours)", "Continuous (reminder every n days)"] }, { value: "daily", label: ["Quotidienne (recommence chaque jour)", "Daily (starts over each day)"] }] },
     ...(form.kind === "continuous" ? [{ name: "remindEveryDays", label: ["Rappel tous les (jours)", "Remind every (days)"] as [string, string], type: "number" as const }] : []),
     { name: "startDate", label: ["Début", "Start"], type: "date" }, { name: "startTime", label: ["Pas avant (heure)", "Not before (time)"], placeholder: "09:00", hint: ["Planifiée à partir de cette heure le jour du début", "Planned from that time on the start day"] },
@@ -118,6 +125,12 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
     const v = form as Record<string, unknown>;
     // Completing a task with time not yet entered: ask what to do with it.
     if (taskId && t && v.status === "done" && t.status !== "done" && timer.enabled && ((runHere && elapsed >= MIN_TIMER_SECONDS) || pendingHere.length > 0) && !closeOk.current) { setClosing(true); return; }
+    // Changing the client moves the task's time with it: say how much, and what is already invoiced and stays.
+    if (taskId && t && v.clientId && v.clientId !== t.clientId && !clientOk.current) {
+      try { const im = await api<{ total: number; movable: number; billed: number }>(`/api/tasks/${taskId}/client-change-impact?to=${String(v.clientId)}`); if (im.total > 0) { setImpact(im); return; } }
+      catch (e) { setError(errMsg(e)); return; }
+    }
+    clientOk.current = false;
     setBusy(true); setError("");
     const body = {
       title: v.title, description: v.description ?? "", status: v.status, priority: v.priority, visibility: v.visibility,
@@ -125,31 +138,36 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
       assigneeIds: selAssignees, clientId: v.clientId || null, startDate: v.startDate || null, dueDate: v.dueDate || null,
       estimateMinutes: v.estimateMinutes === "" || v.estimateMinutes == null ? null : Number(v.estimateMinutes), waitsForId: v.waitsForId || null,
       tags: String(v.tags ?? "").split(",").map((s) => s.trim()).filter(Boolean),
+      taskType: v.taskType === "impot" ? "impot" : "standard",
+      ...(canRate ? { hourlyRate: v.hourlyRate === "" || v.hourlyRate == null ? null : Number(v.hourlyRate) } : {}),
       recurrence: v.recEvery ? { every: Number(v.recEvery), unit: v.recUnit, until: v.recUntil || null } : null,
       viewerIds: v.visibility === "selected" ? selViewers : [],
       ...(taskId ? {} : { checklist: [...draftItems, ...(newItem.trim() ? [newItem.trim()] : [])] }),
     };
     try {
-      if (taskId) await api(`/api/tasks/${taskId}`, { method: "PATCH", body });
-      else {
+      if (taskId) {
+        const res = await api<{ warning?: { code: string; count: number } }>(`/api/tasks/${taskId}`, { method: "PATCH", body });
+        if (res?.warning?.code === "billed_time_not_moved") window.alert(l(`${res.warning.count} entrée(s) de temps déjà facturée(s) sont restées sur l'ancien client.`, `${res.warning.count} time entr${res.warning.count > 1 ? "ies" : "y"} already invoiced stayed with the previous client.`));
+      } else {
         const made = await api<{ id: string }>("/api/tasks", { body });
         if (mail) {
           try { await api(`/api/tasks/${made.id}/from-mail`, { body: { messageId: mail.messageId, ...(mail.mailbox ? { mailbox: mail.mailbox } : {}) } }); }
-          catch (e) { await refresh(); setError(l("Tâche créée, mais le courriel n'a pas pu être joint : ", "Task created, but the e-mail could not be attached: ") + errMsg(e, "Error")); setBusy(false); return; }
+          catch (e) { await refresh(); setError(l("Tâche créée, mais le courriel n'a pas pu être joint : ", "Task created, but the e-mail could not be attached: ") + errMsg(e)); setBusy(false); return; }
         }
       }
       await refresh(); onClose();
-    } catch (e) { const m = errMsg(e, l("Erreur", "Error")); setError(m.includes("client_required") ? l("Choisissez un client", "Choose a client") : m); } finally { setBusy(false); }
+    } catch (e) { const m = errMsg(e); setError(m); } finally { setBusy(false); }
   };
 
-  const act = async (fn: () => Promise<unknown>) => { try { await fn(); await refresh(); } catch (e) { setError(errMsg(e, "Error")); } };
+  const act = async (fn: () => Promise<unknown>) => { try { await fn(); await refresh(); } catch (e) { setError(errMsg(e)); } };
 
   return (
-    <Modal title={taskId ? l("Tâche", "Task") : l("Nouvelle tâche", "New task")} onClose={onClose} xl>
+    <Modal title={taskId ? `${l("Tâche", "Task")}${t?.number != null ? ` #${t.number}` : ""}` : l("Nouvelle tâche", "New task")} onClose={onClose} xl>
       {!taskId && mail && (
         <div className="glass-flat mb-5 flex items-start gap-3 p-3.5 text-sm"><Mail size={17} className="mt-0.5 shrink-0 text-muted" />
           <span>{l("Le courriel sera joint à la tâche", "The e-mail will be attached to the task")}{mail.attachments.length ? l(` avec ses ${mail.attachments.length} pièce(s) jointe(s)`, ` with its ${mail.attachments.length} attachment(s)`) : ""}.
             <span className="mt-0.5 block text-xs text-muted">{l("La description ci-dessous n'est qu'un résumé : le courriel complet est dans les fichiers de la tâche.", "The description below is only a summary: the whole e-mail is in the task's files.")}</span></span></div>)}
+      {t?.taskType === "impot" && <p className="mb-2"><TaskTypeBadge type="impot" /></p>}
       {t?.isWaiting && <p className="mb-3 text-sm text-warn">⏳ {l("En attente de", "Waiting for")}: {t.waitsForTitle}</p>}
       {taskId && timer.enabled && t && (
         <div className="glass-flat mb-4 flex flex-wrap items-center gap-3 p-3 text-sm">
@@ -211,6 +229,13 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
             </div>)}
         </div>
         <FormFields fields={fields.slice(2)} values={form} onChange={setValues} />
+        {editable && Boolean(links.data?.length) && (
+          <div className="mb-4"><span className="label">{l("Clients liés", "Linked clients")}</span>
+            <div className="flex flex-wrap items-center gap-2">{links.data!.map((k) => (
+              <span key={k.id} className="inline-flex items-center gap-1">
+                <button type="button" className="chip cursor-pointer" title={l("Mettre cette tâche sur ce client", "Move this task to this client")} onClick={() => setValues({ ...form, clientId: k.clientId })}>{k.name} · {kindLabel(k.kind, k.label)}</button>
+                <a href={`/clients/${k.clientId}`} target="_blank" rel="noreferrer" className="text-xs" aria-label={l("Ouvrir le client dans un nouvel onglet", "Open the client in a new tab")}>{l("ouvrir", "open")}</a>
+              </span>))}</div></div>)}
         {!form.clientId && <p role="alert" className="mt-1 text-sm text-danger">{l("Choisissez un client", "Choose a client")}{t ? l(" : cette tâche n'a pas de client, assignez-en un.", ": this task has no client, please assign one.") : ""}</p>}
         <div className="mb-4"><span className="label">{l("Assignée à", "Assigned to")}{resourceId && <span className="ml-2 text-xs font-normal text-muted">{l("Personne ressource du client", "Client resource person")}</span>}</span>
           <div className="flex flex-wrap gap-2">{users.data?.map((u) => {
@@ -254,7 +279,7 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
               <table className="w-full text-sm">
                 <tbody>{t.timeEntries.map((e) => (
                   <tr key={e.id} className="border-b border-white/5 align-top"><td className="py-1.5 pr-3 whitespace-nowrap text-muted">{fmtDate(e.workDate, loc)}</td><td className="py-1.5 pr-3 whitespace-nowrap">{e.userName}</td>
-                    <td className="py-1.5 pr-3 text-muted">{e.description || "—"}{e.mine && e.billable != null && <> <Chip tone={e.billable ? "ok" : "off"}>{e.billable ? l("Facturable", "Billable") : l("Non facturable", "Not billable")}</Chip></>}</td>
+                    <td className="py-1.5 pr-3 text-muted">{e.description || "—"}{e.billable != null && <> <Chip tone={e.billable ? "ok" : "off"}>{e.billable ? l("Facturable", "Billable") : l("Non facturable", "Not billable")}</Chip></>}</td>
                     <td className="py-1.5 whitespace-nowrap text-right">{minLabel(e.minutes)}</td>
                     <td className="py-1.5 pl-2 whitespace-nowrap text-right">{e.editable && <span className="inline-flex gap-1">
                       <button type="button" className="text-muted hover:text-[var(--fg)]" onClick={() => setEditEntry(e)} aria-label={l("Modifier le temps", "Edit time")} title={l("Modifier", "Edit")}><Pencil size={13} /></button>
@@ -274,6 +299,12 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
       </div>
       {log && <LogTimeDialog seg={log} onClose={() => { setLog(null); void acts.refresh(); void detail.refetch(); }} />}
       {addTime && t && <AddTimeDialog task={{ id: t.id, title: t.title, clientId: t.clientId }} onClose={() => { setAddTime(false); void acts.refresh(); void detail.refetch(); }} />}
+      {impact && taskId && (
+        <Modal title={l("Changer le client de la tâche ?", "Change the task's client?")} onClose={() => setImpact(null)}>
+          <p className="mb-3 text-sm">{l(`Le temps de cette tâche suit le nouveau client : ${impact.movable} entrée(s) déplacée(s).`, `The task's time follows the new client: ${impact.movable} entr${impact.movable === 1 ? "y" : "ies"} moved.`)}</p>
+          {impact.billed > 0 && <p role="alert" className="mb-3 text-sm text-warn">{l(`Attention : ${impact.billed} entrée(s) déjà sur une facture (brouillon ou envoyée) ne seront pas déplacées et resteront sur l'ancien client.`, `Warning: ${impact.billed} entr${impact.billed === 1 ? "y" : "ies"} already on an invoice (draft or sent) will not be moved and stay with the previous client.`)}</p>}
+          <div className="flex justify-end gap-2"><button className="btn" onClick={() => setImpact(null)}>{l("Annuler", "Cancel")}</button><button className="btn btn-primary" onClick={() => { clientOk.current = true; setImpact(null); void save(); }}>{l("Confirmer le changement", "Confirm the change")}</button></div>
+        </Modal>)}
       {editEntry && <EditTimeDialog entry={editEntry} onClose={() => { setEditEntry(null); void detail.refetch(); }} />}
       {closing && (
         <Modal title={l("Du temps n'est pas saisi", "Some time is not logged")} onClose={() => setClosing(false)}>
@@ -305,7 +336,7 @@ function Files({ taskId, editable }: { taskId: string; editable: boolean }) {
       if (f.size > 5 * 1024 * 1024) throw new Error(l("Le fichier dépasse 5 Mo.", "The file is over 5 MB."));
       await api(`/api/pipeline/tasks/${taskId}/files`, { body: { name: f.name, type: f.type || undefined, data: await b64(f) } });
       await refresh();
-    } catch (e) { setError(errMsg(e, "Error")); }
+    } catch (e) { setError(errMsg(e)); }
   };
   return (
     <div className="mb-5">
@@ -317,7 +348,7 @@ function Files({ taskId, editable }: { taskId: string; editable: boolean }) {
             <span className="hidden shrink-0 text-xs text-muted sm:inline">{Math.max(1, Math.round(f.size / 1024))} KB · {f.byName}</span>
             <button type="button" className="btn !p-1.5" title={l("Aperçu", "Preview")} aria-label={l("Aperçu", "Preview")} onClick={() => setView(f)}><Eye size={14} /></button>
             <a className="btn !p-1.5" title={l("Télécharger", "Download")} aria-label={l("Télécharger", "Download")} href={`/api/pipeline/files/${f.id}`}><Download size={14} /></a>
-            {editable && <button className="text-muted hover:text-danger" aria-label="remove file" onClick={() => { setError(""); void api(`/api/pipeline/files/${f.id}`, { method: "DELETE" }).then(refresh).catch((e) => setError(errMsg(e, "Error"))); }}><Trash2 size={14} /></button>}</li>))}</ul>)}
+            {editable && <button className="text-muted hover:text-danger" aria-label="remove file" onClick={() => { setError(""); void api(`/api/pipeline/files/${f.id}`, { method: "DELETE" }).then(refresh).catch((e) => setError(errMsg(e))); }}><Trash2 size={14} /></button>}</li>))}</ul>)}
       {editable && <input type="file" className="input" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void upload(f); }} />}
       {error && <p role="alert" className="mt-1 text-sm text-danger">{error}</p>}
       {view && <FilePreview name={view.name} url={`/api/pipeline/files/${view.id}`} onClose={() => setView(null)} />}

@@ -21,7 +21,7 @@ export default function ClientSettings() {
     if (next.length < 12) return setMsg({ ok: false, text: l("Au moins 12 caractères.", "At least 12 characters.") });
     if (next !== again) return setMsg({ ok: false, text: l("Les mots de passe ne correspondent pas.", "The passwords do not match.") });
     try { await api("/api/auth/password", { body: { current: cur, next } }); setCur(""); setNext(""); setAgain(""); setMsg({ ok: true, text: l("Mot de passe modifié.", "Password changed.") }); }
-    catch (err) { setMsg({ ok: false, text: errMsg(err, "Error") }); }
+    catch (err) { setMsg({ ok: false, text: errMsg(err) }); }
   };
   return (
     <>

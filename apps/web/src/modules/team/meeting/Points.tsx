@@ -42,10 +42,10 @@ export function Points() {
     const was = settled[p.id];
     const set = (on: boolean) => setSettled((s) => { const n = { ...s }; if (on) n[p.id] = { p, at: i }; else delete n[p.id]; return n; });
     set(!was); // shown first so the refetch never makes it blink out
-    try { setError(""); await api(`/api/team/meeting/points/${p.id}`, { method: "PATCH", body: { done: !was } }); await refresh(); } catch (e) { set(!!was); setError(errMsg(e, "Error")); }
+    try { setError(""); await api(`/api/team/meeting/points/${p.id}`, { method: "PATCH", body: { done: !was } }); await refresh(); } catch (e) { set(!!was); setError(errMsg(e)); }
   };
   const refresh = async () => { await qc.invalidateQueries({ queryKey: ["meeting-points"] }); await qc.invalidateQueries({ queryKey: ["w-meeting"] }); };
-  const run = async (fn: () => Promise<unknown>) => { try { setError(""); await fn(); await refresh(); } catch (e) { setError(errMsg(e, "Error")); } };
+  const run = async (fn: () => Promise<unknown>) => { try { setError(""); await fn(); await refresh(); } catch (e) { setError(errMsg(e)); } };
   const patch = (id: string, b: object) => run(() => api(`/api/team/meeting/points/${id}`, { method: "PATCH", body: b }));
   const reorder = (from: string, to: string) => {
     if (from === to) return;

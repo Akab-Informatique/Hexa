@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Download, Plus, Send, Trash2 } from "lucide-react";
 import { computeInvoice } from "@hexa/shared/billing";
-import { api, ApiError } from "../../lib/api";
+import { api, ApiError, sharedText } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { fmtDate, money, todayISO, useL, useLocale } from "../../lib/l";
 import { Chip, useClients } from "../../components/kit";
@@ -38,12 +38,12 @@ function codeText(code: string, detail: string, l: L) {
     mailjet_not_configured: ["Mailjet n'est pas configuré.", "Mailjet is not configured."],
     mail_failed: ["Le courriel n'a pas pu être envoyé.", "The email could not be sent."],
   };
-  return m[code] ? l(...m[code]!) : code;
+  return m[code] ? l(...m[code]!) : sharedText(code, l);
 }
 const errOf = (e: unknown, l: L) => {
-  if (!(e instanceof ApiError)) return l("Une erreur est survenue", "Something went wrong");
+  if (!(e instanceof ApiError)) return l("Une erreur est survenue.", "Something went wrong.");
   const b = e.body as { detail?: unknown } | null;
-  return codeText(e.message, b?.detail && e.message === "credit_exceeds_balance" ? String(b.detail) : "", l);
+  return codeText(e.code, b?.detail && e.code === "credit_exceeds_balance" ? String(b.detail) : "", l);
 };
 
 function NoContact({ clientId }: { clientId: string }) {
@@ -74,11 +74,13 @@ export function CreditNoteDialog({ id, prefill, onClose, onChanged }: { id: stri
   const [emailOnIssue, setEmailOnIssue] = useState(true);
   const [emailing, setEmailing] = useState(false);
   const [applyTo, setApplyTo] = useState("");
+  const [fromMode, setFromMode] = useState<"" | "full" | "partial">("");
+  const [picks, setPicks] = useState<Record<string, string>>({}); // invoice line id -> quantity to credit (a key present = line chosen)
   const cid = d?.clientId ?? clientId;
   const isDraft = !d || d.status === "draft";
   const invId = invoiceId;
   const invs = useQuery({ queryKey: ["open-invoices", cid], queryFn: () => api<{ rows: OpenInv[] }>(`/api/accounting/invoices?status=open&client=${cid}&size=100`).then((r) => r.rows), enabled: Boolean(cid) && (isDraft || (d?.status === "issued" && !d.invoiceId)) });
-  const linkedInv = useQuery({ queryKey: ["invoice", invId], queryFn: () => api<{ number: string; balance: number; lines: Line[] }>(`/api/accounting/invoices/${invId}`), enabled: isDraft && Boolean(invId) });
+  const linkedInv = useQuery({ queryKey: ["invoice", invId], queryFn: () => api<{ number: string; balance: number; lines: (Line & { id: string; kind?: string })[] }>(`/api/accounting/invoices/${invId}`), enabled: isDraft && Boolean(invId) });
   useEffect(() => { if (d && d.status === "draft") setInvoiceId(d.invoiceId); }, [d?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   if (id && !d) return null;
 
@@ -94,6 +96,11 @@ export function CreditNoteDialog({ id, prefill, onClose, onChanged }: { id: stri
   const payload = () => ({ invoiceId: invId, reason: reasonV, notes: notes ?? d?.notes ?? "", issueDate: issueDate ?? d?.issueDate ?? todayISO(), lines: rows.filter((r) => r.description.trim()).map((r) => ({ description: r.description, quantity: Number(r.quantity), unitPrice: Number(r.unitPrice), taxable: r.taxable })) });
   const save = () => run(async () => { if (id) await api(`/api/accounting/credit-notes/${id}`, { method: "PUT", body: payload() }); else await api("/api/accounting/credit-notes", { body: { clientId, ...payload() } }); }, true);
   const prefillLines = () => { if (linkedInv.data) setLines(linkedInv.data.lines.map((x) => ({ description: x.description, quantity: x.quantity, unitPrice: x.unitPrice, taxable: x.taxable }))); };
+  const createFromInvoice = () => run(async () => {
+    const mode = fromMode as "full" | "partial";
+    const lines = Object.entries(picks).map(([invoiceLineId, q]) => ({ invoiceLineId, quantity: Number(q) }));
+    await api(`/api/accounting/credit-notes/from-invoice/${invId}`, { body: mode === "full" ? { mode, reason: reasonV || undefined } : { mode, reason: reasonV || undefined, lines } });
+  }, true);
   const doIssue = async () => {
     setError(""); setInfo(""); setBusy(true);
     try {
@@ -133,6 +140,24 @@ export function CreditNoteDialog({ id, prefill, onClose, onChanged }: { id: stri
             <label className="mb-3"><span className="label">{l("Date", "Date")}</span><input className="input" type="date" value={issueDate ?? d?.issueDate ?? todayISO()} onChange={(e) => setIssueDate(e.target.value)} /></label>
           </div>
           {invId && linkedInv.data && <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-muted"><span>{l("Solde de la facture", "Invoice balance")} : <b>{money(linkedInv.data.balance, loc)}</b></span><button className="btn !py-1 text-xs" onClick={prefillLines}>{l("Préremplir depuis la facture", "Prefill from the invoice")}</button></div>}
+          {!id && invId && linkedInv.data && (
+            <section className="glass-flat mb-3 p-3">
+              <h3 className="mb-2 text-sm font-semibold">{l("Créer à partir de la facture", "Create from the invoice")} {linkedInv.data.number}</h3>
+              <div className="mb-2 flex flex-wrap gap-2">
+                <button className={`btn ${fromMode === "full" ? "btn-primary" : ""}`} onClick={() => setFromMode("full")}>{l("Totale", "Full")}</button>
+                <button className={`btn ${fromMode === "partial" ? "btn-primary" : ""}`} onClick={() => setFromMode("partial")}>{l("Partielle", "Partial")}</button>
+              </div>
+              {fromMode === "partial" && (
+                <div className="mb-2 overflow-x-auto"><table className="grid"><thead><tr><th style={{ width: 36 }} /><th>{l("Description", "Description")}</th><th className="text-right">{l("Qté facturée", "Invoiced qty")}</th><th style={{ width: 110 }}>{l("Qté à créditer", "Qty to credit")}</th></tr></thead>
+                  <tbody>{linkedInv.data.lines.filter((x) => x.kind !== "admin_fee").map((x) => (
+                    <tr key={x.id}>
+                      <td><input type="checkbox" className="h-4 w-4 accent-[var(--brand)]" checked={x.id in picks} onChange={(e) => setPicks((p) => { const n = { ...p }; if (e.target.checked) n[x.id] = String(x.quantity); else delete n[x.id]; return n; })} /></td>
+                      <td>{x.description}</td><td className="text-right">{x.quantity}</td>
+                      <td><input className="input" type="number" step="0.01" min="0.01" max={Number(x.quantity)} disabled={!(x.id in picks)} value={picks[x.id] ?? ""} onChange={(e) => setPicks((p) => ({ ...p, [x.id]: e.target.value }))} /></td>
+                    </tr>))}</tbody></table>
+                  <p className="mt-1 text-xs text-muted">{l("Les frais d'administration sont crédités au prorata.", "The admin fee is credited prorata.")}</p></div>)}
+              {fromMode && <button className="btn btn-primary" disabled={busy || (fromMode === "partial" && !Object.keys(picks).length)} onClick={() => void createFromInvoice()}>{l("Créer le brouillon", "Create the draft")}</button>}
+            </section>)}
           <label className="mb-3 block"><span className="label">{l("Raison (obligatoire)", "Reason (required)")}</span><input className="input" value={reasonV} onChange={(e) => setReason(e.target.value)} /></label>
           <div className="overflow-x-auto"><table className="grid"><thead><tr><th>{l("Description", "Description")}</th><th style={{ width: 80 }}>{l("Qté", "Qty")}</th><th style={{ width: 110 }}>{l("Prix unitaire", "Unit price")}</th><th style={{ width: 60 }}>{l("Taxable", "Tax")}</th><th style={{ width: 100 }} className="text-right">{l("Montant", "Amount")}</th><th style={{ width: 36 }} /></tr></thead>
             <tbody>{rows.map((r, i) => (

@@ -104,7 +104,7 @@ function ProcedureEditor({ existing, onClose, onSaved }: { existing?: Proc; onCl
       const body = { title, description, category, status, steps: steps.filter((s) => s.title.trim()) };
       if (existing) await api(`/api/my/procedures/${existing.id}`, { method: "PUT", body }); else await api("/api/my/procedures", { body });
       await onSaved(); onClose();
-    } catch (e) { setError(errMsg(e, "Error")); }
+    } catch (e) { setError(errMsg(e)); }
   };
   return (
     <Modal title={existing ? l("Modifier la procédure", "Edit procedure") : l("Nouvelle procédure", "New procedure")} onClose={onClose} wide>

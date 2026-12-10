@@ -43,20 +43,20 @@ const Filing = z.object({
   amount: z.number().min(-1e11).max(1e11).nullable().optional(), note: z.string().max(1000).optional(),
 }).superRefine((d, ctx) => {
   const r = ITEMS[d.kind];
-  if (!r.items.includes(d.item)) ctx.addIssue({ code: "custom", path: ["item"], message: "invalid item for this kind" });
-  if (!r.period.test(d.period)) ctx.addIssue({ code: "custom", path: ["period"], message: "invalid period for this kind" });
+  if (!r.items.includes(d.item)) ctx.addIssue({ code: "custom", path: ["item"], message: "Élément invalide pour ce genre" });
+  if (!r.period.test(d.period)) ctx.addIssue({ code: "custom", path: ["period"], message: "Période invalide pour ce genre" });
 });
 
 /** Everything the calendar needs for a year: clients with their settings, and every ticked box of that year. `kinds` (comma list) limits the filings. */
 trackingRoutes.get("/", VIEW, async (c) => {
   const yq = c.req.query("year");
   const year = yq ? Number(yq) : new Date().getFullYear();
-  if (!Number.isInteger(year) || year < 1900 || year > 2200) return c.json({ error: "bad year" }, 400);
+  if (!Number.isInteger(year) || year < 1900 || year > 2200) return c.json({ error: "bad_year" }, 400);
   const client = c.req.query("client");
-  if (client && !isUuid(client)) return c.json({ error: "bad client" }, 400);
+  if (client && !isUuid(client)) return c.json({ error: "bad_client" }, 400);
   const kq = c.req.query("kinds");
   const kinds = kq ? [...new Set(kq.split(",").map((k) => k.trim()))] : [...KINDS];
-  if (kinds.some((k) => !(KINDS as readonly string[]).includes(k))) return c.json({ error: "bad kinds" }, 400);
+  if (kinds.some((k) => !(KINDS as readonly string[]).includes(k))) return c.json({ error: "bad_kinds" }, 400);
   const clients = await pool.query(
     `select c.id, c.name, c.status, c.tax_frequency, c.das_frequency, c.software,
             t.resource_id, u.name as resource_name, coalesce(t.resource_label,'') as resource_label, t.fiscal_month, t.books_through, coalesce(t.check_frequency,'') as check_frequency,
@@ -73,10 +73,10 @@ trackingRoutes.get("/", VIEW, async (c) => {
 
 trackingRoutes.put("/:id/settings", EDIT, async (c) => {
   const id = c.req.param("id");
-  if (!isUuid(id)) return c.json({ error: "not found" }, 404);
+  if (!isUuid(id)) return c.json({ error: "not_found" }, 404);
   const d = await body(c, Settings);
-  if (!(await pool.query("select 1 from clients where id = $1", [id])).rowCount) return c.json({ error: "not found" }, 404);
-  if (d.resourceId && !(await pool.query("select 1 from users where id = $1 and kind = 'staff' and active", [d.resourceId])).rowCount) return c.json({ error: "resource must be an active staff member" }, 400);
+  if (!(await pool.query("select 1 from clients where id = $1", [id])).rowCount) return c.json({ error: "not_found" }, 404);
+  if (d.resourceId && !(await pool.query("select 1 from users where id = $1 and kind = 'staff' and active", [d.resourceId])).rowCount) return c.json({ error: "resource_not_staff" }, 400);
   const keys = (Object.keys(d) as (keyof typeof d)[]).filter((k) => d[k] !== undefined);
   const cols = ["client_id", ...keys.map((k) => COLS[k])];
   const vals = [id, ...keys.map((k) => d[k])];
@@ -91,11 +91,11 @@ trackingRoutes.put("/:id/settings", EDIT, async (c) => {
 
 trackingRoutes.put("/:id/filing", EDIT, async (c) => {
   const id = c.req.param("id");
-  if (!isUuid(id)) return c.json({ error: "not found" }, 404);
+  if (!isUuid(id)) return c.json({ error: "not_found" }, 404);
   const d = await body(c, Filing);
   const note = d.note ?? "";
   const uid = auth(c).user.id;
-  if (!(await pool.query("select 1 from clients where id = $1", [id])).rowCount) return c.json({ error: "not found" }, 404);
+  if (!(await pool.query("select 1 from clients where id = $1", [id])).rowCount) return c.json({ error: "not_found" }, 404);
   // One transaction: the advisory lock serializes writers of the same box (also when its row does not exist yet), so the
   // log's from_status always comes from the row as it was just before this write, and a change never exists without its log.
   const db = await pool.connect();
@@ -135,9 +135,9 @@ trackingRoutes.post("/auto-tasks/run", EDIT, async (c) => {
   const dry = c.req.query("dry") === "1";
   const uid = auth(c).user.id;
   if (!dry) {
-    if (autoTasksRunning()) return c.json({ error: "a run is already in progress" }, 429);
+    if (autoTasksRunning()) return c.json({ error: "run_in_progress" }, 429);
     const now = Date.now();
-    if (now - (lastRun.get(uid) ?? 0) < 10_000) return c.json({ error: "wait a few seconds" }, 429);
+    if (now - (lastRun.get(uid) ?? 0) < 10_000) return c.json({ error: "wait_seconds" }, 429);
     lastRun.set(uid, now);
   }
   const made = await runAutoTasks({ dry });

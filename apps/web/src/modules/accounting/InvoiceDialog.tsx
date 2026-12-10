@@ -2,12 +2,12 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { BellRing, Download, Eye, Mail, Pencil, Plus, Printer, Send, Trash2 } from "lucide-react";
-import { computeInvoice } from "@hexa/shared/billing";
+import { computeWithAdminFee } from "@hexa/shared/billing";
 import { api } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { useBranding } from "../../lib/theme";
 import { fmtDate, money, todayISO, useL, useLocale } from "../../lib/l";
-import { Chip, errMsg, useClients } from "../../components/kit";
+import { Chip, errCode, errMsg, useClients } from "../../components/kit";
 import { Modal } from "../../components/ui";
 import TaskDialog from "../tasks/TaskDialog";
 import { TaskLink } from "./ApprovalsPage";
@@ -15,13 +15,13 @@ import { CreditNoteDialog } from "./CreditNoteDialog";
 import { InvoiceSendPreview, PdfFrame, invoicePdfUrl } from "./PdfPreview";
 import { codeText as igCode } from "../../admin/IntegrationPanels";
 
-interface Line { description: string; quantity: number; unitPrice: number; taxable: boolean; billingItemId?: string | null; contractName?: string | null; amount?: number; taskId?: string | null; taskTitle?: string | null }
+interface Line { id?: string; kind?: "normal" | "admin_fee"; workedHours?: number | null; description: string; quantity: number; unitPrice: number; taxable: boolean; billingItemId?: string | null; contractName?: string | null; amount?: number; taskId?: string | null; taskTitle?: string | null }
 interface Pay { id: string; paidOn: string; amountCents: number; method: string; reference: string; note: string; byName: string | null }
 interface Detail {
   id: string; number: string; clientId: string; clientName: string; status: "draft" | "sent" | "paid" | "void"; view: string; issueDate: string; dueDate: string; sentAt: string | null; total: number; subtotal: number; gst: number; qst: number;
-  notes: string; poNumber: string; emailedAt: string | null; paid: number; balance: number; lines: Line[]; payments: Pay[]; rates: { gst: number; qst: number };
+  notes: string; poNumber: string; emailedAt: string | null; paid: number; balance: number; lines: Line[]; payments: Pay[]; rates: { gst: number; qst: number; adminFee?: { enabled: boolean; percent: number } };
   address: string; city: string; province: string; postalCode: string; billingEmail: string; clientEmail: string;
-  quickbooksId: string | null; quickbooksError: string; quickbooksTaxTotal?: string | null; quickbooksTaxMismatch?: boolean; firmPayTaskId: string | null; recipient: { name: string; email: string | null; contactName: string | null };
+  adminFeeApplies?: boolean; quickbooksId: string | null; quickbooksError: string; quickbooksTaxTotal?: string | null; quickbooksTaxMismatch?: boolean; firmPayTaskId: string | null; recipient: { name: string; email: string | null; contactName: string | null };
 }
 
 export const viewTone = (v: string) => (v === "paid" ? "ok" : v === "overdue" ? "danger" : v === "partial" || v === "open" ? "warn" : "off") as "ok" | "warn" | "danger" | "off";
@@ -35,7 +35,7 @@ function codeText(code: string, l: (a: string, b: string) => string) {
     mail_failed: ["Le courriel n'a pas pu être envoyé.", "The email could not be sent."],
     payment_exceeds_balance: ["Le paiement dépasse le solde.", "The payment is more than the balance."], invoice_not_sent: ["Envoyez la facture avant d'enregistrer un paiement.", "Send the invoice before recording a payment."],
   };
-  return m[code] ? l(...m[code]!) : code;
+  return m[code] ? l(...m[code]!) : igCode(code, l);
 }
 
 export function InvoiceDialog({ id, onClose, onChanged, onStatement }: { id: string | null; onClose: () => void; onChanged: () => Promise<void>; onStatement: (clientId: string) => void }) {
@@ -60,23 +60,31 @@ export function InvoiceDialog({ id, onClose, onChanged, onStatement }: { id: str
   const [preview, setPreview] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
   const [credit, setCredit] = useState(false);
+  const [feeToggle, setFeeToggle] = useState<boolean | null>(null);
+  const [livePdf, setLivePdf] = useState<{ url: string | null; loading: boolean; error: boolean }>({ url: null, loading: false, error: false });
   const qb = useQuery({ queryKey: ["qb-status"], queryFn: () => api<{ connected: boolean }>("/api/accounting/quickbooks/status"), enabled: can("accounting.invoices.manage") });
   const d = detail.data;
-  useEffect(() => { setLines(null); setSheet(false); }, [id]);
+  useEffect(() => { setLines(null); setSheet(false); setFeeToggle(null); }, [id]);
+  useEffect(() => () => { if (livePdf.url) URL.revokeObjectURL(livePdf.url); }, [livePdf.url]);
   if (id && !d) return null;
 
   const draft = !d || d.status === "draft";
-  const rows = lines ?? d?.lines ?? [{ description: "", quantity: 1, unitPrice: 0, taxable: true }];
+  const rows = lines ?? d?.lines.filter((r) => r.kind !== "admin_fee") ?? [{ description: "", quantity: 1, unitPrice: 0, taxable: true }];
   const rates = d?.rates ?? settings.data ?? { gst: 5, qst: 9.975 };
-  const calc = computeInvoice(rows.map((r) => ({ quantity: Number(r.quantity) || 0, unitPrice: Number(r.unitPrice) || 0, taxable: r.taxable })), rates);
+  // The administration fee line is worked out by the server (percent of the other lines); shown here read-only, with this toggle.
+  const feePercent = d?.rates.adminFee?.percent ?? 5;
+  const feeOn = feeToggle ?? Boolean(d?.adminFeeApplies);
+  const calc = computeWithAdminFee(rows.map((r) => ({ quantity: Number(r.quantity) || 0, unitPrice: Number(r.unitPrice) || 0, taxable: r.taxable })), rates, d && feeOn ? feePercent : null);
+  const feeLine = d ? d.lines.find((r) => r.kind === "admin_fee") : undefined;
+  const feeDesc = feeLine?.description ?? `Frais d'administration (${new Intl.NumberFormat("fr-CA", { maximumFractionDigits: 3 }).format(feePercent)} %)`;
   const setRow = (i: number, patch: Partial<Line>) => setLines(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   const manage = can("accounting.invoices.manage");
   const showSheet = sheet || (d && d.status !== "draft");
   const refreshAll = async () => { await onChanged(); await detail.refetch(); };
-  const run = async (fn: () => Promise<unknown>, close = false) => { setError(""); try { await fn(); await refreshAll(); if (close) onClose(); } catch (e) { setError(codeText(errMsg(e, "Error"), l)); } };
+  const run = async (fn: () => Promise<unknown>, close = false) => { setError(""); try { await fn(); await refreshAll(); if (close) onClose(); } catch (e) { setError(codeText(errCode(e), l)); } };
 
   const save = () => run(async () => {
-    const payload = { lines: rows.filter((r) => r.description.trim()).map((r) => ({ description: r.description, quantity: Number(r.quantity), unitPrice: Number(r.unitPrice), taxable: r.taxable, billingItemId: r.billingItemId ?? null })), issueDate: issueDate ?? d?.issueDate, dueDate: dueDate ?? d?.dueDate, poNumber: po ?? d?.poNumber ?? "", notes: notes ?? d?.notes };
+    const payload = { lines: rows.filter((r) => r.description.trim()).map((r) => ({ ...(r.id ? { id: r.id } : {}), description: r.description, quantity: Number(r.quantity), unitPrice: Number(r.unitPrice), taxable: r.taxable })), issueDate: issueDate ?? d?.issueDate, dueDate: dueDate ?? d?.dueDate, poNumber: po ?? d?.poNumber ?? "", notes: notes ?? d?.notes, ...(d && feeToggle !== null ? { adminFeeApplies: feeToggle } : {}) };
     if (id) await api(`/api/accounting/invoices/${id}`, { method: "PUT", body: payload }); else await api("/api/accounting/invoices", { body: { clientId, ...payload } });
   }, true);
   const downloadPdf = async () => {
@@ -90,6 +98,20 @@ export function InvoiceDialog({ id, onClose, onChanged, onStatement }: { id: str
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch { setError(l("Le PDF n'a pas pu être téléchargé.", "The PDF could not be downloaded.")); } finally { setPdfBusy(false); }
   };
+  // The PDF of the lines as they are on screen (saved or not): the server draws them, the fee line included, watermarked.
+  const refreshPdf = async () => {
+    if (!d) return;
+    setLivePdf((p) => ({ ...p, loading: true, error: false }));
+    try {
+      const r = await fetch("/api/accounting/invoices/preview-pdf", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({
+        clientId: d.clientId, invoiceId: d.id, lang: l("fr", "en"), lines: rows.filter((x) => x.description.trim()).map((x) => ({ description: x.description, quantity: Number(x.quantity) || 0.01, unitPrice: Number(x.unitPrice) || 0, taxable: x.taxable })),
+        issueDate: issueDate ?? d.issueDate, dueDate: dueDate ?? d.dueDate, poNumber: po ?? d.poNumber ?? "", notes: notes ?? d.notes ?? "", ...(feeToggle !== null ? { adminFee: feeToggle } : {}) }) });
+      if (!r.ok) throw new Error(String(r.status));
+      const url = URL.createObjectURL(await r.blob());
+      setLivePdf((p) => { if (p.url) URL.revokeObjectURL(p.url); return { url, loading: false, error: false }; });
+    } catch { setLivePdf((p) => ({ ...p, loading: false, error: true })); }
+  };
+  const deleteDraft = () => { if (window.confirm(l(`Supprimer définitivement le brouillon ${d?.number} ? Le travail sera remis « À facturer ». Le numéro ne sera pas réutilisé.`, `Permanently delete draft ${d?.number}? The work goes back to “To invoice”. The number is not reused.`))) void run(() => api(`/api/accounting/invoices/${id}`, { method: "DELETE" }), true); };
   const action = (a: "send" | "pay" | "void") => run(() => api(`/api/accounting/invoices/${id}/action`, { body: { action: a } }), a === "void");
 
   return (
@@ -115,7 +137,7 @@ export function InvoiceDialog({ id, onClose, onChanged, onStatement }: { id: str
             <div className="rounded-lg border border-neutral-300 p-3 text-xs"><div className="flex justify-between"><span className="text-neutral-500">{l("Paiement dû", "Payment due")}</span><b>{fmtDate(d.dueDate, loc)}</b></div>{d.poNumber && <div className="flex justify-between"><span className="text-neutral-500">{l("Bon de commande", "PO number")}</span><b>{d.poNumber}</b></div>}</div>
           </div>
           <table className="w-full border-collapse text-xs"><thead><tr className="border-b-2 border-neutral-800 text-left"><th className="py-1.5">{l("Description", "Description")}</th><th className="text-right">{l("Qté", "Qty")}</th><th className="text-right">{l("Taux", "Rate")}</th><th className="text-right">{l("Montant", "Amount")}</th></tr></thead>
-            <tbody>{d.lines.map((r, i) => <tr key={i} className="border-b border-neutral-200"><td className="py-1.5">{r.description}{r.taskId && <div className="print:hidden"><TaskLink id={r.taskId} title={r.taskTitle} onOpen={setTask} /></div>}{r.contractName && <div className="text-neutral-500">{r.contractName}</div>}</td><td className="text-right">{r.quantity}</td><td className="text-right">{money(r.unitPrice, loc)}</td><td className="text-right">{money(r.amount, loc)}</td></tr>)}</tbody></table>
+            <tbody>{d.lines.map((r, i) => <tr key={i} className="border-b border-neutral-200"><td className="py-1.5">{r.description}{r.workedHours != null && <div className="print:hidden"><WorkedGap worked={r.workedHours} billed={Number(r.quantity) || 0} light /></div>}{r.taskId && <div className="print:hidden"><TaskLink id={r.taskId} title={r.taskTitle} onOpen={setTask} /></div>}{r.contractName && <div className="text-neutral-500">{r.contractName}</div>}</td><td className="text-right">{r.quantity}</td><td className="text-right">{money(r.unitPrice, loc)}</td><td className="text-right">{money(r.amount, loc)}</td></tr>)}</tbody></table>
           <div className="ml-auto mt-3 w-64 space-y-1 text-xs">
             <div className="flex justify-between"><span>{l("Sous-total", "Subtotal")}</span><span>{money(d.subtotal, loc)}</span></div><div className="flex justify-between"><span>TPS/GST ({d.rates.gst}%)</span><span>{money(d.gst, loc)}</span></div><div className="flex justify-between"><span>TVQ/QST ({d.rates.qst}%)</span><span>{money(d.qst, loc)}</span></div>
             <div className="flex justify-between border-t border-neutral-800 pt-1 text-sm font-bold"><span>Total</span><span>{money(d.total, loc)}</span></div>
@@ -136,13 +158,15 @@ export function InvoiceDialog({ id, onClose, onChanged, onStatement }: { id: str
           <div className="overflow-x-auto"><table className="grid"><thead><tr><th>{l("Description", "Description")}</th><th style={{ width: 80 }}>{l("Qté", "Qty")}</th><th style={{ width: 110 }}>{l("Prix unitaire", "Unit price")}</th><th style={{ width: 60 }}>{l("Taxable", "Tax")}</th><th style={{ width: 100 }} className="text-right">{l("Montant", "Amount")}</th><th style={{ width: 36 }} /></tr></thead>
             <tbody>{rows.map((r, i) => (
               <tr key={i}>
-                <td><input className="input" value={r.description} onChange={(e) => setRow(i, { description: e.target.value })} />{r.taskId && <div className="mt-1"><TaskLink id={r.taskId} title={r.taskTitle} onOpen={setTask} /></div>}</td>
+                <td><input className="input" value={r.description} onChange={(e) => setRow(i, { description: e.target.value })} />{r.workedHours != null && <WorkedGap worked={r.workedHours} billed={Number(r.quantity) || 0} />}{r.taskId && <div className="mt-1"><TaskLink id={r.taskId} title={r.taskTitle} onOpen={setTask} /></div>}</td>
                 <td><input className="input" type="number" step="0.01" value={r.quantity} onChange={(e) => setRow(i, { quantity: e.target.value as unknown as number })} /></td>
                 <td><input className="input" type="number" step="0.01" value={r.unitPrice} onChange={(e) => setRow(i, { unitPrice: e.target.value as unknown as number })} /></td>
                 <td className="text-center"><input type="checkbox" className="h-4 w-4 accent-[var(--brand)]" checked={r.taxable} onChange={(e) => setRow(i, { taxable: e.target.checked })} /></td>
                 <td className="text-right">{money(calc.lines[i]?.amount, loc)}</td>
                 <td>{rows.length > 1 && <button className="text-muted hover:text-danger" onClick={() => setLines(rows.filter((_, j) => j !== i))} aria-label="remove"><Trash2 size={14} /></button>}</td>
-              </tr>))}</tbody></table></div>
+              </tr>))}
+              {d && feeOn && <tr className="opacity-80"><td><input className="input" disabled value={feeDesc} readOnly /></td><td /><td /><td className="text-center text-xs text-muted">✓</td><td className="text-right">{money(calc.feeLine ? calc.fee : 0, loc)}</td><td /></tr>}</tbody></table></div>
+          {d && (d.rates.adminFee?.enabled || d.adminFeeApplies) && <label className="mt-2 flex items-center gap-2 text-xs"><input type="checkbox" className="h-4 w-4 accent-[var(--brand)]" checked={feeOn} onChange={(e) => setFeeToggle(e.target.checked)} />{l(`Frais d'administration (${feePercent} %) sur cette facture`, `Administration fee (${feePercent}%) on this invoice`)}</label>}
           <button className="btn mt-2" onClick={() => setLines([...rows, { description: "", quantity: 1, unitPrice: 0, taxable: true }])}><Plus size={14} />{l("Ligne", "Line")}</button>
           <div className="ml-auto mt-4 w-full max-w-xs space-y-1 text-sm">
             <div className="flex justify-between"><span className="text-muted">{l("Sous-total", "Subtotal")}</span><span>{money(calc.subtotal, loc)}</span></div>
@@ -151,6 +175,12 @@ export function InvoiceDialog({ id, onClose, onChanged, onStatement }: { id: str
             <div className="flex justify-between border-t border-white/15 pt-1 text-base font-semibold"><span>Total</span><span>{money(calc.total, loc)}</span></div>
           </div>
           <label className="mb-4 mt-4 block"><span className="label">Notes</span><textarea className="input" rows={2} value={notes ?? d?.notes ?? ""} onChange={(e) => setNotes(e.target.value)} /></label>
+          {d && draft && (
+            <div className="mb-4">
+              <button className="btn" type="button" disabled={livePdf.loading} onClick={() => void refreshPdf()}><Eye size={14} />{livePdf.url ? l("Rafraîchir l'aperçu PDF", "Refresh the PDF preview") : l("Aperçu PDF des lignes actuelles", "PDF preview of the current lines")}{livePdf.loading ? " …" : ""}</button>
+              {livePdf.error && <p role="alert" className="mt-1 text-xs text-danger">{l("L'aperçu n'a pas pu être généré.", "The preview could not be generated.")}</p>}
+              {livePdf.url && <iframe key={livePdf.url} src={livePdf.url} title="preview" className="mt-2 w-full rounded-lg border bg-white" style={{ height: "60vh" }} />}
+            </div>)}
         </>
       )}
 
@@ -178,6 +208,7 @@ export function InvoiceDialog({ id, onClose, onChanged, onStatement }: { id: str
         <div className="flex gap-2">
           {d && <button className="btn" disabled={pdfBusy} onClick={() => void downloadPdf()}><Download size={15} />{l("Télécharger le PDF", "Download PDF")}</button>}
           {d && <button className="btn" onClick={() => window.print()}><Printer size={15} />{l("Imprimer", "Print")}</button>}
+          {d && manage && d.status === "draft" && <button className="btn btn-danger" onClick={deleteDraft}><Trash2 size={15} />{l("Supprimer le brouillon", "Delete the draft")}</button>}
           {d && manage && d.paid === 0 && (d.status === "draft" || d.status === "sent") && <button className="btn btn-danger" onClick={() => { if (window.confirm(l("Annuler cette facture ? Le travail sera remis à facturer.", "Void this invoice? The work goes back to be billed."))) void action("void"); }}>{l("Annuler la facture", "Void")}</button>}
         </div>
         <div className="flex gap-2"><button className="btn" onClick={onClose}>{l("Fermer", "Close")}</button>
@@ -193,6 +224,14 @@ export function InvoiceDialog({ id, onClose, onChanged, onStatement }: { id: str
       {send && d && <SendDialog kind={send} invoiceId={d.id} number={d.number} clientId={d.clientId} recipient={d.recipient} onClose={() => setSend(null)} onSent={refreshAll} />}
     </Modal>
   );
+}
+
+/** « Travaillé : X h / Facturé : Y h (écart ±Z h) »: shown to administrators only (the server sends the worked hours only to them). */
+function WorkedGap({ worked, billed, light }: { worked: number; billed: number; light?: boolean }) {
+  const l = useL();
+  const gap = Math.round((billed - worked) * 100) / 100;
+  const h = (n: number) => String(Math.round(n * 100) / 100).replace(".", l(",", "."));
+  return <div className={`mt-1 text-[11px] ${light ? "text-neutral-500" : "text-muted"}`}>{l("Travaillé", "Worked")} : {h(worked)} h / {l("Facturé", "Billed")} : {h(billed)} h ({l("écart", "gap")} {gap > 0 ? "+" : gap < 0 ? "−" : "±"}{h(Math.abs(gap))} h)</div>;
 }
 
 function NoContact({ clientId }: { clientId: string }) {
@@ -211,7 +250,7 @@ function SendDialog({ kind, invoiceId, number, clientId, recipient, onClose, onS
   const go = async () => {
     setBusy(true); setError("");
     try { await api(`/api/accounting/invoices/${invoiceId}/${kind === "sent" ? "email" : "reminder"}`, { body: { ...(lang ? { lang } : {}), ...(kind === "sent" && note ? { note } : {}) } }); await onSent(); onClose(); }
-    catch (e) { const c = errMsg(e, "Error"); if (c === "no_billing_contact") setNoContact(true); else setError(c === "nothing_due" ? l("Cette facture n'est pas en retard.", "This invoice is not late.") : codeText(c, l) === c ? igCode(c, l) : codeText(c, l)); }
+    catch (e) { const c = errCode(e); if (c === "no_billing_contact") setNoContact(true); else setError(c === "nothing_due" ? l("Cette facture n'est pas en retard.", "This invoice is not late.") : codeText(c, l)); }
     finally { setBusy(false); }
   };
   return (

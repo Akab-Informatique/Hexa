@@ -8,7 +8,7 @@ import { errMsg, useUsers } from "../../components/kit";
 import { Modal, PageHeader } from "../../components/ui";
 import { WIDGETS } from "./widgets";
 
-interface Widget { id: string; type: string; size: number }
+interface Widget { id: string; type: string; size: number; taskType?: "standard" | "impot" }
 interface Dash {
   id: string; name: string; ownerName: string; visibility: "private" | "team"; teamAccess: "view" | "edit"; locked: boolean; builtin: boolean; isDefault: boolean;
   layout: Widget[]; sharedLayout: Widget[]; hasPersonalLayout: boolean; members: { userId: string; name: string; access: "view" | "edit" }[];
@@ -44,7 +44,7 @@ export default function DashboardsPage() {
   const widgets = layout ?? dash.layout;
   const allowed = (type: string) => { const def = WIDGETS[type]; return def && (!def.permission || can(...def.permission)); };
   const refresh = () => qc.invalidateQueries({ queryKey: ["dashboards"] });
-  const run = async (fn: () => Promise<unknown>) => { try { setError(""); await fn(); await refresh(); } catch (e) { setError(errMsg(e, "Error")); } };
+  const run = async (fn: () => Promise<unknown>) => { try { setError(""); await fn(); await refresh(); } catch (e) { setError(errMsg(e)); } };
   const patch = (b: object) => run(() => api(`/api/team/dashboards/${dash.id}`, { method: "PATCH", body: b }));
   const finish = () => { setLayout(null); setEditing(false); setSaving(false); };
   // A dashboard nobody else sees is saved as is; a shared one asks: for everyone, or just for me.
@@ -90,10 +90,12 @@ export default function DashboardsPage() {
             {editing && (
               <div className="absolute right-2 top-2 z-10 flex items-center gap-1 rounded-lg bg-black/60 p-1 backdrop-blur">
                 <GripVertical size={14} className="cursor-grab text-muted" />
+                {WIDGETS[w.type]?.filterable && <select className="input !w-auto !py-0.5 text-xs" aria-label={l("Type de tâche", "Task type")} value={w.taskType ?? ""} onChange={(e) => setLayout(widgets.map((x) => (x.id === w.id ? { ...x, taskType: (e.target.value || undefined) as Widget["taskType"] } : x)))}><option value="">{l("Tous types", "All types")}</option><option value="standard">{l("Standard", "Standard")}</option><option value="impot">{l("Impôt", "Tax")}</option></select>}
                 {SIZES.map((s) => <button key={s.n} className="btn !px-2 !py-0.5 text-xs" style={w.size === s.n ? { background: "var(--brand)", color: "#fff" } : undefined} onClick={() => setLayout(widgets.map((x) => (x.id === w.id ? { ...x, size: s.n } : x)))}>{s.label}</button>)}
                 <button className="btn btn-danger !p-1" onClick={() => setLayout(widgets.filter((x) => x.id !== w.id))} aria-label="remove"><X size={13} /></button>
               </div>)}
-            {WIDGETS[w.type]!.render()}
+            {!editing && WIDGETS[w.type]?.filterable && w.taskType && <span className="chip absolute left-3 top-3 z-10 text-[11px]">{w.taskType === "impot" ? l("Impôt", "Tax") : l("Standard", "Standard")}</span>}
+            {WIDGETS[w.type]!.render({ scope: dash.builtin || dash.visibility === "team" ? "team" : "me", taskType: w.taskType })}
           </div>)))}
       </div>
 

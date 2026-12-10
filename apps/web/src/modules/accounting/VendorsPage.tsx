@@ -39,7 +39,7 @@ export default function VendorsPage() {
   const qs = `status=${status}&q=${encodeURIComponent(q)}${from ? `&from=${from}` : ""}${to ? `&to=${to}` : ""}`;
   const bills = useQuery({ queryKey: ["bills", qs], queryFn: () => api<Bills>(`/api/accounting/bills?${qs}`) });
   const refresh = async () => { for (const k of ["vendors", "bills", "bills-calendar", "vp-forecast", "w-bills"]) await qc.invalidateQueries({ queryKey: [k] }); };
-  const setBillStatus = async (b: Bill, st: Bill["status"]) => { try { setError(""); await api(`/api/accounting/bills/${b.id}`, { method: "PATCH", body: { status: st } }); await refresh(); } catch (e) { setError(errMsg(e, "Error")); } };
+  const setBillStatus = async (b: Bill, st: Bill["status"]) => { try { setError(""); await api(`/api/accounting/bills/${b.id}`, { method: "PATCH", body: { status: st } }); await refresh(); } catch (e) { setError(errMsg(e)); } };
   const t = bills.data?.tiles;
   const today = bills.data?.today ?? "";
 

@@ -3,10 +3,10 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2 } from "lucide-react";
 import { chargesFor } from "@hexa/shared/contractCharges";
 import { parseCents } from "@hexa/shared/productSale";
-import { api } from "../../lib/api";
+import { api, sharedText } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { fmtDate, money, todayISO, useL, useLocale } from "../../lib/l";
-import { Chip, confirmDo, Empty, errMsg, FormDialog, Stat, Tabs, type FieldDef } from "../../components/kit";
+import { Chip, confirmDo, Empty, errCode, errMsg, FormDialog, Stat, Tabs, type FieldDef } from "../../components/kit";
 import { Modal } from "../../components/ui";
 
 interface Line { id: string; serviceId: string | null; name: string; kind: "monthly" | "quarterly" | "yearly" | "one_time"; unitPriceCents: number; quantity: number; addedOn: string; endsOn: string | null }
@@ -36,7 +36,7 @@ export function codeText(code: string, l: (a: string, b: string) => string) {
     duplicate_recent: ["Cette vente vient d'être enregistrée.", "This sale was just recorded."], date_invalid: ["Date invalide.", "Invalid date."],
     contact_no_email: ["Ce contact n'a pas de courriel.", "This contact has no email."], client_has_history: ["Ce client a un historique : désactivez-le.", "This client has history: deactivate it."],
   };
-  return m[code] ? l(...m[code]!) : code;
+  return m[code] ? l(...m[code]!) : sharedText(code, l);
 }
 
 export function NewContractDialog({ clientId, onDone, onClose }: { clientId: string; onDone: (id: string) => Promise<unknown>; onClose: () => void }) {
@@ -82,7 +82,7 @@ export function ContractWindow({ id, onClose, onChanged }: { id: string; onClose
   const [tab, setTab] = useState<"services" | "charges" | "contract" | "activity">("services");
   const [error, setError] = useState("");
   const refresh = async () => { await qc.invalidateQueries({ queryKey: ["contract", id] }); await onChanged(); };
-  const run = async (fn: () => Promise<unknown>) => { setError(""); try { await fn(); await refresh(); } catch (e) { setError(codeText(errMsg(e, "Error"), l)); } };
+  const run = async (fn: () => Promise<unknown>) => { setError(""); try { await fn(); await refresh(); } catch (e) { setError(codeText(errCode(e), l)); } };
   if (!k) return null;
   const recurring = k.kind === "recurring";
   const tabs = [...(recurring ? [{ key: "services" as const, label: l("Services", "Services") }, { key: "charges" as const, label: l("Charges", "Charges") }] : []), { key: "contract" as const, label: l("Contrat", "Contract") }, { key: "activity" as const, label: l("Activité", "Activity") }];

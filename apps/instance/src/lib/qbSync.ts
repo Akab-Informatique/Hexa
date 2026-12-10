@@ -44,16 +44,18 @@ export async function syncInvoice(id: string, userId: string | null) {
   const s = await qbSettings();
   // A draft goes to QuickBooks only when the firm chose "push at creation"; it is updated (sparse) when edited and when sent.
   if (inv.status === "void" || (inv.status === "draft" && s.pushAt !== "creation")) throw new ServiceError(409, "invoice_not_sent");
-  // The line's item is the one mapped to its service (null = the default item); time lines have no service.
+  // The line's item is the one mapped to its service (null = the default item); time lines have no service. The administration fee line goes to its own item (adminFeeItemId), else the default one.
   const lines = (await pool.query(
-    `select l.description, l.quantity, l.unit_price, l.taxable, sv.qb_item_id from invoice_lines l left join billing_items b on b.id = l.billing_item_id left join services sv on sv.id = b.service_id
-      where l.invoice_id = $1 order by l.position`, [id])).rows;
+    `select l.description, l.quantity, l.unit_price, l.taxable, l.kind,
+            (select sv.qb_item_id from invoice_line_items li join billing_items b on b.id = li.billing_item_id join services sv on sv.id = b.service_id
+              where li.line_id = l.id and sv.qb_item_id is not null order by b.work_date nulls last, b.created_at limit 1) as qb_item_id
+       from invoice_lines l where l.invoice_id = $1 order by l.position`, [id])).rows;
   const rates = await settings();
   try {
     const customerId = await customerOf(inv, s);
     const r = await pushInvoice({
       number: inv.number, customerId, issueDate: String(inv.issue_date).slice(0, 10), dueDate: String(inv.due_date).slice(0, 10), note: inv.po_number ? `PO: ${inv.po_number}` : "", memo: String(inv.notes ?? ""),
-      email: inv.billing_email || inv.client_email || "", lines: lines.map((l) => ({ description: l.description, quantity: Number(l.quantity), unitPrice: Number(l.unit_price), taxable: l.taxable !== false, itemId: l.qb_item_id || null })),
+      email: inv.billing_email || inv.client_email || "", lines: lines.map((l) => ({ description: l.description, quantity: Number(l.quantity), unitPrice: Number(l.unit_price), taxable: l.taxable !== false, itemId: l.kind === "admin_fee" ? (s.adminFeeItemId || null) : (l.qb_item_id || null) })),
       gst: Number(inv.gst), qst: Number(inv.qst), gstRate: rates.gst, qstRate: rates.qst, existing: inv.quickbooks_id ? { id: inv.quickbooks_id } : undefined,
     });
     // After each send the totals are compared: a difference keeps the link but is shown, never hidden.

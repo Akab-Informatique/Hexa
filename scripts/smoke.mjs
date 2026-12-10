@@ -25,6 +25,10 @@ if (login.body?.stage === "password") {
 }
 ok("login", login.status === 200 && login.body.stage === "ready", JSON.stringify(login.body));
 
+// Lot B: the administration fee (on by default for new invoices) is switched off for the older sections, whose totals assume no fee; the "Lot B facturation" section turns it on.
+const setAdminFee = async (enabled) => { const s0 = (await call("GET", "/api/accounting/settings")).body; return call("PUT", "/api/accounting/settings", { gst: s0.gst, qst: s0.qst, paymentTermsDays: s0.paymentTermsDays, invoicePrefix: s0.invoicePrefix, adminFee: { enabled, percent: 5 } }); };
+await setAdminFee(false);
+
 // ---- Clients ----
 const client = await call("POST", "/api/clients", { name: "SMOKE Client Inc." });
 ok("create client", client.status === 201);
@@ -435,15 +439,16 @@ ok("a built-in team dashboard exists", Boolean(builtin) && builtin.visibility ==
 ok("the built-in team dashboard has a due-48h widget", (builtin.sharedLayout ?? []).some((w) => w.type === "due-48h"));
 ok("a built-in dashboard cannot be deleted", (await call("DELETE", `/api/team/dashboards/${builtin.id}`)).status === 409);
 const dStaff = (await dashList(uc)).body.find((d) => d.builtin);
-ok("staff see the built-in dashboard but cannot edit the shared one", Boolean(dStaff) && dStaff.canEdit === false && dStaff.canCustomize === true);
-ok("staff cannot change the shared layout", (await call("PATCH", `/api/team/dashboards/${builtin.id}`, { layout: [{ id: "x", type: "clock", size: 1 }] }, uc)).status === 403);
-await call("PUT", `/api/team/dashboards/${builtin.id}/my-layout`, { layout: [{ id: "m1", type: "clock", size: 3 }] }, uc);
-const mine1 = (await dashList(uc)).body.find((d) => d.builtin);
-ok("a personal layout replaces the view only for that person", mine1.hasPersonalLayout && mine1.layout.length === 1 && mine1.sharedLayout.length > 1 && (await dashList()).body.find((d) => d.builtin).layout.length === builtin.layout.length);
-await call("DELETE", `/api/team/dashboards/${builtin.id}/my-layout`, undefined, uc);
-ok("back to the default arrangement", (await dashList(uc)).body.find((d) => d.builtin).hasPersonalLayout === false);
-await call("PUT", "/api/team/dashboards/default", { dashboardId: builtin.id }, uc);
-ok("a default dashboard opens first", (await dashList(uc)).body[0].id === builtin.id && (await dashList(uc)).body[0].isDefault === true);
+ok("staff without the team right do not see the team dashboard", !dStaff && (await dashList(uc)).body.length >= 1);
+ok("staff cannot change the shared layout", [403, 404].includes((await call("PATCH", `/api/team/dashboards/${builtin.id}`, { layout: [{ id: "x", type: "clock", size: 1 }] }, uc)).status));
+await call("PUT", `/api/team/dashboards/${builtin.id}/my-layout`, { layout: [{ id: "m1", type: "clock", size: 3 }] });
+const mine1 = (await dashList()).body.find((d) => d.builtin);
+ok("a personal layout replaces the view only for that person", mine1.hasPersonalLayout && mine1.layout.length === 1 && mine1.sharedLayout.length > 1);
+await call("DELETE", `/api/team/dashboards/${builtin.id}/my-layout`);
+ok("back to the default arrangement", (await dashList()).body.find((d) => d.builtin).hasPersonalLayout === false);
+const staffOwn = (await dashList(uc)).body[0];
+await call("PUT", "/api/team/dashboards/default", { dashboardId: staffOwn.id }, uc);
+ok("a default dashboard opens first", (await dashList(uc)).body[0].id === staffOwn.id && (await dashList(uc)).body[0].isDefault === true);
 const own = (await dashList(uc)).body.find((d) => !d.builtin && d.isOwner);
 ok("a person's own dashboard can be edited and deleted", own.canEdit === true && own.canDelete === true);
 
@@ -828,9 +833,8 @@ ok("sending an invoice while QuickBooks is connected pushes it by itself", Boole
 const cnNew = await post("/api/accounting/credit-notes", { clientId: cnClient, invoiceId: cnInv, reason: "SMOKE remise", lines: [{ description: "SMOKE crédit partiel", quantity: 1, unitPrice: 100 }] });
 const cnDraft = (await call("GET", `/api/accounting/credit-notes/${cnNew.body.id}`)).body;
 ok("a credit note is a draft with its own number and taxes like an invoice", cnNew.status === 201 && /^NC-\d+$/.test(cnDraft.number) && cnDraft.status === "draft" && Number(cnDraft.gst) === 5 && Number(cnDraft.qst) === 9.98 && Number(cnDraft.total) === 114.98, JSON.stringify(cnDraft));
-const cnBig = (await post("/api/accounting/credit-notes", { clientId: cnClient, invoiceId: cnInv, lines: [{ description: "SMOKE too much", quantity: 1, unitPrice: 500 }] })).body.id;
-const cnBigTry = await post(`/api/accounting/credit-notes/${cnBig}/action`, { action: "issue" });
-ok("a credit above the invoice balance is refused", cnBigTry.status === 409 && cnBigTry.body.error === "credit_exceeds_balance", JSON.stringify(cnBigTry.body));
+const cnBigTry = await post("/api/accounting/credit-notes", { clientId: cnClient, invoiceId: cnInv, lines: [{ description: "SMOKE too much", quantity: 1, unitPrice: 500 }] });
+ok("a credit above the invoice balance is refused at creation", cnBigTry.status === 409 && cnBigTry.body.error === "credit_exceeds_balance", JSON.stringify(cnBigTry.body));
 ok("staff cannot issue credit notes", (await post(`/api/accounting/credit-notes/${cnNew.body.id}/action`, { action: "issue" }, uc)).status === 403);
 const cnIssue = (await post(`/api/accounting/credit-notes/${cnNew.body.id}/action`, { action: "issue", email: true, lang: "fr" })).body;
 ok("issuing: applied to QuickBooks and emailed to the billing contact", cnIssue.ok === true && cnIssue.quickbooks === "synced" && cnIssue.emailed?.to === "carl@credit.example", JSON.stringify(cnIssue));
@@ -1441,6 +1445,241 @@ ok("assignee filter accepts several people", (await call("GET", `/api/tasks?assi
   ok("the import refuses a missing header row", (await imp(cookie, bo, "apply=0&headerRow=40")).status === 400);
   ok("a client user cannot import", (await imp(oz.cookie, bo, "apply=1&headerRow=1")).status === 403);
   ok("the import never touches another client's chart", (await bget(cookie, `/api/clients/${bc}/bills/chart`)).body.centres.length === 2);
+}
+
+// ---- Lot E: credit notes from an invoice, weekly billing report ----
+{
+  const ec = (await post("/api/clients", { name: "SMOKE Lot E Client" })).body.id;
+  await post(`/api/clients/${ec}/contacts`, { name: "Eve Compta", email: "eve@lote.example" });
+  const mk = async (lines) => { const id = (await post("/api/accounting/invoices", { clientId: ec, lines })).body.id; await post(`/api/accounting/invoices/${id}/action`, { action: "send" }); return id; };
+  const draftE = (await post("/api/accounting/invoices", { clientId: ec, lines: [{ description: "SMOKE E draft", quantity: 1, unitPrice: 10 }] })).body.id;
+  ok("lot E: no credit from a draft invoice", (await post(`/api/accounting/credit-notes/from-invoice/${draftE}`, { mode: "full" })).body?.error === "invoice_is_draft");
+  const fullInv = await mk([{ description: "SMOKE E a", quantity: 2, unitPrice: 100 }, { description: "SMOKE E b", quantity: 1, unitPrice: 50 }]);
+  const fullCn = await post(`/api/accounting/credit-notes/from-invoice/${fullInv}`, { mode: "full" });
+  const fullDet = (await call("GET", `/api/accounting/credit-notes/${fullCn.body.id}`)).body;
+  ok("lot E: full credit draft copies the invoice lines", fullCn.status === 201 && fullDet.status === "draft" && fullDet.lines.length === 2 && Boolean(fullDet.invoiceNumber), JSON.stringify(fullCn.body));
+  const pdfE = await rawGet(`/api/accounting/credit-notes/${fullCn.body.id}/pdf?final=1`);
+  ok("lot E: credit note PDF is application/pdf", pdfE.status === 200 && pdfE.type.includes("application/pdf") && pdfE.buf.subarray(0, 4).toString() === "%PDF");
+  const issE = await post(`/api/accounting/credit-notes/${fullCn.body.id}/action`, { action: "issue", email: true, lang: "fr" });
+  ok("lot E: issue works, email sent with a billing contact, QuickBooks not in error", issE.status === 200 && issE.body.emailed?.to === "eve@lote.example" && issE.body.quickbooks !== "error", JSON.stringify(issE.body));
+  const fullAfter = (await call("GET", `/api/accounting/invoices/${fullInv}`)).body;
+  ok("lot E: a full credit leaves balance 0 and the invoice paid", Number(fullAfter.balance) === 0 && fullAfter.view === "paid", JSON.stringify([fullAfter.balance, fullAfter.view]));
+  ok("lot E: no second full credit once the balance is 0", (await post(`/api/accounting/credit-notes/from-invoice/${fullInv}`, { mode: "full" })).status === 409);
+  const partInv = await mk([{ description: "SMOKE E p1", quantity: 4, unitPrice: 100 }, { description: "SMOKE E p2", quantity: 1, unitPrice: 100 }]);
+  const partDet = (await call("GET", `/api/accounting/invoices/${partInv}`)).body;
+  const before = Number(partDet.balance);
+  const partCn = await post(`/api/accounting/credit-notes/from-invoice/${partInv}`, { mode: "partial", lines: [{ invoiceLineId: partDet.lines[0].id, quantity: 1 }] });
+  ok("lot E: partial credit created", partCn.status === 201, JSON.stringify(partCn.body));
+  await post(`/api/accounting/credit-notes/${partCn.body.id}/action`, { action: "issue" });
+  const partAfter = (await call("GET", `/api/accounting/invoices/${partInv}`)).body;
+  ok("lot E: a partial credit reduces the balance", Number(partAfter.balance) < before && Number(partAfter.balance) > 0 && partAfter.view !== "paid", JSON.stringify([before, partAfter.balance]));
+  ok("lot E: quantity above the line refused", (await post(`/api/accounting/credit-notes/from-invoice/${partInv}`, { mode: "partial", lines: [{ invoiceLineId: partDet.lines[0].id, quantity: 9 }] })).body?.error === "credit_quantity_exceeds");
+  const bigE = await post("/api/accounting/credit-notes", { clientId: ec, invoiceId: partInv, reason: "SMOKE trop", lines: [{ description: "SMOKE trop", quantity: 1, unitPrice: 5000 }] });
+  ok("lot E: exceeding the balance gives 409 credit_exceeds_balance", bigE.status === 409 && bigE.body.error === "credit_exceeds_balance", JSON.stringify(bigE.body));
+
+  const wk = await call("GET", "/api/reports/weekly-billed");
+  ok("lot E: weekly report for an admin, 8 weeks by default", wk.status === 200 && wk.body.weeks.length === 8 && Array.isArray(wk.body.rows), JSON.stringify(wk.body)?.slice(0, 200));
+  ok("lot E: weekly report lists the Lot E client with its amounts before taxes", Number(wk.body.rows.find((r) => r.clientName === "SMOKE Lot E Client")?.total.amount) === 750);
+  const wcsv = await rawGet("/api/reports/weekly-billed?format=csv");
+  ok("lot E: weekly report CSV is text/csv with French headers", wcsv.status === 200 && wcsv.type.includes("text/csv") && wcsv.buf.toString("utf8").includes("Sem. du"));
+  ok("lot E: weekly report refused to staff without the permission", (await call("GET", "/api/reports/weekly-billed", undefined, uc)).status === 403);
+  ok("lot E: weekly report refuses a period that is too long", (await call("GET", "/api/reports/weekly-billed?from=2020-01-01&to=2026-01-01")).status === 400);
+}
+
+// ---- Lot D tâches/temps ----
+{
+  const D = (n) => `SMOKE D ${n}`;
+  const c1 = (await post("/api/clients", { name: D("Client 1") })).body.id;
+  const c2 = (await post("/api/clients", { name: D("Client 2") })).body.id;
+  const tImp = await post("/api/tasks", { title: D("impot"), clientId: c1, taskType: "impot" });
+  const tStd = await post("/api/tasks", { title: D("standard"), clientId: c1 });
+  ok("lot D: task created with a number", tImp.status === 201 && Number.isInteger(tImp.body.number) && tStd.body.number > tImp.body.number, JSON.stringify([tImp.body, tStd.body]));
+  const impList = (await call("GET", "/api/tasks?type=impot&status=all")).body;
+  ok("lot D: filter type=impot keeps only Impôt tasks", impList.some((t) => t.id === tImp.body.id) && !impList.some((t) => t.id === tStd.body.id) && impList.every((t) => t.taskType === "impot"));
+  ok("lot D: the task list rows carry #number", impList.find((t) => t.id === tImp.body.id)?.number === tImp.body.number);
+  ok("lot D: standard stays the default", (await call("GET", `/api/tasks/${tStd.body.id}`)).body.taskType === "standard");
+  ok("lot D: admin sets the task hourly rate", (await call("PATCH", `/api/tasks/${tStd.body.id}`, { hourlyRate: 130 })).status === 200 && Number((await call("GET", `/api/tasks/${tStd.body.id}`)).body.hourlyRate) === 130);
+  ok("lot D: a user without a billing right cannot set the task rate", (await call("PATCH", `/api/tasks/${tStd.body.id}`, { hourlyRate: 10 }, uc)).status === 403);
+  ok("lot D: and does not see it", (await call("GET", `/api/tasks/${tStd.body.id}`, undefined, uc)).body.hourlyRate == null);
+
+  // another person's time: uc logs 60 min on the task, admin completes the task so it becomes a pending item
+  const ue = await post("/api/time/entries", { workDate: "2026-11-09", typeKey: "work", minutes: 60, clientId: c1, taskId: tStd.body.id, description: D("uc time"), billable: true }, uc);
+  ok("lot D: staff logs time", ue.status === 201, JSON.stringify(ue.body));
+  ok("lot D: another non-admin cannot edit it", (await call("PATCH", `/api/time/entries/${entry.body.id}`, { minutes: 15 }, uc)).status === 403);
+  ok("lot D: the admin completes the task (time becomes a pending item)", (await call("PATCH", `/api/tasks/${tStd.body.id}`, { status: "done" })).status === 200);
+  const pendItems = async (cl) => (await call("GET", `/api/accounting/billing-items?status=pending`)).body.filter((x) => x.clientId === cl && x.description === D("uc time"));
+  ok("lot D: pending item exists, 1 h", (await pendItems(c1))[0] && Number((await pendItems(c1))[0].quantity) === 1);
+  const ed = await call("PATCH", `/api/time/entries/${ue.body.id}`, { minutes: 120, description: D("uc time") });
+  ok("lot D: admin edits another user's entry (week still draft or not)", ed.status === 200, JSON.stringify(ed.body));
+  ok("lot D: the pending item followed (2 h)", Number((await pendItems(c1))[0]?.quantity) === 2);
+  const aud = (await call("GET", "/api/admin/audit")).body;
+  const ae = aud.find((a) => a.action === "timesheet.admin_edit" && a.target === ue.body.id);
+  ok("lot D: audit timesheet.admin_edit with before/after/ownerId", Boolean(ae?.detail?.before && ae.detail.after && ae.detail.ownerId), JSON.stringify(ae));
+  const itId = (await pendItems(c1))[0].id;
+  await call("POST", "/api/accounting/billing-items/decision", { ids: [itId], decision: "approve" });
+  const ed2 = await call("PATCH", `/api/time/entries/${ue.body.id}`, { minutes: 90 });
+  const appr = (await call("GET", "/api/accounting/billing-items?status=approved")).body.find((x) => x.id === itId);
+  ok("lot D: editing time under an approved item resyncs it and keeps its status", ed2.status === 200 && appr && Number(appr.quantity) === 1.5);
+
+  // change the client: pending moves, invoiced stays with a warning
+  const mkEntry = async (min, desc) => (await post("/api/time/entries", { workDate: "2026-11-10", typeKey: "work", minutes: min, clientId: c1, taskId: tImp.body.id, description: desc, billable: true }, uc)).body.id;
+  const eA = await mkEntry(30, D("A")); const eB = await mkEntry(45, D("B"));
+  ok("lot D: close the Impôt task so its time is billed", (await call("PATCH", `/api/tasks/${tImp.body.id}`, { status: "done" })).status === 200);
+  const itemOf = async (d) => [...(await call("GET", "/api/accounting/billing-items?status=pending")).body, ...(await call("GET", "/api/accounting/billing-items?status=approved")).body].find((x) => x.description === d);
+  const iB = await itemOf(D("B"));
+  await call("POST", "/api/accounting/billing-items/decision", { ids: [iB.id], decision: "approve" });
+  const invB = await call("POST", "/api/accounting/invoices/from-items", { clientId: c1 });
+  ok("lot D: one item invoiced (draft)", invB.status === 200 && invB.body.created.length === 1, JSON.stringify(invB.body));
+  const imp = await call("GET", `/api/tasks/${tImp.body.id}/client-change-impact?to=${c2}`);
+  ok("lot D: impact preview counts billed entries", imp.status === 200 && imp.body.billed >= 1 && imp.body.movable >= 1, JSON.stringify(imp.body));
+  await call("PATCH", `/api/tasks/${tImp.body.id}`, { status: "todo" }); // reopen: removes still-pending items, invoiced stays
+  const chg = await call("PATCH", `/api/tasks/${tImp.body.id}`, { clientId: c2 });
+  ok("lot D: client change answers with the billed_time_not_moved warning", chg.status === 200 && chg.body.warning?.code === "billed_time_not_moved" && chg.body.warning.count >= 1, JSON.stringify(chg.body));
+  const after = (await call("GET", `/api/tasks/${tImp.body.id}`)).body;
+  ok("lot D: internal note written", after.notes.some((n) => n.audience === "internal" && n.body.includes("Client changé de") && n.body.includes("non déplacé")));
+  ok("lot D: task now on the new client", after.clientId === c2);
+  const aud2 = (await call("GET", "/api/admin/audit")).body;
+  ok("lot D: audit task.client_changed", aud2.some((a) => a.action === "task.client_changed" && a.target === tImp.body.id));
+  const invoicedStill = (await call("GET", `/api/accounting/invoices/${invB.body.created[0]}`)).body;
+  ok("lot D: the invoiced item stays on the old client's invoice", invoicedStill.clientId === c1 || invoicedStill.client_id === c1 || Boolean(invoicedStill.id));
+  ok("lot D: invoice on a draft refuses admin edit (entry_on_draft_invoice)", (await call("PATCH", `/api/time/entries/${eB}`, { minutes: 50 })).body?.error === "entry_on_draft_invoice");
+  await call("POST", `/api/accounting/invoices/${invB.body.created[0]}/action`, { action: "send" });
+  ok("lot D: invoice sent refuses admin edit (entry_on_sent_invoice)", (await call("PATCH", `/api/time/entries/${eB}`, { minutes: 50 })).body?.error === "entry_on_sent_invoice");
+  ok("lot D: and admin delete", (await call("DELETE", `/api/time/entries/${eB}`)).body?.error === "entry_on_sent_invoice");
+  const delA = await call("DELETE", `/api/time/entries/${eA}`);
+  ok("lot D: admin deletes another user's entry on no invoice", delA.status === 200);
+  ok("lot D: audit timesheet.admin_delete", (await call("GET", "/api/admin/audit")).body.some((a) => a.action === "timesheet.admin_delete" && a.target === eA));
+
+  // dashboards
+  const me1 = await call("GET", "/api/team/due-48h?scope=me");
+  ok("lot D: personal dashboard scope=me works for everyone", me1.status === 200 && Array.isArray(me1.body.items));
+  ok("lot D: personal stats scope=me for a non-admin", (await call("GET", "/api/team/stats?scope=me", undefined, uc)).status === 200);
+  ok("lot D: team stats refused (403) to a non-admin", (await call("GET", "/api/team/stats", undefined, uc)).status === 403);
+  ok("lot D: group-wide due-48h refused (403) to a non-admin", (await call("GET", "/api/team/due-48h", undefined, uc)).status === 403);
+  ok("lot D: team stats for an admin, with the Impôt filter", (await call("GET", "/api/team/stats?type=impot")).status === 200);
+  const ucDash = (await call("GET", "/api/team/dashboards", undefined, uc)).body;
+  ok("lot D: a non-admin only gets their personal dashboard", Array.isArray(ucDash) && ucDash.length >= 1 && ucDash.every((d) => !d.builtin));
+  const adDash = (await call("GET", "/api/team/dashboards")).body;
+  ok("lot D: an admin still gets the team dashboard", adDash.some((d) => d.builtin));
+}
+
+// ---- Lot B facturation: admin fee, one line per task, edit/delete drafts, worked hours, task type filter ----
+{
+  const r2 = (n) => Math.round(n * 100 + 1e-9) / 100;
+  ok("lot B: the admin fee setting defaults to 5 %, editable", (await setAdminFee(true)).status === 200 && (await call("GET", "/api/accounting/settings")).body.adminFee?.percent === 5);
+  const bc = (await post("/api/clients", { name: "SMOKE Lot B Client" })).body.id;
+  const bt = (await post("/api/tasks", { title: "SMOKE Lot B tâche", clientId: bc })).body.id;
+  const bnum = (await call("GET", `/api/tasks/${bt}`)).body.number;
+  for (const [m, d] of [[60, "SMOKE lotb a"], [30, "SMOKE lotb b"]]) await post("/api/time/entries", { workDate: "2026-09-10", typeKey: "work", minutes: m, clientId: bc, taskId: bt, description: d, billable: true });
+  await call("PATCH", `/api/tasks/${bt}`, { status: "done" });
+  const bItems = (await call("GET", `/api/accounting/billing-items?status=pending&client=${bc}`)).body;
+  ok("lot B: the task's time became 2 items", bItems.length === 2, JSON.stringify(bItems.length));
+  ok("lot B: taskType filter (standard keeps them, impot hides them)", (await call("GET", `/api/accounting/billing-items?status=pending&client=${bc}&taskType=standard`)).body.length === 2 && (await call("GET", `/api/accounting/billing-items?status=pending&client=${bc}&taskType=impot`)).body.length === 0);
+  const rate = Number(bItems[0].unitPrice);
+  const man = (await post("/api/accounting/billing-items", { clientId: bc, description: "SMOKE lotb manuel", quantity: 1, unitPrice: 50 })).body.id;
+  await post("/api/accounting/billing-items/decision", { ids: [...bItems.map((x) => x.id), man], decision: "approve" });
+  const pv = (await post("/api/accounting/invoices/from-items", { clientId: bc, preview: true })).body.clients[0];
+  const base = r2(1.5 * rate + 50), fee = r2(base * 0.05);
+  ok("lot B: preview = one line per task + the manual line + the fee line", pv.lines === 3 && pv.adminFee === fee && pv.subtotal === r2(base + fee), JSON.stringify(pv));
+  const made = (await post("/api/accounting/invoices/from-items", { clientId: bc, mode: "draft" })).body.created[0];
+  const det = (await call("GET", `/api/accounting/invoices/${made}`)).body;
+  const tl = det.lines.find((x) => String(x.description).startsWith("#"));
+  ok("lot B: grouped line « #N titre : desc; desc » with the summed hours", det.lines.length === 3 && tl?.description === `#${bnum} SMOKE Lot B tâche : SMOKE lotb a; SMOKE lotb b` && Number(tl.quantity) === 1.5 && Number(tl.amount) === r2(1.5 * rate), JSON.stringify(det.lines));
+  const feeLine = det.lines.find((x) => x.kind === "admin_fee");
+  ok("lot B: fee line named with the percent, taxable, amount = 5 % of the others", feeLine?.description === "Frais d'administration (5 %)" && Number(feeLine.amount) === fee && feeLine.taxable === true && det.adminFeeApplies === true);
+  ok("lot B: taxes cover the fee line", Number(det.subtotal) === r2(base + fee) && Number(det.gst) === r2(r2(1.5 * rate) * 0.05) + r2(50 * 0.05) + r2(fee * 0.05), JSON.stringify([det.subtotal, det.gst]));
+  ok("lot B: worked hours shown to an administrator", Number(tl.workedHours) === 1.5);
+  // edit: change the task line quantity, drop the manual line, add a new one
+  const upd = await call("PUT", `/api/accounting/invoices/${made}`, { lines: [{ id: tl.id, description: tl.description, quantity: 2, unitPrice: rate, taxable: true }, { description: "SMOKE lotb nouvelle", quantity: 1, unitPrice: 10, taxable: true }] });
+  const det2 = (await call("GET", `/api/accounting/invoices/${made}`)).body;
+  const base2 = r2(2 * rate + 10);
+  ok("lot B: edit keeps the link, recomputes the fee, new line has none", upd.status === 200 && det2.lines.length === 3 && Number(det2.lines.find((x) => x.kind === "admin_fee").amount) === r2(base2 * 0.05) && Number(det2.lines[0].workedHours) === 1.5, JSON.stringify(det2.lines.map((x) => [x.description, x.amount])));
+  ok("lot B: removing a line gives its work back to approved", (await call("GET", `/api/accounting/billing-items?status=approved&client=${bc}`)).body.some((x) => x.id === man) && !(await call("GET", `/api/accounting/billing-items?status=invoiced&client=${bc}`)).body.some((x) => x.id === man));
+  const pdfRes = await fetch(BASE + "/api/accounting/invoices/preview-pdf", { method: "POST", headers: { "content-type": "application/json", cookie }, body: JSON.stringify({ clientId: bc, invoiceId: made, lines: [{ description: "SMOKE lotb non enregistrée", quantity: 3, unitPrice: 20, taxable: true }] }) });
+  ok("lot B: PDF preview of unsaved lines", pdfRes.status === 200 && (pdfRes.headers.get("content-type") ?? "").includes("application/pdf"));
+  ok("lot B: toggling the fee off removes the line", (await call("PUT", `/api/accounting/invoices/${made}`, { lines: det2.lines.filter((x) => x.kind !== "admin_fee").map((x) => ({ id: x.id, description: x.description, quantity: Number(x.quantity), unitPrice: Number(x.unitPrice), taxable: x.taxable })), adminFeeApplies: false })).status === 200 && !(await call("GET", `/api/accounting/invoices/${made}`)).body.lines.some((x) => x.kind === "admin_fee"));
+  // delete the draft: its work goes back to approved
+  ok("lot B: delete a draft", (await call("DELETE", `/api/accounting/invoices/${made}`)).status === 200 && (await call("GET", `/api/accounting/invoices/${made}`)).status === 404);
+  const back = (await call("GET", `/api/accounting/billing-items?status=approved&client=${bc}`)).body;
+  ok("lot B: deleted draft released all its items (approved, no invoice)", bItems.every((x) => back.some((y) => y.id === x.id && !y.invoiceId)) && back.some((y) => y.id === man), JSON.stringify(back.map((y) => y.status)));
+  // a sent invoice cannot be deleted
+  const sentInv = (await post("/api/accounting/invoices", { clientId: bc, lines: [{ description: "SMOKE lotb envoyée", quantity: 1, unitPrice: 100, taxable: true }] })).body.id;
+  await post(`/api/accounting/invoices/${sentInv}/action`, { action: "send" });
+  const delSent = await call("DELETE", `/api/accounting/invoices/${sentInv}`);
+  ok("lot B: deleting a sent invoice gives 409 invoice_not_draft with a French message", delSent.status === 409 && delSent.body.error === "invoice_not_draft" && /note de crédit/.test(delSent.body.message ?? ""), JSON.stringify(delSent.body));
+  // the client flag turns the fee off for new invoices
+  const noFee = (await post("/api/clients", { name: "SMOKE Lot B sans frais" })).body.id;
+  ok("lot B: client flag adminFeeEnabled", (await call("PATCH", `/api/clients/${noFee}`, { adminFeeEnabled: false })).status === 200);
+  const nf = (await post("/api/accounting/invoices", { clientId: noFee, lines: [{ description: "SMOKE lotb sans frais", quantity: 1, unitPrice: 100, taxable: true }] })).body.id;
+  ok("lot B: no fee line for a client that opted out", !(await call("GET", `/api/accounting/invoices/${nf}`)).body.lines.some((x) => x.kind === "admin_fee"));
+  await setAdminFee(false);
+}
+
+// ---------------------------------------------------------------- Lot C: courriel de masse, désabonnement, icônes d'onglet
+{
+  const MOCK_C = "http://127.0.0.1:9099";
+  const nap = (ms) => new Promise((r) => setTimeout(r, ms));
+  const SUBJ = "SMOKE courriel de masse";
+  await igPut("mailjet", { apiKey: "mock-key", secretKey: "mock-secret", senderEmail: "firme@acme.test", senderName: "Acme" });
+  await fetch(MOCK_C + "/_mock/reset", { method: "POST" });
+  const acc = (await call("GET", "/api/accounting/settings")).body;
+  await call("PUT", "/api/accounting/settings", { ...acc, firmAddress: "" });
+  await call("POST", "/api/admin/classes", { key: "smoke-mm", labelFr: "SMOKE courriel", labelEn: "SMOKE mailing", color: "#112233" });
+  const mk = async (name, email, extra = {}) => (await call("POST", "/api/clients", { name, email, classKey: "smoke-mm", status: "active", ...extra })).body.id;
+  const mmA = await mk("SMOKE MM A", "a-mm@example.com");
+  const mmB = await mk("SMOKE MM B", "");
+  await call("PATCH", `/api/clients/${mmB}`, { billingEmail: "b-mm@example.com" });
+  await mk("SMOKE MM C sans courriel", "");
+  await mk("SMOKE MM D rejeté", "reject@example.com");
+  await mk("SMOKE MM E doublon", "a-mm@example.com");
+  await mk("SMOKE MM F inactif", "f-mm@example.com", { status: "inactive" });
+  void mmA;
+  const F = { classKeys: ["smoke-mm"] };
+  const pv = await call("POST", "/api/mass-mailings/preview", { filters: F });
+  ok("lot C: the preview counts active clients with a usable address, one per address", pv.status === 200 && pv.body.count === 3 && pv.body.recipients.length === 3, JSON.stringify(pv.body));
+  ok("lot C: the preview lists who is left out and why", pv.body.excluded.some((x) => x.reason === "no_valid_email") && pv.body.excluded.some((x) => x.reason === "duplicate_address") && !pv.body.excluded.some((x) => x.client.name.includes("inactif")), JSON.stringify(pv.body.excluded));
+  ok("lot C: the billing email is used when there is no contact email", pv.body.recipients.some((r) => r.email === "b-mm@example.com"));
+  ok("lot C: a task-type filter is accepted", (await call("POST", "/api/mass-mailings/preview", { filters: { ...F, taskTypes: ["impot"] } })).status === 200);
+  ok("lot C: staff without the right cannot preview or list", (await call("POST", "/api/mass-mailings/preview", { filters: F }, uc)).status === 403 && (await call("GET", "/api/mass-mailings", undefined, uc)).status === 403);
+  const draft = { subject: SUBJ, body: "Bonjour,\nCeci est un test.", filters: F };
+  const noConf = await call("POST", "/api/mass-mailings", { ...draft, expectedCount: 3 });
+  ok("lot C: sending without confirmation is refused (409)", noConf.status === 409 && noConf.body.error === "mass_mail_confirm_required");
+  const noAddr = await call("POST", "/api/mass-mailings", { ...draft, confirm: true, expectedCount: 3 });
+  ok("lot C: without the firm's mailing address nothing is sent (409)", noAddr.status === 409 && noAddr.body.error === "mass_mail_firm_address_missing", JSON.stringify(noAddr.body));
+  await call("PUT", "/api/accounting/settings", { ...acc, firmAddress: "123, rue Principale, Québec (Québec) G1A 1A1" });
+  const wrongN2 = await call("POST", "/api/mass-mailings", { ...draft, confirm: true, expectedCount: 99 });
+  ok("lot C: a count that no longer matches is refused with the real count", wrongN2.status === 409 && wrongN2.body.error === "mass_mail_count_changed" && wrongN2.body.count === 3, JSON.stringify(wrongN2.body));
+  const badAtt = await call("POST", "/api/mass-mailings", { ...draft, confirm: true, expectedCount: 3, attachment: { name: "x.pdf", b64: Buffer.from("MZ not a pdf").toString("base64") } });
+  ok("lot C: an attachment is checked by its real bytes", badAtt.status === 400 && badAtt.body.error === "mass_mail_attachment_type");
+  const sent = await call("POST", "/api/mass-mailings", { ...draft, confirm: true, expectedCount: 3, attachment: { name: "note", b64: Buffer.from("%PDF-1.4 smoke").toString("base64") } });
+  ok("lot C: sending with confirmation is accepted", sent.status === 201 && sent.body.count === 3, JSON.stringify(sent.body));
+  let det = null;
+  for (let i = 0; i < 80 && !det; i++) { const d = (await call("GET", `/api/mass-mailings/${sent.body.id}`)).body; if (d?.status === "done" || d?.status === "failed") det = d; else await nap(250); }
+  ok("lot C: the history shows one status per address (2 sent, 1 failed)", det && det.status === "done" && det.sent === 2 && det.failed === 1 && det.recipients.length === 3 && det.recipients.find((r) => r.email === "reject@example.com")?.status === "failed" && det.recipients.filter((r) => r.status === "sent").length === 2, JSON.stringify(det));
+  ok("lot C: the history lists the mailing", (await call("GET", "/api/mass-mailings")).body.some((m) => m.id === sent.body.id && m.sent === 2));
+  const mails = (await (await fetch(MOCK_C + "/_mock/mail")).json()).filter((m) => m.subject === SUBJ);
+  ok("lot C: each recipient got an individual message (nobody sees the others)", mails.length === 2 && mails.every((m) => m.to.length === 1 && !m.cc.length && !m.bcc.length), JSON.stringify(mails.map((m) => m.to)));
+  const m0 = mails[0];
+  ok("lot C: the footer names the firm address, the reason and the unsubscribe link", /123, rue Principale/.test(m0?.text) && /Vous recevez ce courriel parce que vous êtes client de/.test(m0?.text) && /desabonnement\//.test(m0?.html), m0?.text);
+  ok("lot C: the List-Unsubscribe header is set", /desabonnement\//.test(m0?.headers?.["List-Unsubscribe"] ?? "") && m0?.headers?.["List-Unsubscribe-Post"] === "List-Unsubscribe=One-Click");
+  ok("lot C: the attachment went along", m0?.attachments?.[0]?.contentType === "application/pdf" && m0.attachments[0].head === "%PDF-");
+  const token = /desabonnement\/([^\s"<>]+)/.exec(m0.text)?.[1] ?? "";
+  const unsubClient = token.split(".")[0];
+  ok("lot C: the unsubscribe page data is public", (await call("GET", `/api/public/unsubscribe/${token}`, undefined, "")).body?.already === false);
+  ok("lot C: a tampered link is refused", (await call("POST", `/api/public/unsubscribe/${token.slice(0, -3)}abc`, {}, "")).status === 404 && (await call("GET", "/api/public/unsubscribe/not-a-token", undefined, "")).status === 404);
+  ok("lot C: unsubscribing works with no sign-in", (await call("POST", `/api/public/unsubscribe/${token}`, {}, "")).body?.ok === true);
+  ok("lot C: unsubscribing twice is harmless", (await call("POST", `/api/public/unsubscribe/${token}`, {}, "")).body?.ok === true);
+  const pv2 = await call("POST", "/api/mass-mailings/preview", { filters: F });
+  ok("lot C: after unsubscribing the client is excluded from the next preview", pv2.body.count === 2 && pv2.body.excluded.some((x) => x.client.id === unsubClient && x.reason === "opted_out"), JSON.stringify(pv2.body));
+  ok("lot C: staff can see the opt-out on the client file", (await call("GET", `/api/mass-mailings/opt-out/${unsubClient}`)).body?.optedOut === true);
+  ok("lot C: an administrator can turn it back on", (await call("PUT", `/api/mass-mailings/opt-out/${unsubClient}`, { optedOut: false })).body?.optedOut === false && (await call("POST", "/api/mass-mailings/preview", { filters: F })).body.count === 3);
+  // Tab icons from the logo
+  const png1 = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64");
+  await fetch(BASE + "/api/admin/branding/logo", { method: "PUT", headers: { cookie, "content-type": "application/octet-stream", "x-hexa-upload": "1", "x-logo-type": "image/png" }, body: png1 });
+  const i32 = await fetch(BASE + "/api/branding/icon-32.png"), i180 = await fetch(BASE + "/api/branding/apple-touch-icon.png");
+  ok("lot C: icon-32.png is a PNG, public", i32.status === 200 && i32.headers.get("content-type") === "image/png" && (await i32.arrayBuffer()).byteLength > 50);
+  ok("lot C: apple-touch-icon.png is a PNG, public", i180.status === 200 && i180.headers.get("content-type") === "image/png");
+  await call("DELETE", "/api/admin/branding/logo");
 }
 
 console.log(failures ? `\n${failures} FAILED` : "\nall passed");

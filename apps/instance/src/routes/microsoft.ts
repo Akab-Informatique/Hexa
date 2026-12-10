@@ -83,21 +83,21 @@ microsoftRoutes.get("/mail", requirePermission("mytools.mail.use"), async (c) =>
 /** Prefill for a task made from one of the person's e-mails: a brief summary, never the whole text. */
 microsoftRoutes.get("/mail/:id/for-task", requirePermission("mytools.mail.use"), requirePermission("tasks.edit", "command.pipeline.edit", "tasks.manage", "command.pipeline.manage"), async (c) => {
   const id = c.req.param("id");
-  if (!MAIL_ID.test(id)) return c.json({ error: "not found" }, 404);
+  if (!MAIL_ID.test(id)) return c.json({ error: "not_found" }, 404);
   return c.json(await mailForTask(auth(c).user.id, await baseOf(c), id));
 });
 
 /** The attachments of a message, for the Attachments tab. */
 microsoftRoutes.get("/mail/:id/attachments", requirePermission("mytools.mail.use"), async (c) => {
   const id = c.req.param("id");
-  if (!MAIL_ID.test(id)) return c.json({ error: "not found" }, 404);
+  if (!MAIL_ID.test(id)) return c.json({ error: "not_found" }, 404);
   return c.json({ attachments: await listAttachments(auth(c).user.id, await baseOf(c), id) });
 });
 
 /** One attachment, always as a download (the page previews it itself from these bytes). */
 microsoftRoutes.get("/mail/:id/attachments/:aid", requirePermission("mytools.mail.use"), async (c) => {
   const id = c.req.param("id"), aid = c.req.param("aid");
-  if (!MAIL_ID.test(id) || !MAIL_ID.test(aid)) return c.json({ error: "not found" }, 404);
+  if (!MAIL_ID.test(id) || !MAIL_ID.test(aid)) return c.json({ error: "not_found" }, 404);
   const f = await attachmentBytes(auth(c).user.id, await baseOf(c), id, aid);
   return new Response(new Uint8Array(f.bytes), { headers: { "content-type": "application/octet-stream", "x-content-type-options": "nosniff", "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(f.name)}` } });
 });
@@ -105,7 +105,7 @@ microsoftRoutes.get("/mail/:id/attachments/:aid", requirePermission("mytools.mai
 /** One message as plain text (Microsoft converts it): nothing from a stranger's HTML ever reaches the page. */
 microsoftRoutes.get("/mail/:id", requirePermission("mytools.mail.use"), async (c) => {
   const id = c.req.param("id");
-  if (!/^[A-Za-z0-9_=\-]{10,400}$/.test(id)) return c.json({ error: "not found" }, 404);
+  if (!/^[A-Za-z0-9_=\-]{10,400}$/.test(id)) return c.json({ error: "not_found" }, 404);
   const m = (await graphGet(auth(c).user.id, `${await baseOf(c)}/messages/${encodeURIComponent(id)}?$select=id,subject,from,toRecipients,receivedDateTime,body,webLink,hasAttachments`, { Prefer: 'outlook.body-content-type="text"' })) as Record<string, any>;
   return c.json({ id: m.id, subject: m.subject ?? "", from: m.from?.emailAddress?.name || m.from?.emailAddress?.address || "", fromEmail: m.from?.emailAddress?.address ?? "", to: (m.toRecipients ?? []).map((r: any) => r.emailAddress?.address).filter(Boolean), receivedAt: m.receivedDateTime, body: String(m.body?.content ?? "").slice(0, 100_000), webLink: m.webLink ?? null, hasAttachments: Boolean(m.hasAttachments) });
 });

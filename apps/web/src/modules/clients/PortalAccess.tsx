@@ -1,10 +1,10 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { FolderLock, KeyRound, Mail, Trash2, UserMinus } from "lucide-react";
-import { api } from "../../lib/api";
+import { api, sharedText } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { fmtDate, useL, useLocale } from "../../lib/l";
-import { Chip, confirmDo, Empty, errMsg } from "../../components/kit";
+import { Chip, confirmDo, Empty, errCode, errMsg } from "../../components/kit";
 import { Modal } from "../../components/ui";
 
 interface Contact { id: string; name: string; email: string; title: string; userId: string | null; active: boolean | null; lastLoginAt: string | null; billRole?: "entry" | "approver" | null }
@@ -34,7 +34,7 @@ export function PortalAccess({ clientId }: { clientId: string }) {
       if (r?.link) setLink(r.link);
       setMsg({ ok: true, text: r && "emailed" in r ? (r.emailed ? l("Courriel d'accueil envoyé.", "Welcome email sent.") : l("Courriel non envoyé (Mailjet non configuré) : copiez le lien.", "Email not sent (Mailjet not set up): copy the link.")) : l(...ok) });
       await refresh();
-    } catch (e) { const c = errMsg(e, "Error"); setMsg({ ok: false, text: code[c] ? l(...code[c]!) : c }); }
+    } catch (e) { const c = errCode(e); setMsg({ ok: false, text: code[c] ? l(...code[c]!) : sharedText(c, l) }); }
   };
   const data = q.data;
   if (!data) return null;
@@ -93,7 +93,7 @@ function FolderDialog({ clientId, onClose, onDone }: { clientId: string; onClose
   const save = async () => {
     setErr("");
     try { await api("/api/docs/access", { body: { drive: d, path, principalType: "client", principalId: clientId, level: "view" } }); await onDone(); }
-    catch (e) { const c = errMsg(e, "Error"); setErr(c === "folder not found" ? l("Ce dossier n'existe pas dans SharePoint.", "That folder does not exist in SharePoint.") : c); }
+    catch (e) { const c = errCode(e); setErr(c === "folder_not_found" ? l("Ce dossier n'existe pas dans SharePoint.", "That folder does not exist in SharePoint.") : sharedText(c, l)); }
   };
   return (
     <Modal title={l("Partager un dossier avec ce client", "Share a folder with this client")} onClose={onClose}>

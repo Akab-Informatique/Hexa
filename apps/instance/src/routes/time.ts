@@ -7,9 +7,10 @@ import { pool, getSetting, setSetting } from "../db.ts";
 import { audit } from "../auth/access.ts";
 import { requirePermission, type Env } from "../auth/session.ts";
 import { autoApproveClients, billTimeEntries, entryBillingLock, resyncEntryBilling } from "../lib/timeBilling.ts";
+import { adminEntryLock, entryItem, resyncItemKeepingStatus } from "../lib/adminTimeEdit.ts";
 import { DAY_CAP_MINUTES, DEFAULT_PAY, fitsDayCap, hoursOf, isRealDate, normalizePayConfig, payPeriodOf, toCsv } from "../lib/timesheetPayroll.ts";
 import { quebecToday } from "../lib/quebecDate.ts";
-import { auth, body, camelRows, can, isUuid } from "./util.ts";
+import { auth, body, camelRows, can, failBody, isUuid } from "./util.ts";
 
 // Timesheets modelled on the reference portal: typed entries, a work day with lunch rules, an hours bank,
 // weekly sending and approval. Employees only ever see hours: money (wage, bank in $, accrual) stays with
@@ -19,12 +20,12 @@ timeRoutes.use("*", requirePermission("mytools.timesheet.use", "mytools.timeshee
 
 export class Fail extends Error { constructor(public status: number, public code: string) { super(code); } }
 timeRoutes.onError((e, c) => {
-  if (e instanceof Fail) return c.json({ error: e.code }, e.status as 400);
+  if (e instanceof Fail) return c.json(failBody(e.code), e.status as 400);
   throw e;
 });
 
 type Ctx = Context<Env>;
-const Day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isRealDate, "invalid date");
+const Day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isRealDate, "Date invalide");
 const Clock = z.string().regex(/^\d{1,2}:\d{2}$/);
 const isManager = (c: Ctx) => can(c, "mytools.timesheet.manage");
 const isApprover = (c: Ctx) => can(c, "mytools.timesheet.approve", "mytools.timesheet.manage");
@@ -153,7 +154,7 @@ timeRoutes.get("/week", async (c) => {
   // Nobody edits another person's entries, and a sent or approved week is locked for everyone (managers reopen it explicitly).
   const locked = !mine || !(wk.status === "draft" || wk.status === "rejected");
   return c.json({
-    start, userId, mine, status: wk.status, rejectReason: wk.rejectReason, locked,
+    start, userId, mine, status: wk.status, rejectReason: wk.rejectReason, locked, adminEdit: can(c, "mytools.timesheet.adminedit"),
     entries: entries.map(publicEntry), totals: totals(entries),
   });
 });
@@ -280,14 +281,21 @@ timeRoutes.post("/entries", async (c) => c.json(await addEntry(c, await body(c, 
 
 timeRoutes.patch("/entries/:id", async (c) => {
   const id = c.req.param("id");
-  if (!isUuid(id)) return c.json({ error: "not found" }, 404);
+  if (!isUuid(id)) return c.json({ error: "not_found" }, 404);
   const cur = (await pool.query("select e.*, t.kind from timesheet_entries e join time_types t on t.key = e.type_key where e.id = $1", [id])).rows[0];
-  if (!cur) return c.json({ error: "not found" }, 404);
+  if (!cur) return c.json({ error: "not_found" }, 404);
   const me = auth(c).user.id;
-  if (cur.user_id !== me) throw new Fail(403, "forbidden"); // ownership first: nobody edits another person's entry
+  const admin = await adminMode(c, cur);
+  if (cur.user_id !== me && !admin) throw new Fail(403, "forbidden"); // ownership first: nobody edits another person's entry (administrators with the admin right excepted)
   const d = await body(c, EntryInput.partial().omit({ userId: true }).extend({ minutes: z.number().int().min(0).max(1440).optional() })); // 0 = nothing to record: the entry is removed
   const start = mondayOf(cur.work_date);
-  await assertEditable(c, cur.user_id, start);
+  if (!admin) await assertEditable(c, cur.user_id, start);
+  else { const lk = adminEntryLock(await entryItem(pool, id)); if (lk) throw new Fail(409, lk); }
+  if (d.minutes === 0 && admin) {
+    if (cur.kind !== "work") throw new Fail(400, "invalid");
+    await adminRemove(cur, me);
+    return c.json({ ok: true, removed: true });
+  }
   if (d.minutes === 0) { // same rules as DELETE
     if (cur.kind !== "work") throw new Fail(400, "invalid");
     if (cur.source === "timer" && cur.status !== "draft") throw new Fail(409, "timer_entry_locked");
@@ -297,8 +305,8 @@ timeRoutes.patch("/entries/:id", async (c) => {
     await removeEntry(cur, me, "zero_minutes");
     return c.json({ ok: true, removed: true });
   }
-  if (cur.status !== "draft" && cur.status !== "rejected") throw new Fail(409, "timesheet_locked");
-  const locked = await entryBillingLock(id);
+  if (!admin && cur.status !== "draft" && cur.status !== "rejected") throw new Fail(409, "timesheet_locked");
+  const locked = admin ? null : await entryBillingLock(id);
   if (locked) throw new Fail(409, locked);
   const fromTimer = cur.source === "timer"; // a timer entry keeps its day, client and task: only description, minutes and billable change
   const merged = {
@@ -315,9 +323,15 @@ timeRoutes.patch("/entries/:id", async (c) => {
     `update timesheet_entries set work_date=$2, minutes=$3, start_time=$4, end_time=$5, lunch_minutes=$6, bank_minutes=$7, amount_cents=$8, client_id=$9, task_id=$10, description=$11, billable=$12, billable_minutes=$13, updated_at=now() where id=$1`,
     [cur.id, merged.workDate, b.minutes, b.start_time, b.end_time, b.lunch_minutes, b.bank_minutes, b.amount_cents, b.client_id, b.task_id, b.description, b.billable, b.billable_minutes]);
   const negative = await applyLedger({ id: cur.id, user_id: cur.user_id, kind: b.kind, minutes: b.minutes, bank_minutes: b.bank_minutes, work_date: merged.workDate }, me);
-  await resyncEntryBilling(cur.id); // a pending item follows the edit (a completed task's time is already in the items to approve)
+  let itemSync: Awaited<ReturnType<typeof resyncItemKeepingStatus>> | null = null;
+  if (admin) { // the item (pending, approved or excluded) follows in place, keeping its status and price; a missing one may now qualify
+    itemSync = await resyncItemKeepingStatus(pool, cur.id);
+    if (itemSync.action === "none") await resyncEntryBilling(cur.id);
+  } else await resyncEntryBilling(cur.id); // a pending item follows the edit (a completed task's time is already in the items to approve)
   await afterChange(cur.user_id, start, me);
-  await recordEntry("update", me, cur.id, cur.user_id, snap(cur), { ...snap(cur), workDate: merged.workDate, minutes: b.minutes, clientId: b.client_id, taskId: b.task_id, description: b.description, billable: b.billable, billableMinutes: b.billable_minutes });
+  const after = { ...snap(cur), workDate: merged.workDate, minutes: b.minutes, clientId: b.client_id, taskId: b.task_id, description: b.description, billable: b.billable, billableMinutes: b.billable_minutes };
+  await recordEntry("update", me, cur.id, cur.user_id, snap(cur), after);
+  if (admin) await audit("timesheet.admin_edit", { userId: me, target: cur.id, detail: { before: snap(cur), after, ownerId: cur.user_id, item: itemSync } });
   return c.json({ ok: true, negative });
 });
 
@@ -328,7 +342,14 @@ timeRoutes.delete("/entries/:id", async (c) => {
   const cur = (await pool.query("select * from timesheet_entries where id = $1", [id])).rows[0];
   if (!cur) return c.json({ ok: true });
   const me = auth(c).user.id;
-  if (cur.user_id !== me) throw new Fail(403, "forbidden");
+  const admin = await adminMode(c, cur);
+  if (cur.user_id !== me && !admin) throw new Fail(403, "forbidden");
+  if (admin) {
+    const lk = adminEntryLock(await entryItem(pool, id));
+    if (lk) throw new Fail(409, lk);
+    await adminRemove(cur, me);
+    return c.json({ ok: true });
+  }
   const start = mondayOf(cur.work_date);
   await assertEditable(c, cur.user_id, start);
   if (cur.source === "timer" && cur.status !== "draft") throw new Fail(409, "timer_entry_locked");
@@ -338,6 +359,27 @@ timeRoutes.delete("/entries/:id", async (c) => {
   await removeEntry(cur, me);
   return c.json({ ok: true });
 });
+
+/**
+ * Does this request go through the administrator path? Needs mytools.timesheet.adminedit, and either someone else's entry or one of the
+ * caller's own that the normal rules would refuse (sent or approved week, decided billing item). Plain own edits keep the normal rules.
+ */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function adminMode(c: Ctx, cur: any): Promise<boolean> {
+  if (!can(c, "mytools.timesheet.adminedit")) return false;
+  if (cur.user_id !== auth(c).user.id) return true;
+  const wk = await weekRow(cur.user_id, mondayOf(cur.work_date));
+  const open = (wk.status === "draft" || wk.status === "rejected") && (cur.status === "draft" || cur.status === "rejected") && !(await entryBillingLock(cur.id));
+  return !open;
+}
+
+/** An administrator deletes an entry: its item (pending, approved or excluded; never one on an invoice, checked by the caller) goes with it. Audited. */
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+async function adminRemove(cur: any, me: string) {
+  await pool.query("delete from billing_items where source = 'time' and source_id = $1 and status in ('pending','approved','excluded') and invoice_id is null", [cur.id]);
+  await removeEntry(cur, me);
+  await audit("timesheet.admin_delete", { userId: me, target: cur.id, detail: { before: snap(cur), after: null, ownerId: cur.user_id } });
+}
 
 /** Removes a checked entry: its pending billing item goes with it, a task segment pointing at it is marked handled, and it is audited. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

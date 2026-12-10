@@ -23,16 +23,27 @@ export function applyBranding(b: Branding) {
   setTabIcon(b.faviconUrl, b.logoUrl);
 }
 
-/** Tab icon: the firm's icon, else its logo, else the page's own default. Only the href is set, and only for https or same-origin paths. */
+/** The ?v= cache-buster of a branding URL, carried over to the generated icons so a new logo shows right away. */
+const versionOf = (u?: string) => (u && /[?&]v=(\d{1,16})/.exec(u)?.[1]) || "";
+
+/**
+ * Tab icon: the firm's uploaded icon, else the square 32x32 icon the server builds from its logo, else the page's own default (/favicon.svg).
+ * The iPhone home-screen icon (180x180) is built from the logo too. Only same-origin paths and https links are ever set.
+ */
 export function setTabIcon(favicon?: string, logo?: string) {
   const head = document.head;
-  const pick = [favicon, logo].find((u) => u && isSafeIconUrl(u));
-  head.querySelectorAll('link[data-brand-icon]').forEach((l) => l.remove());
-  head.querySelectorAll('link[rel~="icon"]:not([data-brand-icon]), link[rel="apple-touch-icon"]:not([data-brand-icon])').forEach((l) => ((l as HTMLLinkElement).disabled = Boolean(pick)));
-  if (!pick) return;
-  for (const rel of ["icon", "apple-touch-icon"]) {
+  const safeFavicon = favicon && isSafeIconUrl(favicon) ? favicon : "";
+  const safeLogo = logo && isSafeIconUrl(logo) ? logo : "";
+  const v = versionOf(logo) || versionOf(favicon);
+  const q = v ? `?v=${v}` : "";
+  const icon = safeFavicon || (safeLogo ? `/api/branding/icon-32.png${q}` : "");
+  const apple = safeLogo ? `/api/branding/apple-touch-icon.png${q}` : safeFavicon;
+  head.querySelectorAll("link[data-brand-icon]").forEach((l) => l.remove());
+  head.querySelectorAll('link[rel~="icon"]:not([data-brand-icon]), link[rel="apple-touch-icon"]:not([data-brand-icon])').forEach((l) => ((l as HTMLLinkElement).disabled = Boolean(icon || apple)));
+  for (const [rel, href, sizes] of [["icon", icon, "32x32"], ["apple-touch-icon", apple, "180x180"]] as const) {
+    if (!href) continue;
     const l = document.createElement("link");
-    l.rel = rel; l.setAttribute("data-brand-icon", "1"); l.setAttribute("href", pick);
+    l.rel = rel; l.setAttribute("data-brand-icon", "1"); l.setAttribute("sizes", sizes); l.setAttribute("href", href);
     head.appendChild(l);
   }
 }

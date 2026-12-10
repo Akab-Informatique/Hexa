@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { api, ApiError } from "../lib/api";
+import { api, ApiError, currentLang } from "../lib/api";
+import { errorText } from "@hexa/shared/errors";
 import { useL } from "../lib/l";
 import { Modal } from "./ui";
 
@@ -11,7 +12,14 @@ export const useUsers = () => useQuery({ queryKey: ["dir-users"], queryFn: () =>
 export const useClients = () => useQuery({ queryKey: ["dir-clients"], queryFn: () => api<DirClient[]>("/api/directory/clients"), staleTime: 30_000 });
 export const useIntegrations = () => useQuery({ queryKey: ["dir-integrations"], queryFn: () => api<Record<string, { configured: boolean; enabled: boolean }>>("/api/directory/integrations") });
 
-export const errMsg = (e: unknown, fallback: string) => (e instanceof ApiError ? e.message : fallback);
+/** The code of an API error, for branching and for the local code tables. A validation error (or an unknown answer) gives its sentence instead, which every table passes through as is. */
+export const errCode = (e: unknown): string => (e instanceof ApiError ? (e.code === "validation" || !e.code ? e.message : e.code) : "");
+/** What to show for an error: the translated text of its code, the server's French sentence, or the fallback (never a raw "Failed to fetch"). */
+export const errMsg = (e: unknown, fallback?: string): string => {
+  const lang = currentLang();
+  if (e instanceof ApiError) return e.code && e.code !== "validation" ? errorText(e.code, lang) : e.message;
+  return fallback ?? errorText("failed", lang);
+};
 
 // ---------- Generic form ----------
 export type FieldType = "text" | "textarea" | "number" | "date" | "select" | "checkbox" | "email" | "url" | "client" | "user" | "section" | "segmented";
