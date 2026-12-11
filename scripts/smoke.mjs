@@ -1672,7 +1672,8 @@ ok("assignee filter accepts several people", (await call("GET", `/api/tasks?assi
   ok("lot C: unsubscribing works with no sign-in", (await call("POST", `/api/public/unsubscribe/${token}`, {}, "")).body?.ok === true);
   ok("lot C: unsubscribing twice is harmless", (await call("POST", `/api/public/unsubscribe/${token}`, {}, "")).body?.ok === true);
   const pv2 = await call("POST", "/api/mass-mailings/preview", { filters: F });
-  ok("lot C: after unsubscribing the client is excluded from the next preview", pv2.body.count === 2 && pv2.body.excluded.some((x) => x.client.id === unsubClient && x.reason === "opted_out"), JSON.stringify(pv2.body));
+  ok("lot C: after unsubscribing (this client only) the client is excluded, the client sharing its address still receives", pv2.body.count === 3 && pv2.body.excluded.some((x) => x.client.id === unsubClient && x.reason === "opted_out"), JSON.stringify(pv2.body));
+  ok("v0.2.22: unsubscribing for the whole address also opts out the other client at that address", (await call("POST", `/api/public/unsubscribe/${token}`, { scope: "address" }, "")).body?.scope === "address" && (await call("POST", "/api/mass-mailings/preview", { filters: F })).body?.count === 2);
   ok("lot C: staff can see the opt-out on the client file", (await call("GET", `/api/mass-mailings/opt-out/${unsubClient}`)).body?.optedOut === true);
   ok("lot C: an administrator can turn it back on", (await call("PUT", `/api/mass-mailings/opt-out/${unsubClient}`, { optedOut: false })).body?.optedOut === false && (await call("POST", "/api/mass-mailings/preview", { filters: F })).body.count === 3);
   // Tab icons from the logo
@@ -1681,6 +1682,8 @@ ok("assignee filter accepts several people", (await call("GET", `/api/tasks?assi
   const i32 = await fetch(BASE + "/api/branding/icon-32.png"), i180 = await fetch(BASE + "/api/branding/apple-touch-icon.png");
   ok("lot C: icon-32.png is a PNG, public", i32.status === 200 && i32.headers.get("content-type") === "image/png" && (await i32.arrayBuffer()).byteLength > 50);
   ok("lot C: apple-touch-icon.png is a PNG, public", i180.status === 200 && i180.headers.get("content-type") === "image/png");
+  const i16 = await fetch(BASE + "/api/branding/icon-16.png"), i512 = await fetch(BASE + "/api/branding/icon-512.png");
+  ok("v0.2.22: icon-16.png and icon-512.png are PNG, public", i16.status === 200 && i16.headers.get("content-type") === "image/png" && i512.status === 200 && i512.headers.get("content-type") === "image/png");
   await call("DELETE", "/api/admin/branding/logo");
 }
 
