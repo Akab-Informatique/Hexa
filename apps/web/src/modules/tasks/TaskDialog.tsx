@@ -5,7 +5,7 @@ import { MIN_TIMER_SECONDS } from "@hexa/shared";
 import { api } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { fmtDate, useL, useLocale } from "../../lib/l";
-import { Chip, errMsg, FormFields, useUsers, type FieldDef } from "../../components/kit";
+import { Chip, errMsg, FormFields, useClients, useUsers, type FieldDef } from "../../components/kit";
 import { Modal } from "../../components/ui";
 import FilePreview from "../../components/FilePreview";
 import { TaskTypeBadge, type TaskRow } from "./TasksPage";
@@ -51,6 +51,7 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
   const [auto, setAuto] = useState(autoStartPref);
   const [log, setLog] = useState<Stopped | null>(null);
   const [editEntry, setEditEntry] = useState<TaskTimeEntry | null>(null);
+  const [changeClient, setChangeClient] = useState(false);
   const [pickEntry, setPickEntry] = useState<TaskTimeEntry | null>(null); // administrator: one entry picked, to edit or delete
   const isTimeAdmin = can("mytools.timesheet.adminedit");
   const [addTime, setAddTime] = useState(false);
@@ -170,6 +171,8 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
           <span>{l("Le courriel sera joint à la tâche", "The e-mail will be attached to the task")}{mail.attachments.length ? l(` avec ses ${mail.attachments.length} pièce(s) jointe(s)`, ` with its ${mail.attachments.length} attachment(s)`) : ""}.
             <span className="mt-0.5 block text-xs text-muted">{l("La description ci-dessous n'est qu'un résumé : le courriel complet est dans les fichiers de la tâche.", "The description below is only a summary: the whole e-mail is in the task's files.")}</span></span></div>)}
       {t?.taskType === "impot" && <p className="mb-2"><TaskTypeBadge type="impot" /></p>}
+      {taskId && t && editable && <p className="mb-3 flex flex-wrap items-center gap-2 text-sm"><span className="text-muted">{l("Client :", "Client:")}</span><b>{t.clientName ?? l("aucun", "none")}</b>
+        <button type="button" className="btn !py-1 text-xs" onClick={() => setChangeClient(true)}>{l("Changer de client", "Change client")}</button></p>}
       {t?.isWaiting && <p className="mb-3 text-sm text-warn">⏳ {l("En attente de", "Waiting for")}: {t.waitsForTitle}</p>}
       {taskId && timer.enabled && t && (
         <div className="glass-flat mb-4 flex flex-wrap items-center gap-3 p-3 text-sm">
@@ -307,6 +310,7 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
           {impact.billed > 0 && <p role="alert" className="mb-3 text-sm text-warn">{l(`Attention : ${impact.billed} entrée(s) déjà sur une facture (brouillon ou envoyée) ne seront pas déplacées et resteront sur l'ancien client.`, `Warning: ${impact.billed} entr${impact.billed === 1 ? "y" : "ies"} already on an invoice (draft or sent) will not be moved and stay with the previous client.`)}</p>}
           <div className="flex justify-end gap-2"><button className="btn" onClick={() => setImpact(null)}>{l("Annuler", "Cancel")}</button><button className="btn btn-primary" onClick={() => { clientOk.current = true; setImpact(null); void save(); }}>{l("Confirmer le changement", "Confirm the change")}</button></div>
         </Modal>)}
+      {changeClient && taskId && t && <ChangeClientDialog taskId={taskId} fromId={t.clientId} fromName={t.clientName} onClose={() => setChangeClient(false)} onDone={async () => { setChangeClient(false); await refresh(); }} />}
       {pickEntry && <AdminEntryDialog entry={pickEntry} onClose={() => setPickEntry(null)} onEdit={() => { setEditEntry(pickEntry); setPickEntry(null); }} onDeleted={async () => { setPickEntry(null); await refresh(); }} />}
       {editEntry && <EditTimeDialog entry={editEntry} onClose={() => { setEditEntry(null); void detail.refetch(); }} />}
       {closing && (
@@ -390,6 +394,48 @@ function AdminEntryDialog({ entry, onClose, onEdit, onDeleted }: { entry: TaskTi
         {!entry.invoiced && !confirming && <><button className="btn" onClick={onEdit}><Pencil size={14} />{l("Modifier", "Edit")}</button><button className="btn btn-danger" onClick={() => setConfirming(true)}><Trash2 size={14} />{l("Supprimer", "Delete")}</button></>}
         {!entry.invoiced && confirming && <><button className="btn" onClick={() => setConfirming(false)}>{l("Annuler", "Cancel")}</button><button className="btn btn-danger" disabled={busy} onClick={() => void del()}><Trash2 size={14} />{l("Confirmer la suppression", "Confirm deletion")}</button></>}
       </div>
+    </Modal>
+  );
+}
+
+/** "Changer de client": search, pick, then a confirmation that says how much time follows and what is already invoiced and stays. */
+function ChangeClientDialog({ taskId, fromId, fromName, onClose, onDone }: { taskId: string; fromId: string | null; fromName: string | null; onClose: () => void; onDone: () => Promise<void> }) {
+  const l = useL();
+  const clients = useClients();
+  const [q, setQ] = useState("");
+  const [to, setTo] = useState<{ id: string; name: string } | null>(null);
+  const [impact, setImpact] = useState<null | { total: number; movable: number; billed: number }>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const list = (clients.data ?? []).filter((c) => c.id !== fromId && c.name.toLowerCase().includes(q.trim().toLowerCase())).slice(0, 50);
+  const pick = async (c: { id: string; name: string }) => {
+    setError(""); setBusy(true);
+    try { setImpact(await api(`/api/tasks/${taskId}/client-change-impact?to=${c.id}`)); setTo(c); } catch (e) { setError(errMsg(e)); } finally { setBusy(false); }
+  };
+  const confirm = async () => {
+    if (!to) return;
+    setBusy(true); setError("");
+    try {
+      const res = await api<{ warning?: { code: string; count: number } }>(`/api/tasks/${taskId}`, { method: "PATCH", body: { clientId: to.id } });
+      if (res?.warning?.code === "billed_time_not_moved") window.alert(l(`${res.warning.count} entrée(s) de temps déjà facturée(s) sont restées sur l'ancien client.`, `${res.warning.count} time entr${res.warning.count > 1 ? "ies" : "y"} already invoiced stayed with the previous client.`));
+      await onDone();
+    } catch (e) { setError(errMsg(e)); } finally { setBusy(false); }
+  };
+  return (
+    <Modal title={l("Changer de client", "Change client")} onClose={onClose}>
+      {!to ? <>
+        <input className="input mb-2" autoFocus placeholder={l("Rechercher un client…", "Search clients…")} value={q} onChange={(e) => setQ(e.target.value)} aria-label={l("Rechercher un client", "Search clients")} />
+        <ul className="mb-3 max-h-64 overflow-auto">{list.map((c) => <li key={c.id}><button type="button" disabled={busy} className="w-full rounded px-2 py-1.5 text-left text-sm hover:bg-black/5" onClick={() => void pick(c)}>{c.name}</button></li>)}
+          {!list.length && <li className="px-2 py-1.5 text-sm text-muted">{l("Aucun client trouvé.", "No client found.")}</li>}</ul>
+      </> : <>
+        <p className="mb-3 text-sm">{l("Déplacer cette tâche de", "Move this task from")} <b>« {fromName ?? "—"} »</b> {l("vers", "to")} <b>« {to.name} »</b> ?</p>
+        {impact && impact.movable > 0 && <p className="mb-3 text-sm">{l(`Le temps pas encore facturé (${impact.movable} entrée(s), à approuver ou à facturer) suit la tâche et sera facturé à « ${to.name} ».`, `Time not yet invoiced (${impact.movable} entr${impact.movable === 1 ? "y" : "ies"}, to approve or to bill) follows the task and will be billed to "${to.name}".`)}</p>}
+        {impact && impact.billed > 0 && <p role="alert" className="mb-3 rounded-lg border border-warn/40 p-3 text-sm text-warn">{l(`Attention : ${impact.billed} entrée(s) de temps déjà facturée(s) restent sur la facture d'origine, au client « ${fromName ?? "—"} ». Pour les corriger, utilisez une note de crédit.`, `Warning: ${impact.billed} time entr${impact.billed === 1 ? "y" : "ies"} already invoiced stay on the original invoice, with "${fromName ?? "—"}". Use a credit note to correct them.`)}</p>}
+        <p className="mb-3 text-xs text-muted">{l("Le changement est inscrit dans l'historique de la tâche et au journal d'audit.", "The change is recorded in the task history and in the audit log.")}</p>
+      </>}
+      {error && <p role="alert" className="mb-3 text-sm text-danger">{error}</p>}
+      <div className="flex justify-end gap-2"><button className="btn" onClick={to ? () => { setTo(null); setImpact(null); } : onClose}>{to ? l("Retour", "Back") : l("Annuler", "Cancel")}</button>
+        {to && <button className="btn btn-primary" disabled={busy} onClick={() => void confirm()}>{l("Confirmer le changement", "Confirm the change")}</button>}</div>
     </Modal>
   );
 }
