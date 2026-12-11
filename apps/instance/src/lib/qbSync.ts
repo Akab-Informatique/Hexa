@@ -97,11 +97,21 @@ export async function syncCreditNote(id: string, userId: string | null) {
   const lines = (await pool.query("select description, quantity, unit_price, taxable from credit_note_lines where credit_note_id = $1 order by position", [id])).rows;
   const rates = await settings();
   const s = await qbSettings();
+  // A credit made from an invoice posts each line on the same QuickBooks item as on the invoice (matched by description; the fee line on the fee item).
+  const itemByDesc = new Map<string, string | null>();
+  if (cn.invoice_id) {
+    const il = (await pool.query(
+      `select l.description, l.kind,
+              (select sv.qb_item_id from invoice_line_items li join billing_items b on b.id = li.billing_item_id join services sv on sv.id = b.service_id
+                where li.line_id = l.id and sv.qb_item_id is not null order by b.work_date nulls last, b.created_at limit 1) as qb_item_id
+         from invoice_lines l where l.invoice_id = $1 order by l.position`, [cn.invoice_id])).rows;
+    for (const x of il) if (!itemByDesc.has(x.description)) itemByDesc.set(x.description, x.kind === "admin_fee" ? (s.adminFeeItemId || null) : (x.qb_item_id || null));
+  }
   try {
     const customerId = await customerOf(cn, s);
     const r = await pushCreditMemo({
       number: cn.number, customerId, issueDate: String(cn.issue_date).slice(0, 10), note: String(cn.notes ?? ""), memo: String(cn.reason ?? ""), email: cn.billing_email || cn.client_email || "",
-      lines: lines.map((l) => ({ description: l.description, quantity: Number(l.quantity), unitPrice: Number(l.unit_price), taxable: l.taxable !== false })), gst: Number(cn.gst), qst: Number(cn.qst), gstRate: rates.gst, qstRate: rates.qst,
+      lines: lines.map((l) => ({ description: l.description, quantity: Number(l.quantity), unitPrice: Number(l.unit_price), taxable: l.taxable !== false, itemId: itemByDesc.get(l.description) ?? null })), gst: Number(cn.gst), qst: Number(cn.qst), gstRate: rates.gst, qstRate: rates.qst,
       existing: cn.quickbooks_id ? { id: cn.quickbooks_id } : undefined,
     });
     const mismatch = Math.abs(r.total - Number(cn.total)) > 0.005;

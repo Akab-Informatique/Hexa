@@ -11,7 +11,7 @@ import { Chip, errCode, errMsg, useClients } from "../../components/kit";
 import { Modal } from "../../components/ui";
 import TaskDialog from "../tasks/TaskDialog";
 import { TaskLink } from "./ApprovalsPage";
-import { CreditNoteDialog } from "./CreditNoteDialog";
+import { CreditNoteDialog, qbErrorText } from "./CreditNoteDialog";
 import { InvoiceSendPreview, PdfFrame, invoicePdfUrl } from "./PdfPreview";
 import { codeText as igCode } from "../../admin/IntegrationPanels";
 
@@ -227,7 +227,7 @@ export function InvoiceDialog({ id, onClose, onChanged, onStatement }: { id: str
       </div>
       {d?.firmPayTaskId && <p className="mt-3 text-xs text-muted">{l("Tâche de paiement créée", "Payment task created")} → <Link className="text-[var(--brand)] underline" to={`/tasks?open=${d.firmPayTaskId}`} onClick={onClose}>{l("Ouvrir la tâche", "Open the task")}</Link></p>}
       {d?.quickbooksTaxMismatch && <p className="mt-3 text-xs text-warn" role="alert">⚠ {l("Taxes différentes dans QuickBooks", "Tax differs in QuickBooks")}{d.quickbooksTaxTotal != null ? ` (${Number(d.quickbooksTaxTotal).toFixed(2)} $)` : ""}</p>}
-      {d?.quickbooksError && <p className="mt-3 text-xs text-warn">QuickBooks : {d.quickbooksError}</p>}
+      {d?.quickbooksError && <p className="mt-3 text-xs text-warn">QuickBooks : {qbErrorText(d.quickbooksError, l)}</p>}
       {credit && d && <CreditNoteDialog id={null} prefill={{ clientId: d.clientId, invoiceId: d.id, lines: d.lines.map((r) => ({ description: r.description, quantity: r.quantity, unitPrice: r.unitPrice, taxable: r.taxable })) }} onClose={() => setCredit(false)} onChanged={async () => { await refreshAll(); }} />}
       {task && <TaskDialog taskId={task} onClose={() => { setTask(null); void detail.refetch(); }} />}
       {preview && d && <InvoiceSendPreview ids={[d.id]} onClose={() => setPreview(false)} onDone={refreshAll} extra={() => <button className="btn" onClick={() => { setPreview(false); void action("send"); }}>{l("Finaliser sans envoyer", "Finalize without sending")}</button>} />}

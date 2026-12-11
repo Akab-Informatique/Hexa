@@ -9,6 +9,15 @@ import { fmtDate, money, todayISO, useL, useLocale } from "../../lib/l";
 import { Chip, useClients } from "../../components/kit";
 import { Modal } from "../../components/ui";
 import { PdfFrame, creditPdfUrl } from "./PdfPreview";
+import { codeText as igCodeText } from "../../admin/IntegrationPanels";
+
+/** The QuickBooks error kept on a document (« code: détail ») as a French sentence; the technical detail follows in parentheses. */
+export function qbErrorText(raw: string, l: (a: string, b: string) => string): string {
+  const [code = "", ...rest] = raw.split(":");
+  const text = /^[a-z0-9_]+$/.test(code.trim()) ? igCodeText(code.trim(), l) : "";
+  const detail = rest.join(":").trim();
+  return text && text !== code.trim() ? `${text}${detail ? ` (${detail})` : ""}` : raw;
+}
 
 interface Line { description: string; quantity: number | string; unitPrice: number | string; taxable: boolean; amount?: number }
 interface Detail {
@@ -183,7 +192,7 @@ export function CreditNoteDialog({ id, prefill, onClose, onChanged }: { id: stri
           <Totals calc={{ subtotal: d.subtotal, gst: d.gst, qst: d.qst, total: d.total }} rates={rates} />
           {d.notes && <p className="mt-3 whitespace-pre-wrap text-xs text-muted">{d.notes}</p>}
           {d.quickbooksTaxMismatch && <p className="mt-3 text-xs text-warn" role="alert">⚠ {l("Taxes différentes dans QuickBooks", "Tax differs in QuickBooks")}{d.quickbooksTaxTotal != null ? ` (${Number(d.quickbooksTaxTotal).toFixed(2)} $)` : ""}</p>}
-          {d.quickbooksError && <p className="mt-3 text-xs text-warn">QuickBooks : {d.quickbooksError}</p>}
+          {d.quickbooksError && <p className="mt-3 text-xs text-warn">QuickBooks : {qbErrorText(d.quickbooksError, l)}</p>}
         </div>
       )}
 
