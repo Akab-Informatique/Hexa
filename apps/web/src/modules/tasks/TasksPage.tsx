@@ -89,7 +89,7 @@ export default function TasksPage() {
   const clients = useClients();
   const [params, setParams] = useSearchParams();
   // Links (the meeting gauges, a person's count) arrive with their filters in the address.
-  const [f, setF] = useState({ q: "", assignee: params.get("assignee") ?? "", status: params.get("status") ?? "open", client: params.get("client") ?? "", priority: "", due: params.get("due") ?? "", type: params.get("type") ?? "" });
+  const [f, setF] = useState({ q: "", assignee: params.get("assignee") ?? "", status: params.get("status") ?? "open", client: params.get("client") ?? "", priority: "", due: params.get("due") ?? "", type: params.get("type") === "impot" ? "impot" : "standard" });
   const [dialog, setDialog] = useState<{ id: string | null } | null>(null);
   const [rules, setRules] = useState(false);
   const set = (k: keyof typeof f, v: string) => {
@@ -102,9 +102,10 @@ export default function TasksPage() {
   const dq = useDebounced(f.q); // one request per pause in typing, not per key
   const qs = new URLSearchParams(Object.entries({ ...f, q: dq, parent: "none" }).filter(([, v]) => v)).toString();
   const list = useQuery({ queryKey: ["tasks", qs], queryFn: () => api<TaskRow[]>(`/api/tasks?${qs}`) });
+  const counts = useQuery({ queryKey: ["tasks-counts"], queryFn: () => api<Record<"standard" | "impot", { open: number; overdue: number; dueWeek: number }>>("/api/tasks/counts") });
   const today = todayISO();
   const toggle = async (t: TaskRow) => {
-    try { await api(`/api/tasks/${t.id}`, { method: "PATCH", body: { status: t.status === "done" ? "todo" : "done" } }); await qc.invalidateQueries({ queryKey: ["tasks"] }); }
+    try { await api(`/api/tasks/${t.id}`, { method: "PATCH", body: { status: t.status === "done" ? "todo" : "done" } }); await qc.invalidateQueries({ queryKey: ["tasks"] }); await qc.invalidateQueries({ queryKey: ["tasks-counts"] }); }
     catch (e) { alert(errMsg(e)); }
   };
 
@@ -112,6 +113,17 @@ export default function TasksPage() {
     <>
       <PageHeader title={l("Tâches", "Tasks")} subtitle={l("Toutes les tâches de l'équipe", "All the team's tasks")}
         actions={<>{can("tasks.automation.manage") && <button className="btn" onClick={() => setRules(true)}><Zap size={16} />{l("Automatisation", "Automation")}</button>}{can("tasks.edit", "tasks.manage", "command.pipeline.edit") && <button className="btn btn-primary" onClick={() => setDialog({ id: null })}><Plus size={16} />{l("Nouvelle tâche", "New task")}</button>}</>} />
+      <div className="mb-3 flex flex-wrap gap-2" role="tablist" aria-label={l("Type de tâches", "Task type")}>
+        {([["standard", l("Tâches standards", "Standard tasks")], ["impot", l("Tâches impôts", "Tax tasks")]] as const).map(([k, label]) => {
+          const n = counts.data?.[k]; const on = f.type === k;
+          return (
+            <button key={k} role="tab" aria-selected={on} className="glass-flat flex min-w-[170px] flex-1 cursor-pointer flex-col gap-0.5 p-3 text-left sm:flex-none" onClick={() => set("type", k)}
+              style={on ? { background: "linear-gradient(135deg, var(--brand), var(--brand-2))", color: "#fff", borderColor: "transparent" } : undefined}>
+              <span className="font-semibold">{label}</span>
+              <span className="text-xs" style={{ opacity: .85 }}>{n ? `${n.open} ${l("ouvertes", "open")} · ${n.overdue} ${l("en retard", "overdue")} · ${n.dueWeek} ${l("cette semaine", "this week")}` : "…"}</span>
+            </button>);
+        })}
+      </div>
       <Toolbar>
         <div className="relative min-w-[200px] flex-1"><Search size={15} className="pointer-events-none absolute left-3 top-3 text-muted" /><input className="input !pl-9" placeholder={l("Rechercher…", "Search…")} value={f.q} onChange={(e) => set("q", e.target.value)} /></div>
         <select className="input !w-auto" value={f.status} onChange={(e) => set("status", e.target.value)} aria-label="status">
@@ -119,12 +131,11 @@ export default function TasksPage() {
         <AssigneeFilter value={f.assignee} onChange={(v) => set("assignee", v)} />
         <select className="input !w-auto" value={f.client} onChange={(e) => set("client", e.target.value)} aria-label="client"><option value="">{l("Tous les clients", "All clients")}</option><option value="none">{l("Sans client", "No client")}</option>{clients.data?.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
         <select className="input !w-auto" value={f.priority} onChange={(e) => set("priority", e.target.value)} aria-label="priority"><option value="">{l("Priorité", "Priority")}</option><option value="urgent">{l("Urgente", "Urgent")}</option><option value="high">{l("Haute", "High")}</option><option value="normal">{l("Normale", "Normal")}</option><option value="low">{l("Basse", "Low")}</option></select>
-        <select className="input !w-auto" value={f.type} onChange={(e) => set("type", e.target.value)} aria-label="type"><option value="">{l("Tous les types", "All types")}</option><option value="standard">{l("Standard", "Standard")}</option><option value="impot">{l("Impôt", "Tax")}</option></select>
         <select className="input !w-auto" value={f.due} onChange={(e) => set("due", e.target.value)} aria-label="due"><option value="">{l("Échéance", "Due")}</option><option value="overdue">{l("En retard", "Overdue")}</option><option value="today">{l("Aujourd'hui", "Today")}</option><option value="week">{l("Cette semaine", "This week")}</option><option value="month">{l("Mensuel", "This month")}</option>{f.due === "friday" && <option value="friday">{l("D'ici vendredi", "By Friday")}</option>}</select>
       </Toolbar>
 
       <div className="glass overflow-x-auto p-2">
-        {list.isError ? <p role="alert" className="p-4 text-sm text-danger">{l("Impossible de charger les tâches.", "Could not load the tasks.")}</p> : list.isLoading ? <p className="p-4 text-sm text-muted">…</p> : list.data?.length === 0 ? <Empty>{l("Aucune tâche.", "No tasks.")}</Empty> : (
+        {list.isError ? <p role="alert" className="p-4 text-sm text-danger">{l("Impossible de charger les tâches.", "Could not load the tasks.")}</p> : list.isLoading ? <p className="p-4 text-sm text-muted">…</p> : list.data?.length === 0 ? <Empty>{f.type === "impot" ? l("Aucune tâche impôt.", "No tax tasks.") : l("Aucune tâche standard.", "No standard tasks.")}</Empty> : (
           <table className="grid">
             <thead><tr><th style={{ width: 40 }} /><th>{l("Tâche", "Task")}</th><th>{l("Client", "Client")}</th><th>{l("Assignée à", "Assignee")}</th><th>{l("Échéance", "Due")}</th><th className="text-right">{l("Temps", "Time")}</th><th>{l("Priorité", "Priority")}</th><th>{l("Statut", "Status")}</th></tr></thead>
             <tbody>{list.data?.map((t) => (
@@ -144,7 +155,7 @@ export default function TasksPage() {
         )}
       </div>
       {rules && <AutoTaskRules onClose={() => setRules(false)} />}
-      {dialog && <TaskDialog taskId={dialog.id} onClose={() => setDialog(null)} />}
+      {dialog && <TaskDialog taskId={dialog.id} defaults={dialog.id ? undefined : { taskType: f.type }} onClose={() => setDialog(null)} />}
     </>
   );
 }

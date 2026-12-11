@@ -105,6 +105,19 @@ taskRoutes.get("/", requirePermission(...VIEW), async (c) => {
   return c.json(camelRows<{ description?: string; hourlyRate?: unknown }>(r).map((t) => hideRate(c, { ...t, description: (t.description ?? "").slice(0, 160) })));
 });
 
+/** Counters for the two sections of the Tasks page: per task type, open / overdue / due this week (top-level tasks the viewer may see). */
+taskRoutes.get("/counts", requirePermission(...VIEW), async (c) => {
+  const today = todayISO(), mon = mondayOf(today);
+  const r = await pool.query(
+    `select t.task_type, count(*)::int as open, count(*) filter (where t.due_date < $2)::int as overdue,
+            count(*) filter (where t.due_date between $2 and $3)::int as due_week
+       from tasks t where t.status <> 'done' and t.parent_id is null and ${VISIBLE} group by t.task_type`,
+    [auth(c).user.id, today, addDays(mon, 6)]);
+  const out: Record<string, { open: number; overdue: number; dueWeek: number }> = { standard: { open: 0, overdue: 0, dueWeek: 0 }, impot: { open: 0, overdue: 0, dueWeek: 0 } };
+  for (const x of r.rows) out[x.task_type as string] = { open: x.open, overdue: x.overdue, dueWeek: x.due_week };
+  return c.json(out);
+});
+
 /** Clients linked to a client (spouse, parent, child...), seen from that client: for the task window's "switch to a linked client" chips. */
 taskRoutes.get("/client-links/:clientId", requirePermission(...VIEW), async (c) => {
   const id = c.req.param("clientId");
