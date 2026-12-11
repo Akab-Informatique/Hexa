@@ -99,8 +99,12 @@ clientRoutes.get("/", requirePermission("clients.view"), async (c) => {
 });
 
 clientRoutes.post("/", requirePermission("clients.edit"), async (c) => {
-  const d = await body(c, ClientInput);
+  const d = await body(c, ClientInput.extend({ linkTo: z.object({ clientId: z.string().uuid(), kind: z.enum(RELATION_KINDS), label: z.string().max(80).optional() }).optional() })); // linkTo: "create and link a new person" in one step
   if (d.hourlyRate != null && !can(c, "clients.billing.manage")) return c.json({ error: "forbidden" }, 403);
+  if (d.linkTo) {
+    if (!(await pool.query("select 1 from clients where id = $1", [d.linkTo.clientId])).rowCount) return c.json({ error: "not_found" }, 404);
+    if (d.linkTo.kind === "other" && !(d.linkTo.label ?? "").trim()) return c.json({ error: "label_required" }, 400);
+  }
   if (d.referralClientId && !(await pool.query("select 1 from clients where id = $1", [d.referralClientId])).rowCount) return c.json({ error: "unknown_referrer" }, 400);
   if (d.parentId) {
     if (!(await pool.query("select 1 from clients where id = $1", [d.parentId])).rowCount) return c.json({ error: "unknown_parent" }, 400);
@@ -123,6 +127,12 @@ clientRoutes.post("/", requirePermission("clients.edit"), async (c) => {
   if ((await accountingSettings()).defaultLang === "en") await pool.query("update clients set invoice_lang = 'en' where id = $1", [r.rows[0].id]);
   autoTasksSoon(r.rows[0].id);
   await audit("client.created", { userId: auth(c).user.id, target: d.name });
+  if (d.linkTo) { // same stored row as POST /:id/relations (the new person is "kind" of the open client)
+    const row = relationRow(d.linkTo.clientId, r.rows[0].id, d.linkTo.kind);
+    await pool.query("insert into client_relations (client_a, client_b, kind, label, created_by) values ($1, $2, $3, $4, $5) on conflict do nothing",
+      [row.a, row.b, row.kind, d.linkTo.kind === "other" ? (d.linkTo.label ?? "").trim() : "", auth(c).user.id]);
+    await audit("client.relation_added", { userId: auth(c).user.id, target: d.name, detail: { clientId: d.linkTo.clientId, otherClientId: r.rows[0].id, kind: d.linkTo.kind, createdWithLink: true } });
+  }
   return c.json({ id: r.rows[0].id }, 201);
 });
 

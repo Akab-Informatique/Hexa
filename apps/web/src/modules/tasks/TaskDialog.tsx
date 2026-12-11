@@ -82,7 +82,7 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
     : { status: "todo", priority: "normal", kind: "normal", visibility: "team", assigneeId: me.user?.id, recUnit: "week", ...defaults });
   const editable = !t || can("tasks.manage", "command.pipeline.manage") || t.createdBy === me.user?.id || Boolean(t.assignees?.some((a) => a.id === me.user?.id)) || t.assigneeId === me.user?.id;
   const canRate = can("clients.billing.manage", "accounting.approvals.manage", "accounting.invoices.manage");
-  const links = useQuery({ queryKey: ["task-client-links", form.clientId], queryFn: () => api<{ id: string; clientId: string; name: string; kind: string; label: string }[]>(`/api/tasks/client-links/${form.clientId}`), enabled: Boolean(form.clientId) && editable });
+  const links = useQuery({ queryKey: ["task-client-links", form.clientId], queryFn: () => api<{ id: string; clientId: string; name: string; kind: string; label: string }[]>(`/api/tasks/client-links/${form.clientId}`), enabled: Boolean(form.clientId) && (editable || form.taskType === "impot") });
   const kindLabel = (k: string, label: string) => (k === "spouse" ? l("Conjoint(e)", "Spouse") : k === "married" ? l("Marié(e)", "Married") : k === "parent" ? l("Parent", "Parent") : k === "child" ? l("Enfant", "Child") : label || l("Autre", "Other"));
   const selViewers = viewerIds ?? t?.viewers.map((v) => v.id) ?? [];
   // New task with a client: the client's resource person is the default assignee, until the user picks people.
@@ -229,11 +229,11 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
             </div>)}
         </div>
         <FormFields fields={fields.slice(2)} values={form} onChange={setValues} />
-        {editable && Boolean(links.data?.length) && (
-          <div className="mb-4"><span className="label">{l("Clients liés", "Linked clients")}</span>
+        {(editable || form.taskType === "impot") && Boolean(links.data?.length) && (
+          <div className="mb-4"><span className="label">{l("Personnes liées", "Linked persons")}</span>
             <div className="flex flex-wrap items-center gap-2">{links.data!.map((k) => (
               <span key={k.id} className="inline-flex items-center gap-1">
-                <button type="button" className="chip cursor-pointer" title={l("Mettre cette tâche sur ce client", "Move this task to this client")} onClick={() => setValues({ ...form, clientId: k.clientId })}>{k.name} · {kindLabel(k.kind, k.label)}</button>
+                {editable ? <button type="button" className="chip cursor-pointer" title={l("Mettre cette tâche sur ce client", "Move this task to this client")} onClick={() => setValues({ ...form, clientId: k.clientId })}>{k.name} · {kindLabel(k.kind, k.label)}</button> : <span className="chip">{k.name} · {kindLabel(k.kind, k.label)}</span>}
                 <a href={`/clients/${k.clientId}`} target="_blank" rel="noreferrer" className="text-xs" aria-label={l("Ouvrir le client dans un nouvel onglet", "Open the client in a new tab")}>{l("ouvrir", "open")}</a>
               </span>))}</div></div>)}
         {!form.clientId && <p role="alert" className="mt-1 text-sm text-danger">{l("Choisissez un client", "Choose a client")}{t ? l(" : cette tâche n'a pas de client, assignez-en un.", ": this task has no client, please assign one.") : ""}</p>}
