@@ -87,7 +87,7 @@ function ExpenseTypes() {
 }
 
 /** Firm default hourly rate for billable time. A client can have its own rate; an active hourly contract wins over both. */
-function HourlyRate() {
+export function HourlyRate() {
   const l = useL();
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ["admin-hourly-rate"], queryFn: () => api<{ rate: number }>("/api/admin/time/hourly-rate") });

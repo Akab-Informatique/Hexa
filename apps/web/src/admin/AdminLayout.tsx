@@ -21,6 +21,7 @@ const GROUPS = [
   { key: "admin.groupTenant", items: [
     { to: "/admin/tenant", key: "admin.tenant", icon: Palette, perm: "admin.branding.view" },
     { to: "/admin/classes", key: "admin.classes", icon: Tags, perm: "admin.classes.manage" },
+    { to: "/admin/billing", key: "admin.billing", icon: Receipt, perm: "accounting.invoices.manage", via: [] as string[] },
     { to: "/admin/time", key: "admin.time", icon: Clock, perm: "admin.time.manage" },
     { to: "/admin/audit", key: "admin.audit", icon: History, perm: "admin.audit.view" },
     // Only the updates right opens this page (no groups.manage fallback).

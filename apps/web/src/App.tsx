@@ -25,6 +25,7 @@ const ConnectPage = lazy(() => import("./modules/mytools/ConnectPage"));
 const TimesheetPage = lazy(() => import("./modules/mytools/TimesheetPage"));
 const ExpensesPage = lazy(() => import("./modules/mytools/ExpensesPage"));
 const TimeTypesPage = lazy(() => import("./admin/TimeTypesPage"));
+const BillingAdminPage = lazy(() => import("./admin/BillingAdminPage"));
 const ClassesPage = lazy(() => import("./admin/ClassesPage"));
 const UpdatesPage = lazy(() => import("./admin/UpdatesPage"));
 const MassMailingPage = lazy(() => import("./modules/mailing/MassMailingPage"));
@@ -111,6 +112,7 @@ function Signed({ userLocale, can }: { userLocale?: "fr" | "en"; can: (...k: str
         <Route path="integrations/:provider" element={can("admin.integrations.view") ? <Wait><IntegrationPage /></Wait> : denied} />
         <Route path="tenant" element={can("admin.branding.view") ? <Wait><TenantPage /></Wait> : denied} />
         <Route path="time" element={can("admin.time.manage") ? <Wait><TimeTypesPage /></Wait> : denied} />
+        <Route path="billing" element={can("accounting.invoices.manage") ? <Wait><BillingAdminPage /></Wait> : denied} />
         <Route path="classes" element={can("admin.classes.manage") ? <Wait><ClassesPage /></Wait> : denied} />
         <Route path="audit" element={can("admin.audit.view") ? <Wait><AuditPage /></Wait> : denied} />
         <Route path="updates" element={can("admin.updates.install") ? <Wait><UpdatesPage /></Wait> : denied} />
