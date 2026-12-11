@@ -68,7 +68,6 @@ export function InvoiceDialog({ id, onClose, onChanged, onStatement }: { id: str
   const d = detail.data;
   useEffect(() => { setLines(null); setSheet(false); setFeeToggle(null); }, [id]);
   useEffect(() => () => { if (livePdf.url) URL.revokeObjectURL(livePdf.url); }, [livePdf.url]);
-  if (id && !d) return null;
 
   const draft = !d || d.status === "draft";
   const rows = lines ?? d?.lines.filter((r) => r.kind !== "admin_fee") ?? [{ description: "", quantity: 1, unitPrice: 0, taxable: true }];
@@ -130,6 +129,7 @@ export function InvoiceDialog({ id, onClose, onChanged, onStatement }: { id: str
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [liveKey]);
+  if (id && !d) return null; // after every hook
   const action = (a: "send" | "pay" | "void") => run(() => api(`/api/accounting/invoices/${id}/action`, { body: { action: a } }), a === "void");
 
   return (
