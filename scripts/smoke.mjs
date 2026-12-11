@@ -1707,5 +1707,89 @@ ok("assignee filter accepts several people", (await call("GET", `/api/tasks?assi
   ok("p4: a malformed id gives a French 404, not a database error", unk.status === 404 && !/invalid input syntax|uuid/i.test(JSON.stringify(unk.body)), JSON.stringify(unk.body));
 }
 
+// ---- v0.2.22 lot D: personnes liées (point 3), temps de tous (point 5), « Pour moi » (point 6), changer le client d'une tâche (point 7) ----
+{
+  const N = (n) => `SMOKE v022 ${n}`;
+  const today = new Date().toISOString().slice(0, 10);
+  const mk = async (name) => (await post("/api/clients", { name })).body.id;
+  const relOf = async (id) => (await call("GET", `/api/clients/${id}`)).body.relations ?? [];
+
+  // Point 3: spouse is symmetric, parent/child is inverted on the other record, create-and-link in one call
+  const pA = await mk(N("Marie")); const pB = await mk(N("Paul")); const pC = await mk(N("Enfant")); const pD = await mk(N("Associé"));
+  const sp = await post(`/api/clients/${pA}/relations`, { otherClientId: pB, kind: "spouse" });
+  ok("p3: link a spouse", sp.status === 201, JSON.stringify(sp.body));
+  ok("p3: the spouse shows on the other record too", (await relOf(pB)).some((r) => r.clientId === pA && r.kind === "spouse"), JSON.stringify(await relOf(pB)));
+  ok("p3: linking the same pair twice is refused (409)", (await post(`/api/clients/${pA}/relations`, { otherClientId: pB, kind: "spouse" })).status === 409);
+  ok("p3: a client cannot be linked to itself", (await post(`/api/clients/${pA}/relations`, { otherClientId: pA, kind: "spouse" })).body?.error === "cannot_link_self");
+  const pc = await post(`/api/clients/${pA}/relations`, { otherClientId: pC, kind: "child" });
+  ok("p3: link a child", pc.status === 201, JSON.stringify(pc.body));
+  ok("p3: on the child's record, the open client is the parent (inverted)", (await relOf(pC)).some((r) => r.clientId === pA && r.kind === "parent"), JSON.stringify(await relOf(pC)));
+  ok("p3: on the parent's record, the other is the child", (await relOf(pA)).some((r) => r.clientId === pC && r.kind === "child"));
+  const oth = await post(`/api/clients/${pA}/relations`, { otherClientId: pD, kind: "other" });
+  ok("p3: kind « other » needs a label (French message, field=label)", oth.status === 400 && oth.body?.error === "label_required" && oth.body.field === "label" && /obligatoire/.test(oth.body.message), JSON.stringify(oth.body));
+  const cl = await post("/api/clients", { name: N("Créé et lié"), email: "", linkTo: { clientId: pA, kind: "parent" } });
+  ok("p3: create-and-link in one call", cl.status === 201, JSON.stringify(cl.body));
+  ok("p3: the new person is linked on both records", (await relOf(pA)).some((r) => r.clientId === cl.body?.id && r.kind === "parent") && (await relOf(cl.body.id)).some((r) => r.clientId === pA && r.kind === "child"));
+  ok("p3: relation added is audited", (await call("GET", "/api/admin/audit")).body.some((a) => a.action === "client.relation_added" && a.detail?.createdWithLink === true));
+
+  // Point 5: the admin deletes another user's time (audited, with the duration); billed time is refused in French with a credit-note hint
+  const c5 = await mk(N("Temps de tous"));
+  const t5 = await post("/api/tasks", { title: N("temps"), clientId: c5 });
+  const mkTime = async (minutes, d) => (await post("/api/time/entries", { workDate: "2026-11-11", typeKey: "work", minutes, clientId: c5, taskId: t5.body.id, description: d, billable: true }, uc)).body?.id;
+  const e1 = await mkTime(8, N("huit minutes")); const e2 = await mkTime(40, N("facturé"));
+  ok("p5: staff logged two entries", Boolean(e1 && e2));
+  const del = await call("DELETE", `/api/time/entries/${e1}`);
+  ok("p5: admin deletes another user's 8-minute entry", del.status === 200, JSON.stringify(del.body));
+  const aud5 = (await call("GET", "/api/admin/audit")).body.find((a) => a.action === "timesheet.admin_delete" && a.target === e1);
+  ok("p5: audited with who, what and the deleted duration", aud5?.detail?.deletedMinutes === 8 && Boolean(aud5.detail.ownerId), JSON.stringify(aud5));
+  await call("PATCH", `/api/tasks/${t5.body.id}`, { status: "done" });
+  const it5 = (await call("GET", "/api/accounting/billing-items?status=pending")).body.find((x) => x.clientId === c5);
+  await call("POST", "/api/accounting/billing-items/decision", { ids: [it5.id], decision: "approve" });
+  const inv5 = await call("POST", "/api/accounting/invoices/from-items", { clientId: c5 });
+  await call("POST", `/api/accounting/invoices/${inv5.body.created?.[0]}/action`, { action: "send" });
+  const bill = await call("DELETE", `/api/time/entries/${e2}`);
+  ok("p5: billed entry refused (409/400) with a French message proposing a credit note", bill.body?.error === "entry_on_sent_invoice" && /note de crédit/i.test(bill.body.message ?? "") && bill.status >= 400, JSON.stringify(bill.body));
+  ok("p5: the refused deletion left no audit line", !(await call("GET", "/api/admin/audit")).body.some((a) => a.action === "timesheet.admin_delete" && a.target === e2));
+
+  // Point 6: « Pour moi » answers with the caller's own numbers only
+  const keys = ["tasksTodo", "tasksOverdue", "tasksDueThisWeek", "minutesToday", "minutesWeek", "minutesMonth", "billableMinutesMonth", "itemsToApprove"];
+  const mine0 = (await call("GET", "/api/team/my-numbers")).body; const other0 = (await call("GET", "/api/team/my-numbers", undefined, uc)).body;
+  ok("p6: my-numbers returns numbers for the caller", keys.every((k) => Number.isFinite(Number(mine0?.[k]))), JSON.stringify(mine0));
+  const c6 = await mk(N("Pour moi"));
+  await post("/api/tasks", { title: N("en retard"), clientId: c6, dueDate: "2020-01-01" });
+  await post("/api/time/entries", { workDate: today, typeKey: "work", minutes: 15, clientId: c6, description: N("pour moi"), billable: true });
+  const mine1 = (await call("GET", "/api/team/my-numbers")).body; const other1 = (await call("GET", "/api/team/my-numbers", undefined, uc)).body;
+  ok("p6: a new overdue task counts in todo and overdue for me", mine1.tasksTodo === mine0.tasksTodo + 1 && mine1.tasksOverdue === mine0.tasksOverdue + 1, JSON.stringify([mine0, mine1]));
+  ok("p6: 15 minutes entered today count today, this week and this month", mine1.minutesToday === mine0.minutesToday + 15 && mine1.minutesWeek >= mine0.minutesWeek + 15 && mine1.minutesMonth >= mine0.minutesMonth + 15 && mine1.billableMinutesMonth >= mine0.billableMinutesMonth + 15, JSON.stringify([mine0, mine1]));
+  ok("p6: another user's numbers did not change", JSON.stringify(other0) === JSON.stringify(other1), JSON.stringify([other0, other1]));
+  ok("p6: refused without a session", (await call("GET", "/api/team/my-numbers", undefined, "")).status === 401);
+
+  // Point 7: change the task's client: unbilled time follows, billed time stays with a warning
+  const cX = await mk(N("Ancien client")); const cY = await mk(N("Nouveau client"));
+  const t7 = await post("/api/tasks", { title: N("changer client"), clientId: cX });
+  const en7 = (await post("/api/time/entries", { workDate: "2026-11-11", typeKey: "work", minutes: 30, clientId: cX, taskId: t7.body.id, description: N("suit"), billable: true }, uc)).body?.id;
+  const im7 = await call("GET", `/api/tasks/${t7.body.id}/client-change-impact?to=${cY}`);
+  ok("p7: impact shows what follows and nothing billed", im7.status === 200 && im7.body.movable >= 1 && im7.body.billed === 0 && im7.body.changed === true, JSON.stringify(im7.body));
+  ok("p7: impact needs a valid client (French message, field=clientId)", (await call("GET", `/api/tasks/${t7.body.id}/client-change-impact?to=zzz`)).body?.field === "clientId");
+  const ch7 = await call("PATCH", `/api/tasks/${t7.body.id}`, { clientId: cY });
+  ok("p7: change without billed time gives no warning", ch7.status === 200 && !ch7.body.warning, JSON.stringify(ch7.body));
+  ok("p7: the task is on the new client", (await call("GET", `/api/tasks/${t7.body.id}`)).body.clientId === cY);
+  await call("PATCH", `/api/tasks/${t7.body.id}`, { status: "done" });
+  const pend7 = (await call("GET", "/api/accounting/billing-items?status=pending")).body.find((x) => x.description === N("suit"));
+  ok("p7: the unbilled time is billed to the new client", pend7?.clientId === cY, JSON.stringify(pend7));
+  ok("p7: the change is audited", (await call("GET", "/api/admin/audit")).body.some((a) => a.action === "task.client_changed" && a.target === t7.body.id));
+  // billed time stays
+  await call("POST", "/api/accounting/billing-items/decision", { ids: [pend7.id], decision: "approve" });
+  const inv7 = await call("POST", "/api/accounting/invoices/from-items", { clientId: cY });
+  ok("p7: the time is invoiced to the new client (draft)", inv7.status === 200 && inv7.body.created?.length === 1, JSON.stringify(inv7.body));
+  await call("PATCH", `/api/tasks/${t7.body.id}`, { status: "todo" });
+  const im7b = await call("GET", `/api/tasks/${t7.body.id}/client-change-impact?to=${cX}`);
+  ok("p7: impact now counts billed time", im7b.body.billed >= 1, JSON.stringify(im7b.body));
+  const ch7b = await call("PATCH", `/api/tasks/${t7.body.id}`, { clientId: cX });
+  ok("p7: changing again warns that billed time stayed on the original invoice", ch7b.status === 200 && ch7b.body.warning?.code === "billed_time_not_moved" && ch7b.body.warning.count >= 1, JSON.stringify(ch7b.body));
+  ok("p7: the invoice keeps its client", (await call("GET", `/api/accounting/invoices/${inv7.body.created[0]}`)).body.clientId === cY);
+  void en7;
+}
+
 console.log(failures ? `\n${failures} FAILED` : "\nall passed");
 process.exit(failures ? 1 : 0);
