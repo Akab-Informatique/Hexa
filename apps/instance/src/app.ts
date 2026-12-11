@@ -139,6 +139,12 @@ export function buildApp(): Hono<Env> {
     const i = await ensureIcons();
     return i ? pngReply(i.i32.b64) : c.json({ error: "not_found" }, 404);
   });
+  for (const n of [16, 512] as const) {
+    app.get(`/api/branding/icon-${n}.png`, async (c) => {
+      const i = await ensureIcons();
+      return i ? pngReply(i[`i${n}` as const].b64) : c.json({ error: "not_found" }, 404);
+    });
+  }
   app.get("/api/branding/apple-touch-icon.png", async (c) => {
     const i = await ensureIcons();
     if (i) return pngReply(i.i180.b64);

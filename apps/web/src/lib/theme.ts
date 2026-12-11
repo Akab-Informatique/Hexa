@@ -37,10 +37,11 @@ export function setTabIcon(favicon?: string, logo?: string) {
   const v = versionOf(logo) || versionOf(favicon);
   const q = v ? `?v=${v}` : "";
   const icon = safeFavicon || (safeLogo ? `/api/branding/icon-32.png${q}` : "");
+  const gen = (n: number) => (safeLogo ? `/api/branding/icon-${n}.png${q}` : "");
   const apple = safeLogo ? `/api/branding/apple-touch-icon.png${q}` : safeFavicon;
   head.querySelectorAll("link[data-brand-icon]").forEach((l) => l.remove());
   head.querySelectorAll('link[rel~="icon"]:not([data-brand-icon]), link[rel="apple-touch-icon"]:not([data-brand-icon])').forEach((l) => ((l as HTMLLinkElement).disabled = Boolean(icon || apple)));
-  for (const [rel, href, sizes] of [["icon", icon, "32x32"], ["apple-touch-icon", apple, "180x180"]] as const) {
+  for (const [rel, href, sizes] of [["icon", gen(16), "16x16"], ["icon", icon, "32x32"], ["icon", gen(512), "512x512"], ["apple-touch-icon", apple, "180x180"]] as const) {
     if (!href) continue;
     const l = document.createElement("link");
     l.rel = rel; l.setAttribute("data-brand-icon", "1"); l.setAttribute("sizes", sizes); l.setAttribute("href", href);
