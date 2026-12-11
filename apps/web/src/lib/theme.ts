@@ -45,6 +45,11 @@ export function setTabIcon(favicon?: string, logo?: string) {
     if (!href) continue;
     const l = document.createElement("link");
     l.rel = rel; l.setAttribute("data-brand-icon", "1"); l.setAttribute("sizes", sizes); l.setAttribute("href", href);
+    // A generated icon that is missing on the server (no logo stored) must not leave the tab without icon: fall back to the page's default.
+    l.addEventListener("error", () => {
+      head.querySelectorAll("link[data-brand-icon]").forEach((x) => x.remove());
+      head.querySelectorAll('link[rel~="icon"], link[rel="apple-touch-icon"]').forEach((x) => ((x as HTMLLinkElement).disabled = false));
+    }, { once: true });
     head.appendChild(l);
   }
 }
