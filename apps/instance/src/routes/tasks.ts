@@ -206,6 +206,7 @@ taskRoutes.get("/:id", requirePermission(...VIEW), async (c) => {
     pool.query(
       `select e.id, e.work_date, e.minutes, case when $3 or e.user_id = $2 then e.description else '' end as description, u.name as user_name,
               e.user_id = $2 as mine, case when e.user_id = $2 or $4 then e.billable end as billable, e.client_id is not null as has_client,
+              exists (select 1 from billing_items bi where bi.source = 'time' and bi.source_id = e.id and (bi.invoice_id is not null or bi.status = 'invoiced')) as invoiced,
               ($4 or (e.user_id = $2 and e.status in ('draft','rejected')
                 and coalesce((select w.status from timesheet_weeks w where w.user_id = e.user_id and w.week_start = date_trunc('week', e.work_date)::date), 'draft') in ('draft','rejected')
                 and not exists (select 1 from billing_items b where b.source = 'time' and b.source_id = e.id and b.status <> 'pending'))) as editable

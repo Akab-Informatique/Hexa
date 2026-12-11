@@ -51,6 +51,8 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
   const [auto, setAuto] = useState(autoStartPref);
   const [log, setLog] = useState<Stopped | null>(null);
   const [editEntry, setEditEntry] = useState<TaskTimeEntry | null>(null);
+  const [pickEntry, setPickEntry] = useState<TaskTimeEntry | null>(null); // administrator: one entry picked, to edit or delete
+  const isTimeAdmin = can("mytools.timesheet.adminedit");
   const [addTime, setAddTime] = useState(false);
   const [closing, setClosing] = useState(false);
   const [short, setShort] = useState(false); // last stop was under 5 min: nothing recorded
@@ -278,10 +280,10 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
             <div className="mb-4 overflow-x-auto">
               <table className="w-full text-sm">
                 <tbody>{t.timeEntries.map((e) => (
-                  <tr key={e.id} className="border-b border-white/5 align-top"><td className="py-1.5 pr-3 whitespace-nowrap text-muted">{fmtDate(e.workDate, loc)}</td><td className="py-1.5 pr-3 whitespace-nowrap">{e.userName}</td>
+                  <tr key={e.id} className={`border-b border-white/5 align-top ${isTimeAdmin ? "cursor-pointer hover:bg-black/5" : ""}`} onClick={isTimeAdmin ? () => setPickEntry(e) : undefined}><td className="py-1.5 pr-3 whitespace-nowrap text-muted">{fmtDate(e.workDate, loc)}</td><td className="py-1.5 pr-3 whitespace-nowrap">{e.userName}</td>
                     <td className="py-1.5 pr-3 text-muted">{e.description || "—"}{e.billable != null && <> <Chip tone={e.billable ? "ok" : "off"}>{e.billable ? l("Facturable", "Billable") : l("Non facturable", "Not billable")}</Chip></>}</td>
-                    <td className="py-1.5 whitespace-nowrap text-right">{minLabel(e.minutes)}</td>
-                    <td className="py-1.5 pl-2 whitespace-nowrap text-right">{e.editable && <span className="inline-flex gap-1">
+                    <td className="py-1.5 whitespace-nowrap text-right">{minLabel(e.minutes)}{e.invoiced && <> <Chip tone="off">{l("Facturé", "Invoiced")}</Chip></>}</td>
+                    <td className="py-1.5 pl-2 whitespace-nowrap text-right" onClick={(ev) => ev.stopPropagation()}>{e.editable && <span className="inline-flex gap-1">
                       <button type="button" className="text-muted hover:text-[var(--fg)]" onClick={() => setEditEntry(e)} aria-label={l("Modifier le temps", "Edit time")} title={l("Modifier", "Edit")}><Pencil size={13} /></button>
                       <button type="button" className="text-muted hover:text-danger" onClick={() => { if (window.confirm(l("Supprimer cette entrée de temps ?", "Delete this time entry?"))) void act(() => api(`/api/time/entries/${e.id}`, { method: "DELETE" })); }} aria-label={l("Supprimer le temps", "Delete time")} title={l("Supprimer", "Delete")}><Trash2 size={13} /></button>
                     </span>}</td></tr>
@@ -305,6 +307,7 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
           {impact.billed > 0 && <p role="alert" className="mb-3 text-sm text-warn">{l(`Attention : ${impact.billed} entrée(s) déjà sur une facture (brouillon ou envoyée) ne seront pas déplacées et resteront sur l'ancien client.`, `Warning: ${impact.billed} entr${impact.billed === 1 ? "y" : "ies"} already on an invoice (draft or sent) will not be moved and stay with the previous client.`)}</p>}
           <div className="flex justify-end gap-2"><button className="btn" onClick={() => setImpact(null)}>{l("Annuler", "Cancel")}</button><button className="btn btn-primary" onClick={() => { clientOk.current = true; setImpact(null); void save(); }}>{l("Confirmer le changement", "Confirm the change")}</button></div>
         </Modal>)}
+      {pickEntry && <AdminEntryDialog entry={pickEntry} onClose={() => setPickEntry(null)} onEdit={() => { setEditEntry(pickEntry); setPickEntry(null); }} onDeleted={async () => { setPickEntry(null); await refresh(); }} />}
       {editEntry && <EditTimeDialog entry={editEntry} onClose={() => { setEditEntry(null); void detail.refetch(); }} />}
       {closing && (
         <Modal title={l("Du temps n'est pas saisi", "Some time is not logged")} onClose={() => setClosing(false)}>
@@ -353,5 +356,40 @@ function Files({ taskId, editable }: { taskId: string; editable: boolean }) {
       {error && <p role="alert" className="mt-1 text-sm text-danger">{error}</p>}
       {view && <FilePreview name={view.name} url={`/api/pipeline/files/${view.id}`} onClose={() => setView(null)} />}
     </div>
+  );
+}
+
+/** Administrator: one time entry of anyone, with Modifier / Supprimer. A deletion is confirmed first and audited; an invoiced entry is refused with the reason and the way out (credit note). */
+function AdminEntryDialog({ entry, onClose, onEdit, onDeleted }: { entry: TaskTimeEntry; onClose: () => void; onEdit: () => void; onDeleted: () => Promise<void> }) {
+  const l = useL();
+  const loc = useLocale();
+  const [confirming, setConfirming] = useState(false);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const del = async () => {
+    setBusy(true); setError("");
+    try { await api(`/api/time/entries/${entry.id}`, { method: "DELETE" }); await onDeleted(); }
+    catch (e) { setError(errMsg(e)); setConfirming(false); } finally { setBusy(false); }
+  };
+  return (
+    <Modal title={l("Entrée de temps", "Time entry")} onClose={onClose}>
+      <dl className="mb-4 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+        <dt className="text-muted">{l("Employé", "Employee")}</dt><dd>{entry.userName}</dd>
+        <dt className="text-muted">{l("Date", "Date")}</dt><dd>{fmtDate(entry.workDate, loc)}</dd>
+        <dt className="text-muted">{l("Durée", "Duration")}</dt><dd className="font-semibold">{minLabel(entry.minutes)}</dd>
+        <dt className="text-muted">{l("Description", "Description")}</dt><dd>{entry.description || "—"}</dd>
+      </dl>
+      {entry.invoiced ? (
+        <p role="alert" className="mb-4 rounded-lg border border-warn/40 p-3 text-sm text-warn">{l("Ce temps est déjà facturé : il figure sur une facture et ne peut être ni modifié ni supprimé, sinon la facture ne correspondrait plus au temps saisi. Pour corriger le montant, créez une note de crédit sur cette facture (Comptabilité, Factures).", "This time is already invoiced: it is on an invoice and can be neither changed nor deleted, otherwise the invoice would no longer match the time logged. To correct the amount, create a credit note on that invoice (Accounting, Invoices).")}</p>
+      ) : confirming ? (
+        <p role="alert" className="mb-4 rounded-lg border border-danger/40 p-3 text-sm">{l(`Supprimer ${minLabel(entry.minutes)} saisies par ${entry.userName} le ${fmtDate(entry.workDate, loc)} ? Le temps est retiré de sa feuille de temps et des éléments à facturer. L'action est inscrite au journal d'audit (qui, quoi, quand, durée supprimée).`, `Delete ${minLabel(entry.minutes)} logged by ${entry.userName} on ${fmtDate(entry.workDate, loc)}? The time is removed from their timesheet and from the items to bill. The action is recorded in the audit log (who, what, when, deleted duration).`)}</p>
+      ) : null}
+      {error && <p role="alert" className="mb-3 text-sm text-danger">{error}</p>}
+      <div className="flex flex-wrap justify-end gap-2">
+        <button className="btn" onClick={onClose}>{l("Fermer", "Close")}</button>
+        {!entry.invoiced && !confirming && <><button className="btn" onClick={onEdit}><Pencil size={14} />{l("Modifier", "Edit")}</button><button className="btn btn-danger" onClick={() => setConfirming(true)}><Trash2 size={14} />{l("Supprimer", "Delete")}</button></>}
+        {!entry.invoiced && confirming && <><button className="btn" onClick={() => setConfirming(false)}>{l("Annuler", "Cancel")}</button><button className="btn btn-danger" disabled={busy} onClick={() => void del()}><Trash2 size={14} />{l("Confirmer la suppression", "Confirm deletion")}</button></>}
+      </div>
+    </Modal>
   );
 }

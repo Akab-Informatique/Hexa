@@ -49,3 +49,27 @@ export async function resyncItemKeepingStatus(db: Q, entryId: string): Promise<{
     [item.id, next.quantity, e.description, e.task_title, e.work_date]);
   return { action: "updated", status: item.status };
 }
+
+export type AuditFn = (action: string, opts: { userId?: string | null; target?: string; detail?: unknown }) => Promise<unknown>;
+
+const dayText = (d: unknown) => (d instanceof Date ? d.toISOString().slice(0, 10) : String(d).slice(0, 10)); // dates are text in production (db.ts type parser); a Date (UTC midnight) only comes from other drivers
+
+/** What the audit trail keeps when an administrator deletes someone's time: who (actor, owner), what (date, task, description) and the deleted duration. */
+export function adminDeleteAuditDetail(cur: { user_id: string; work_date: unknown; minutes: number; task_id?: string | null; client_id?: string | null; description?: string | null; billable?: boolean }, snapshot: unknown) {
+  return { ownerId: cur.user_id, deletedMinutes: cur.minutes, workDate: dayText(cur.work_date), taskId: cur.task_id ?? null, clientId: cur.client_id ?? null, description: cur.description ?? "", billable: cur.billable ?? null, before: snapshot, after: null };
+}
+
+/**
+ * An administrator deletes an entry (any employee's, any week status). Refused when its billing item is on an invoice (draft or sent):
+ * the caller turns the returned code into a French message that proposes a credit note. Otherwise the pending / approved / excluded item goes with it,
+ * `removeEntry` does the rest (history, ledger) and the deletion is audited with the deleted duration.
+ */
+export async function adminDeleteEntry(db: Q, cur: { id: string; user_id: string; work_date: unknown; minutes: number; task_id?: string | null; client_id?: string | null; description?: string | null; billable?: boolean },
+  actorId: string, snapshot: unknown, removeEntry: () => Promise<unknown>, audit: AuditFn): Promise<{ ok: true } | { ok: false; code: "entry_on_sent_invoice" | "entry_on_draft_invoice" }> {
+  const lk = adminEntryLock(await entryItem(db, cur.id));
+  if (lk) return { ok: false, code: lk };
+  await db.query("delete from billing_items where source = 'time' and source_id = $1 and status in ('pending','approved','excluded') and invoice_id is null", [cur.id]);
+  await removeEntry();
+  await audit("timesheet.admin_delete", { userId: actorId, target: cur.id, detail: adminDeleteAuditDetail(cur, snapshot) });
+  return { ok: true };
+}

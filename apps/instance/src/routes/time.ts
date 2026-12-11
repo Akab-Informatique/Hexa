@@ -7,7 +7,7 @@ import { pool, getSetting, setSetting } from "../db.ts";
 import { audit } from "../auth/access.ts";
 import { requirePermission, type Env } from "../auth/session.ts";
 import { autoApproveClients, billTimeEntries, entryBillingLock, resyncEntryBilling } from "../lib/timeBilling.ts";
-import { adminEntryLock, entryItem, resyncItemKeepingStatus } from "../lib/adminTimeEdit.ts";
+import { adminDeleteEntry, adminEntryLock, entryItem, resyncItemKeepingStatus } from "../lib/adminTimeEdit.ts";
 import { DAY_CAP_MINUTES, DEFAULT_PAY, fitsDayCap, hoursOf, isRealDate, normalizePayConfig, payPeriodOf, toCsv } from "../lib/timesheetPayroll.ts";
 import { quebecToday } from "../lib/quebecDate.ts";
 import { auth, body, camelRows, can, failBody, isUuid } from "./util.ts";
@@ -376,9 +376,8 @@ async function adminMode(c: Ctx, cur: any): Promise<boolean> {
 /** An administrator deletes an entry: its item (pending, approved or excluded; never one on an invoice, checked by the caller) goes with it. Audited. */
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 async function adminRemove(cur: any, me: string) {
-  await pool.query("delete from billing_items where source = 'time' and source_id = $1 and status in ('pending','approved','excluded') and invoice_id is null", [cur.id]);
-  await removeEntry(cur, me);
-  await audit("timesheet.admin_delete", { userId: me, target: cur.id, detail: { before: snap(cur), after: null, ownerId: cur.user_id } });
+  const r = await adminDeleteEntry(pool, cur, me, snap(cur), () => removeEntry(cur, me), audit);
+  if (!r.ok) throw new Fail(409, r.code);
 }
 
 /** Removes a checked entry: its pending billing item goes with it, a task segment pointing at it is marked handled, and it is audited. */

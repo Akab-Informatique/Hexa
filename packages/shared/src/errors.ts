@@ -318,8 +318,8 @@ const T: Record<string, Pair> = {
   client_time_filter_invalid: ["Filtre invalide : choisissez Tous, Standard ou Impôt.", "Invalid filter: choose All, Standard or Tax."],
 
   // lot D
-  entry_on_sent_invoice: ["Ce temps est sur une facture déjà émise : il ne peut pas être modifié.", "This time is on an invoice that was already issued: it cannot be changed."],
-  entry_on_draft_invoice: ["Ce temps est sur une facture brouillon : retirez-le de la facture brouillon d'abord.", "This time is on a draft invoice: remove it from the draft invoice first."],
+  entry_on_sent_invoice: ["Ce temps est déjà facturé : il figure sur une facture émise et ne peut pas être modifié ni supprimé, sinon la facture ne correspondrait plus au temps saisi. Pour corriger le montant, créez une note de crédit sur cette facture.", "This time is already invoiced: it is on an issued invoice and cannot be changed or deleted, otherwise the invoice would no longer match the time logged. To correct the amount, create a credit note on that invoice."],
+  entry_on_draft_invoice: ["Ce temps est sur une facture brouillon : retirez-le de la facture (ou supprimez le brouillon dans « À facturer ») avant de le modifier ou de le supprimer.", "This time is on a draft invoice: remove it from the invoice (or delete the draft in \"To invoice\") before changing or deleting it."],
   task_rate_forbidden: ["Vous n'avez pas le droit de modifier le taux horaire de la tâche.", "You are not allowed to change the task hourly rate."],
 };
 

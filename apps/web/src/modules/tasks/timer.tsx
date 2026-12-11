@@ -17,7 +17,7 @@ export const SHORT_NOTICE: [string, string] = ["Moins de 5 min : non enregistré
 export interface Stopped { segmentId: string; entryId?: string; taskId?: string; minutes: number; title: string; clientId: string | null; clientName: string | null }
 export interface Pending { id: string; taskId: string; startedAt: string; minutes: number; title: string; clientId: string | null; clientName: string | null }
 /** A time entry as listed in a task: billable is null for other people's entries; editable = the owner can still change or delete it. */
-export interface TaskTimeEntry { id: string; workDate: string; minutes: number; description: string; userName: string; mine: boolean; billable: boolean | null; hasClient: boolean; editable: boolean }
+export interface TaskTimeEntry { id: string; workDate: string; minutes: number; description: string; userName: string; mine: boolean; billable: boolean | null; hasClient: boolean; editable: boolean; invoiced?: boolean }
 
 const TIME_ERRORS: Record<string, [string, string]> = {
   timesheet_locked: ["Cette entrée n'est plus modifiable (semaine envoyée ou approuvée). Le temps reste dans votre feuille de temps.", "This entry can no longer be edited (week sent or approved). The time stays in your timesheet."],
