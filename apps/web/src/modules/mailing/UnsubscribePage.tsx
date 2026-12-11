@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useBranding } from "../../lib/theme";
 
-type State = { kind: "loading" } | { kind: "invalid" } | { kind: "ready"; firm: string; already: boolean } | { kind: "done"; firm: string } | { kind: "error" };
+type State = { kind: "loading" } | { kind: "invalid" } | { kind: "ready"; firm: string; already: boolean; shared: number } | { kind: "done"; firm: string; scope: "client" | "address" } | { kind: "error" };
 
 /** Public page opened from the unsubscribe link of a mass email (no sign-in). Always in French: the footer of the email is. */
 export default function UnsubscribePage({ token }: { token: string }) {
@@ -10,16 +10,16 @@ export default function UnsubscribePage({ token }: { token: string }) {
   useEffect(() => {
     fetch(`/api/public/unsubscribe/${encodeURIComponent(token)}`).then(async (r) => {
       if (!r.ok) return setS({ kind: "invalid" });
-      const j = (await r.json()) as { firm: string; already: boolean };
-      setS({ kind: "ready", firm: j.firm, already: j.already });
+      const j = (await r.json()) as { firm: string; already: boolean; sharedCount?: number };
+      setS({ kind: "ready", firm: j.firm, already: j.already, shared: j.sharedCount ?? 0 });
     }).catch(() => setS({ kind: "error" }));
   }, [token]);
-  const confirm = async () => {
+  const confirm = async (scope: "client" | "address") => {
     try {
-      const r = await fetch(`/api/public/unsubscribe/${encodeURIComponent(token)}`, { method: "POST" });
+      const r = await fetch(`/api/public/unsubscribe/${encodeURIComponent(token)}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ scope }) });
       if (!r.ok) return setS({ kind: "invalid" });
       const j = (await r.json()) as { firm: string };
-      setS({ kind: "done", firm: j.firm });
+      setS({ kind: "done", firm: j.firm, scope });
     } catch { setS({ kind: "error" }); }
   };
   return (
@@ -34,9 +34,13 @@ export default function UnsubscribePage({ token }: { token: string }) {
           ? <p>Vous êtes déjà désabonné des courriels d'information de {s.firm}. Vous continuerez de recevoir vos factures.</p>
           : <>
               <p className="mb-5">Voulez-vous ne plus recevoir les courriels d'information de {s.firm} ? Vous continuerez de recevoir vos factures.</p>
-              <button className="btn btn-primary" onClick={() => void confirm()}>Me désabonner</button>
+              {s.shared > 0 && <p className="mb-4 text-sm text-muted">Cette adresse courriel est aussi utilisée pour {s.shared === 1 ? "un autre dossier client" : `${s.shared} autres dossiers clients`} de {s.firm}. Vous pouvez vous désabonner seulement pour ce dossier, ou pour tous les dossiers qui utilisent cette adresse.</p>}
+              <div className="flex flex-col gap-2">
+                <button className="btn btn-primary" onClick={() => void confirm("client")}>{s.shared > 0 ? "Me désabonner (ce dossier seulement)" : "Me désabonner"}</button>
+                {s.shared > 0 && <button className="btn" onClick={() => void confirm("address")}>Me désabonner (tous les dossiers de cette adresse)</button>}
+              </div>
             </>)}
-        {s.kind === "done" && <p role="status">Vous êtes désabonné. Vous ne recevrez plus les courriels d'information de {s.firm}. Vous continuerez de recevoir vos factures.</p>}
+        {s.kind === "done" && <p role="status">Vous êtes désabonné{s.scope === "address" ? " pour tous les dossiers qui utilisent cette adresse" : ""}. Vous ne recevrez plus les courriels d'information de {s.firm}{s.scope === "client" ? " pour ce dossier" : ""}. Vous continuerez de recevoir vos factures.</p>}
       </main>
     </div>
   );

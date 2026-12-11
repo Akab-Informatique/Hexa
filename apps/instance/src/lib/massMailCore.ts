@@ -52,15 +52,12 @@ export function inScope(c: Candidate, f: MassFilters): boolean {
 export function selectRecipients(cands: Candidate[], filters: MassFilters): Selection {
   const sel: Selection = { recipients: [], excluded: [] };
   const seen = new Set<string>();
-  // An address that unsubscribed through one client stays out for every client that shares it (LCAP: consent belongs to the address).
-  const blocked = new Set(cands.filter((c) => c.optedOut).map((c) => pickEmail(c)?.toLowerCase()).filter((e): e is string => Boolean(e)));
   for (const c of [...cands].sort((a, b) => a.name.localeCompare(b.name, "fr"))) {
     if (!inScope(c, filters)) continue;
     if (c.optedOut) { sel.excluded.push({ clientId: c.id, name: c.name, reason: "opted_out" }); continue; }
     const email = pickEmail(c);
     if (!email) { sel.excluded.push({ clientId: c.id, name: c.name, reason: "no_valid_email" }); continue; }
     const k = email.toLowerCase();
-    if (blocked.has(k)) { sel.excluded.push({ clientId: c.id, name: c.name, reason: "opted_out" }); continue; }
     if (seen.has(k)) { sel.excluded.push({ clientId: c.id, name: c.name, reason: "duplicate_address" }); continue; }
     seen.add(k);
     sel.recipients.push({ clientId: c.id, name: c.name, email });
@@ -108,11 +105,29 @@ export function lcapFooter(d: FooterData): { html: string; text: string } {
   return { html, text };
 }
 
-/** One recipient's message: the administrator's text plus the footer. The body is plain text (line breaks kept), never HTML. */
+// The message is written in a tiny markup, never HTML: **gras**, [texte](https://lien), a blank line starts a paragraph,
+// a single line break stays a line break. Everything is escaped first, so raw HTML typed by the author can never reach the email.
+const LINK = /\[([^\]\n]{1,200})\]\((https?:\/\/[^\s()<>"]{1,500}|mailto:[^\s()<>"]{1,200})\)/g;
+const BOLD = /\*\*([^*\n]+?)\*\*/g;
+
+/** Safe HTML paragraphs from the author's text (escape, then bold and http/https/mailto links only). */
+export function renderBodyHtml(body: string): string {
+  const para = (p: string) => esc(p.trim())
+    .replace(LINK, (_m, t: string, u: string) => `<a href="${u}" style="color:#2563eb">${t}</a>`)
+    .replace(BOLD, "<strong>$1</strong>")
+    .replace(/\r?\n/g, "<br>");
+  return body.replace(/\r\n/g, "\n").split(/\n{2,}/).filter((p) => p.trim()).map((p) => `<p style="margin:0 0 14px">${para(p)}</p>`).join("");
+}
+/** The same message as plain text (the text part of the email). */
+export function renderBodyText(body: string): string {
+  return body.replace(/\r\n/g, "\n").replace(LINK, "$1 ($2)").replace(BOLD, "$1").trim();
+}
+
+/** One recipient's message: the administrator's text plus the footer. */
 export function buildMassMail(m: { subject: string; body: string }, footer: FooterData): { subject: string; html: string; text: string } {
   const f = lcapFooter(footer);
-  const html = `<div style="font-family:Segoe UI,Arial,sans-serif;font-size:15px;color:#1a1a1f;max-width:600px"><p style="margin:0">${esc(m.body).replace(/\r?\n/g, "<br>")}</p>${f.html}</div>`;
-  return { subject: m.subject, html, text: `${m.body}\n\n${f.text}` };
+  const html = `<div style="font-family:Segoe UI,Arial,sans-serif;font-size:15px;color:#1a1a1f;max-width:600px">${renderBodyHtml(m.body)}${f.html}</div>`;
+  return { subject: m.subject, html, text: `${renderBodyText(m.body)}\n\n${f.text}` };
 }
 
 /** Headers that let mail apps offer one-click unsubscribe (RFC 2369 / 8058). */

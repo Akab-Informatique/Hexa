@@ -6,7 +6,7 @@ import { sendMail, mailReady } from "./mail.ts";
 import { senderOptions } from "./mailSender.ts";
 import { ServiceError } from "./services.ts";
 import { settings as accountingSettings } from "../routes/accounting.ts";
-import { batches, buildMassMail, normalizeFilters, selectRecipients, signUnsubscribe, unsubscribeHeaders, type Candidate, type MassFilters, type Selection } from "./massMailCore.ts";
+import { batches, buildMassMail, pickEmail, normalizeFilters, selectRecipients, signUnsubscribe, unsubscribeHeaders, type Candidate, type MassFilters, type Selection } from "./massMailCore.ts";
 
 // Mass email to clients: recipient selection from the database, and the background sender (batches of 50, a pause between
 // batches, one individual message per recipient, one status per address).
@@ -26,6 +26,14 @@ export async function loadCandidates(filters: MassFilters): Promise<Candidate[]>
     id: x.id, name: x.name, status: x.status, clientType: x.client_type, classKey: x.class_key, optedOut: x.opted_out,
     primaryEmail: x.primary_email, billingEmail: x.billing_email, email: x.email, taskTypes: wantTasks ? (x.task_types as string[]) : undefined,
   }));
+}
+
+/** Clients (other than this one) that are written to at the same address. Only a count leaves this module: the public page never shows names. */
+export async function sharingAddress(clientId: string): Promise<{ me: Candidate | null; others: Candidate[] }> {
+  const all = await loadCandidates({});
+  const me = all.find((c) => c.id.toLowerCase() === clientId.toLowerCase()) ?? null;
+  const addr = me ? pickEmail(me)?.toLowerCase() : null;
+  return { me, others: addr ? all.filter((c) => c.id !== me!.id && pickEmail(c)?.toLowerCase() === addr) : [] };
 }
 
 export async function selectFor(filters: MassFilters): Promise<Selection> {

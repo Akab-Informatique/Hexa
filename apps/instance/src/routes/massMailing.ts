@@ -5,8 +5,8 @@ import { pool } from "../db.ts";
 import { audit } from "../auth/access.ts";
 import { clientIp, requirePermission, type Env } from "../auth/session.ts";
 import { mailReady } from "../lib/mail.ts";
-import { ATTACHMENT_MAX, normalizeFilters, readUnsubscribe, sniffAttachment } from "../lib/massMailCore.ts";
-import { firmIdentity, massMailTick, selectFor } from "../lib/massMail.ts";
+import { ATTACHMENT_MAX, buildMassMail, normalizeFilters, readUnsubscribe, sniffAttachment } from "../lib/massMailCore.ts";
+import { firmIdentity, massMailTick, selectFor, sharingAddress } from "../lib/massMail.ts";
 import { auth, can, fail, invalid, isUuid } from "./util.ts";
 
 // Mass email to active clients (Administration > Courriel aux clients). Admin-only: `mailing.mass.send`.
@@ -41,6 +41,15 @@ massMailingRoutes.post("/preview", SEND, async (c) => {
     recipients: sel.recipients.map((r) => ({ client: { id: r.clientId, name: r.name }, email: r.email })),
     excluded: sel.excluded.map((x) => ({ client: { id: x.clientId, name: x.name }, reason: x.reason })),
   });
+});
+
+// What one recipient will see: the author's text rendered the same way as the real send, with the footer (sample unsubscribe link).
+massMailingRoutes.post("/preview-message", SEND, async (c) => {
+  const p = z.object({ subject: z.string().max(200).default(""), body: z.string().max(20000) }).safeParse(await c.req.json().catch(() => ({})));
+  if (!p.success) return invalid(c, p.error);
+  const { firmName, firmAddress } = await firmIdentity();
+  const m = buildMassMail({ subject: p.data.subject, body: p.data.body }, { firmName, firmAddress: firmAddress || "(adresse postale du cabinet à ajouter)", unsubscribeUrl: `${config.publicUrl}/desabonnement/exemple` });
+  return c.json({ html: m.html, firmAddressMissing: !firmAddress });
 });
 
 massMailingRoutes.post("/", SEND, async (c) => {
@@ -143,15 +152,19 @@ async function resolve(token: string) {
 publicUnsubscribeRoutes.get("/unsubscribe/:token", async (c) => {
   const r = await resolve(c.req.param("token"));
   if (!r) return fail(c, 404, "unsubscribe_invalid");
-  return c.json({ firm: (await firmIdentity()).firmName, already: r.already }, 200, { "cache-control": "no-store" });
+  const { others } = await sharingAddress(r.id);
+  return c.json({ firm: (await firmIdentity()).firmName, already: r.already, sharedCount: others.length }, 200, { "cache-control": "no-store" });
 });
 
+// scope "client" (default): only this client. scope "address": every client written to at the same address too (the person owns the address).
 publicUnsubscribeRoutes.post("/unsubscribe/:token", async (c) => {
   const r = await resolve(c.req.param("token"));
   if (!r) return fail(c, 404, "unsubscribe_invalid");
-  if (!r.already) {
-    await pool.query("update clients set mass_mail_opt_out_at = now(), mass_mail_opt_out_source = 'link' where id = $1 and mass_mail_opt_out_at is null", [r.id]);
-    await audit("mass_mailing.unsubscribe", { target: r.id, ip: clientIp(c), detail: { source: "link" } });
-  }
-  return c.json({ ok: true, firm: (await firmIdentity()).firmName }, 200, { "cache-control": "no-store" });
+  const body = z.object({ scope: z.enum(["client", "address"]).default("client") }).safeParse(await c.req.json().catch(() => ({})));
+  const scope = body.success ? body.data.scope : "client";
+  const ids = [r.id];
+  if (scope === "address") ids.push(...(await sharingAddress(r.id)).others.map((o) => o.id));
+  const upd = await pool.query("update clients set mass_mail_opt_out_at = now(), mass_mail_opt_out_source = 'link' where id = any($1::uuid[]) and mass_mail_opt_out_at is null returning id", [ids]);
+  if (upd.rowCount) await audit("mass_mailing.unsubscribe", { target: r.id, ip: clientIp(c), detail: { source: "link", scope, clients: upd.rows.map((x) => x.id as string) } });
+  return c.json({ ok: true, scope, firm: (await firmIdentity()).firmName }, 200, { "cache-control": "no-store" });
 });

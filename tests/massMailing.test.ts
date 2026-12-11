@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vitest";
 import sharp from "sharp";
 import {
-  batches, buildMassMail, lcapFooter, normalizeFilters, pickEmail, readUnsubscribe, selectRecipients, signUnsubscribe, sniffAttachment, unsubscribeHeaders,
+  batches, buildMassMail, lcapFooter, renderBodyHtml, renderBodyText, normalizeFilters, pickEmail, readUnsubscribe, selectRecipients, signUnsubscribe, sniffAttachment, unsubscribeHeaders,
   type Candidate,
 } from "../apps/instance/src/lib/massMailCore.ts";
 import { logoVersion, renderIcons } from "../apps/instance/src/lib/brandingIcons.ts";
@@ -94,6 +94,26 @@ describe("message", () => {
   });
 });
 
+describe("message markup", () => {
+  test("bold, links and paragraphs; raw HTML is escaped", () => {
+    const h = renderBodyHtml("Bonjour **Marie**\nsuite\n\nVoir [notre site](https://ex.ca/a?x=1&y=2) <b>x</b>");
+    expect(h).toContain("<strong>Marie</strong>");
+    expect(h.match(/<p /g)).toHaveLength(2);
+    expect(h).toContain("<br>");
+    expect(h).toContain('<a href="https://ex.ca/a?x=1&amp;y=2"');
+    expect(h).toContain("&lt;b&gt;");
+    expect(h).not.toContain("<b>");
+  });
+  test("javascript: and other schemes never become links; quotes cannot break out of href", () => {
+    expect(renderBodyHtml("[x](javascript:alert(1))")).not.toContain("<a ");
+    expect(renderBodyHtml("[x](data:text/html,hi)")).not.toContain("<a ");
+    expect(renderBodyHtml('[x](https://a.ca/"onmouseover="y)')).not.toMatch(/<a [^>]*" onmouseover/);
+    expect(renderBodyHtml('[x](https://a.ca/"onmouseover="y)')).toContain("&quot;");
+    expect(renderBodyHtml("[x](https://a.ca/p)")).toContain('href="https://a.ca/p"');
+  });
+  test("plain text version", () => { expect(renderBodyText("**Gras** et [lien](https://a.ca)")).toBe("Gras et lien (https://a.ca)"); });
+});
+
 describe("batching", () => {
   test("slices of 50, the last one shorter", () => {
     const b = batches(Array.from({ length: 120 }, (_, i) => i));
@@ -153,15 +173,21 @@ describe("access and errors", () => {
   });
 });
 
-describe("opted-out address shared by two clients", () => {
-  test("the address stays out for the other client too", () => {
+describe("address shared by two clients", () => {
+  test("unsubscribing one client only (per-client choice) leaves the other client in", () => {
     const s = selectRecipients([
       cand({ id: "a", name: "A", email: "same@example.com", optedOut: true }),
       cand({ id: "e", name: "E", email: "same@example.com" }),
-      cand({ id: "b", name: "B", email: "b@example.com" }),
+    ], {});
+    expect(s.recipients.map((r) => r.clientId)).toEqual(["e"]);
+    expect(s.excluded.map((x) => x.clientId)).toEqual(["a"]);
+  });
+  test("unsubscribing the address (both rows opted out) excludes both", () => {
+    const s = selectRecipients([
+      cand({ id: "a", email: "same@example.com", optedOut: true }), cand({ id: "e", email: "same@example.com", optedOut: true }), cand({ id: "b", email: "b@example.com" }),
     ], {});
     expect(s.recipients.map((r) => r.clientId)).toEqual(["b"]);
-    expect(s.excluded.filter((x) => x.reason === "opted_out").map((x) => x.clientId).sort()).toEqual(["a", "e"]);
+    expect(s.excluded.map((x) => x.reason)).toEqual(["opted_out", "opted_out"]);
   });
   test("an unsubscribe link still works while the firm is suspended", () => {
     expect(isGatedPath("/api/public/unsubscribe/abc.def")).toBe(false);

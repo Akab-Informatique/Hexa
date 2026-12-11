@@ -1,6 +1,6 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Eye, Paperclip, Send, X } from "lucide-react";
+import { Bold, Eye, Link2, Paperclip, Send, X } from "lucide-react";
 import { api } from "../../lib/api";
 import { useL, useLocale } from "../../lib/l";
 import { Chip, Empty, errMsg } from "../../components/kit";
@@ -31,6 +31,21 @@ export default function MassMailingPage() {
   const [notice, setNotice] = useState("");
   const [open, setOpen] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const bodyRef = useRef<HTMLTextAreaElement>(null);
+  const [msgHtml, setMsgHtml] = useState<{ html: string; firmAddressMissing: boolean } | null>(null);
+  // Live preview of the message exactly as the server renders it (bold, links, paragraphs, footer).
+  useEffect(() => {
+    if (!body.trim()) { setMsgHtml(null); return; }
+    const t = setTimeout(() => { api<{ html: string; firmAddressMissing: boolean }>("/api/mass-mailings/preview-message", { body: { subject, body } }).then(setMsgHtml).catch(() => setMsgHtml(null)); }, 400);
+    return () => clearTimeout(t);
+  }, [body, subject]);
+  const wrap = (before: string, after: string, fallback: string) => {
+    const el = bodyRef.current; if (!el) return;
+    const a = el.selectionStart, b = el.selectionEnd, sel = body.slice(a, b) || fallback;
+    setBody(body.slice(0, a) + before + sel + after + body.slice(b));
+    requestAnimationFrame(() => { el.focus(); el.setSelectionRange(a + before.length, a + before.length + sel.length); });
+  };
+  const addLink = () => { const u = window.prompt(l("Adresse du lien (https://...)", "Link address (https://...)"), "https://"); if (u && /^(https?:\/\/|mailto:)\S+$/.test(u.trim())) wrap("[", `](${u.trim()})`, l("texte du lien", "link text")); };
   const classes = useQuery({ queryKey: ["client-classes"], queryFn: () => api<ClientClass[]>("/api/clients/classes") });
   const history = useQuery({ queryKey: ["mass-mailings"], queryFn: () => api<Row[]>("/api/mass-mailings"), refetchInterval: (q) => (q.state.data?.some((m) => m.status === "queued" || m.status === "sending") ? 4000 : false) });
 
@@ -56,10 +71,26 @@ export default function MassMailingPage() {
 
   return (
     <>
-      <PageHeader title={l("Courriel aux clients", "Email to clients")} subtitle={l("Un courriel individuel à chaque client actif, avec lien de désabonnement", "One individual email to each active client, with an unsubscribe link")} />
+      <PageHeader title={l("Envoyer un courriel à tous mes clients", "Email all my clients")} subtitle={l("Un courriel individuel à chaque client actif, avec pied de page légal (LCAP) et lien de désabonnement", "One individual email to each active client, with an unsubscribe link")} />
       <div className="glass mb-4 p-5">
         <Field label={l("Sujet", "Subject")}><input className="input" maxLength={200} value={subject} onChange={(e) => setSubject(e.target.value)} /></Field>
-        <Field label={l("Message", "Message")}><textarea className="input" rows={9} maxLength={20000} value={body} onChange={(e) => setBody(e.target.value)} /></Field>
+        <Field label={l("Message", "Message")}>
+          <div>
+            <div className="mb-1 flex flex-wrap items-center gap-2">
+              <button className="btn" type="button" onClick={() => wrap("**", "**", l("texte en gras", "bold text"))}><Bold size={15} />{l("Gras", "Bold")}</button>
+              <button className="btn" type="button" onClick={addLink}><Link2 size={15} />{l("Lien", "Link")}</button>
+              <span className="text-xs text-muted">{l("Une ligne vide commence un nouveau paragraphe.", "A blank line starts a new paragraph.")}</span>
+            </div>
+            <textarea ref={bodyRef} className="input" rows={9} maxLength={20000} value={body} onChange={(e) => setBody(e.target.value)} />
+          </div>
+        </Field>
+        {msgHtml && (
+          <div className="mb-4">
+            <div className="label mb-1">{l("Aperçu du courriel (pied de page légal inclus)", "Email preview (legal footer included)")}</div>
+            <iframe title={l("Aperçu du courriel", "Email preview")} sandbox="" srcDoc={`<body style="margin:12px;background:#fff">${msgHtml.html}</body>`} className="w-full rounded-lg" style={{ height: 320, background: "#fff", border: "1px solid rgb(255 255 255 / 0.1)" }} />
+            {msgHtml.firmAddressMissing && <p role="alert" className="mt-1 text-xs text-danger">{l("L'adresse postale du cabinet manque : ajoutez-la (Comptabilité > Paramètres de facturation) avant d'envoyer.", "The firm's mailing address is missing: add it (Accounting > Billing settings) before sending.")}</p>}
+          </div>
+        )}
         <div className="mb-4 flex flex-wrap items-center gap-2">
           <input ref={fileRef} type="file" className="hidden" accept=".pdf,.png,.jpg,.jpeg,.docx,.xlsx" onChange={(e) => { void pick(e.target.files?.[0]); e.target.value = ""; }} />
           <button className="btn" type="button" onClick={() => fileRef.current?.click()}><Paperclip size={15} />{l("Joindre un fichier", "Attach a file")}</button>

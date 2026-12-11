@@ -23,7 +23,7 @@ export const en: Dict = {
     command_pipeline: "Operations",
     tasks_all: "Tasks",
     management: "Management", docs_sharepoint: "Documentation", services_catalogue: "Services", accounting_contracts: "Contracts", clients_all: "Clients", tracking: "Tax follow-up",
-    accounting: "Internal accounting", accounting_invoices: "Invoices", accounting_approvals: "Work to bill", accounting_clientbills: "Bills received from clients", accounting_weeklybilled: "Weekly billing", accounting_vendors: "Vendors and payments",
+    accounting: "Internal accounting", accounting_invoices: "Invoices", accounting_approvals: "Work to bill", accounting_clientbills: "Bills received from clients", accounting_weeklybilled: "Weekly billing", accounting_clienttime: "Time per client", accounting_vendors: "Vendors and payments",
     hr_staff: "Human resources",
   },
   dashboard: {
@@ -33,7 +33,7 @@ export const en: Dict = {
     title: "Administration", back: "Back to the app",
     groupAccess: "Users and access", users: "Users", groups: "Groups and access",
     groupIntegrations: "Integrations", o365: "Microsoft 365", mailjet: "Mailjet", quickbooks: "QuickBooks", sharepoint: "SharePoint",
-    groupTenant: "Environment", tenant: "Branding and modules", time: "Time and expenses", classes: "Client classifications", mailing: "Email to clients", audit: "Activity log", updates: "Updates",
+    groupTenant: "Environment", tenant: "Branding and modules", time: "Time and expenses", classes: "Client classifications", mailing: "Email all my clients", audit: "Activity log", updates: "Updates",
     newUser: "New user", editUser: "Edit user", userGroups: "Groups",
     overridesHelp: "Adjust this user's rights beyond their groups. \"Deny\" always wins.",
     tempPassword: "Temporary password", tempPasswordHelp: "Give it to the user. It will not be shown again and must be changed at first sign-in.",
