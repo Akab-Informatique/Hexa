@@ -34,20 +34,20 @@ export async function invoicePdf(id: string, asSent = false, lang?: "fr" | "en")
     `select i.*, cl.name as client_name, cl.invoice_lang, cl.address, cl.city, cl.province, cl.postal_code, coalesce((select sum(p.amount_cents) from invoice_payments p where p.invoice_id = i.id), 0) as paid_cents
        from invoices i join clients cl on cl.id = i.client_id where i.id = $1`, [id])).rows[0];
   if (!r) throw new ServiceError(404, "not_found");
-  const lines = (await pool.query("select description, quantity, unit_price, amount from invoice_lines where invoice_id = $1 order by position", [id])).rows;
+  const lines = (await pool.query("select description, note, unit, quantity, unit_price, amount from invoice_lines where invoice_id = $1 order by position", [id])).rows;
   const rates = await settings();
   const paid = Number(r.paid_cents) / 100;
   const doc: PdfDoc = {
     kind: "invoice", number: r.number, status: asSent && r.status === "draft" ? "sent" : r.status, issueDate: String(r.issue_date).slice(0, 10), dueDate: String(r.due_date).slice(0, 10), poNumber: r.po_number, termsDays: Math.max(0, Math.round((Date.parse(String(r.due_date).slice(0, 10)) - Date.parse(String(r.issue_date).slice(0, 10))) / 86_400_000)),
     client: { name: r.client_name, address: r.address ?? "", city: r.city ?? "", province: r.province ?? "", postalCode: r.postal_code ?? "" },
-    lines: lines.map((l) => ({ description: l.description, quantity: Number(l.quantity), unitPrice: Number(l.unit_price), amount: Number(l.amount) })),
+    lines: lines.map((l) => ({ description: l.description, note: l.note ?? "", unit: l.unit ?? "", quantity: Number(l.quantity), unitPrice: Number(l.unit_price), amount: Number(l.amount) })),
     subtotal: Number(r.subtotal), gst: Number(r.gst), qst: Number(r.qst), total: Number(r.total), rates: { gst: rates.gst, qst: rates.qst },
     paid, balance: roundCents(Number(r.total) - paid), notes: r.notes ?? "", firm: await firmInfo(), lang: lang ?? (r.invoice_lang === "en" ? "en" : "fr"),
   };
   return { buffer: await renderPdf(doc), filename: safeFilename(docLang(lang, r.invoice_lang) === "en" ? "Invoice" : "Facture", r.number), number: r.number };
 }
 
-export interface PreviewLine { description: string; quantity: number; unitPrice: number; taxable: boolean; amount?: number }
+export interface PreviewLine { description: string; quantity: number; unitPrice: number; taxable: boolean; amount?: number; note?: string; unit?: string }
 /**
  * The PDF of an invoice that does not exist yet (approved work about to be invoiced): drawn by the same generator, watermarked,
  * with the number the next invoice would get shown but NOT taken from the sequence. Nothing is written.
@@ -65,7 +65,7 @@ export async function previewInvoicePdf(clientId: string, lines: PreviewLine[], 
   const doc: PdfDoc = {
     kind: "invoice", number, status: "preview", issueDate: o.issueDate ?? todayISO(), dueDate: o.dueDate ?? dueAfterSent(todayISO(), cl.terms_days ?? rates.paymentTermsDays), poNumber: o.poNumber ?? "", termsDays: Math.max(0, Math.round((Date.parse(o.dueDate ?? dueAfterSent(todayISO(), cl.terms_days ?? rates.paymentTermsDays)) - Date.parse(o.issueDate ?? todayISO())) / 86_400_000)),
     client: { name: cl.name, address: cl.address ?? "", city: cl.city ?? "", province: cl.province ?? "", postalCode: cl.postal_code ?? "" },
-    lines: calc.lines.map((l, i) => ({ description: allLines[i]!.description, quantity: l.quantity, unitPrice: l.unitPrice, amount: l.amount })),
+    lines: calc.lines.map((l, i) => ({ description: allLines[i]!.description, note: (allLines[i] as PreviewLine).note ?? "", unit: (allLines[i] as PreviewLine).unit ?? "", quantity: l.quantity, unitPrice: l.unitPrice, amount: l.amount })),
     subtotal: calc.subtotal, gst: calc.gst, qst: calc.qst, total: calc.total, rates: { gst: rates.gst, qst: rates.qst }, notes: o.notes ?? "", firm: await firmInfo(), lang,
   };
   return { buffer: await renderPdf(doc), filename: safeFilename(lang === "en" ? "Preview" : "Apercu", number), number };

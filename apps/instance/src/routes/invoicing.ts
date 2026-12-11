@@ -112,7 +112,7 @@ invoicingRoutes.post("/billing-items/decision", requirePermission("accounting.ap
 const LineInput = z.object({
   id: z.string().uuid().optional(), kind: z.enum(["normal", "admin_fee"]).optional(),
   description: z.string().min(1).max(500), quantity: z.number().min(0.01).max(100000), unitPrice: z.number().min(-1e7).max(1e7), taxable: z.boolean().default(true),
-  amount: z.number().min(-1e8).max(1e8).optional(), billingItemId: z.string().uuid().nullable().optional(),
+  amount: z.number().min(-1e8).max(1e8).optional(), note: z.string().max(1000).optional(), unit: z.enum(["h", ""]).optional(), billingItemId: z.string().uuid().nullable().optional(),
 });
 
 /** Anything that runs queries: the pool, or one connection that holds a transaction. */
@@ -138,8 +138,8 @@ async function writeInvoiceLines(invoiceId: string, lines: WriteLine[], db: Db =
     const id = l.id && !seen.has(l.id) ? l.id : null;
     if (id) seen.add(id);
     const ins = await db.query(
-      "insert into invoice_lines (id, invoice_id, position, description, quantity, unit_price, taxable, amount, billing_item_id, kind) values (coalesce($9::uuid, gen_random_uuid()),$1,$2,$3,$4,$5,$6,$7,$8,'normal') returning id",
-      [invoiceId, i, l.description, r.quantity, r.unitPrice, r.taxable, r.amount, ids.length === 1 ? ids[0] : null, id]);
+      "insert into invoice_lines (id, invoice_id, position, description, quantity, unit_price, taxable, amount, billing_item_id, kind, note, unit) values (coalesce($9::uuid, gen_random_uuid()),$1,$2,$3,$4,$5,$6,$7,$8,'normal',$10,$11) returning id",
+      [invoiceId, i, l.description, r.quantity, r.unitPrice, r.taxable, r.amount, ids.length === 1 ? ids[0] : null, id, (l.note ?? "").trim(), l.unit ?? ""]);
     if (ids.length) await db.query("insert into invoice_line_items (line_id, billing_item_id) select $1, b.id from billing_items b where b.id = any($2::uuid[]) on conflict do nothing", [ins.rows[0].id, ids]);
   }
   if (calc.feeLine) {
@@ -150,8 +150,8 @@ async function writeInvoiceLines(invoiceId: string, lines: WriteLine[], db: Db =
 
 /** The lines of an invoice as kept in the audit log. */
 async function linesSnapshot(db: Db, invoiceId: string) {
-  return (await db.query("select kind, description, quantity, unit_price, taxable, amount from invoice_lines where invoice_id = $1 order by position", [invoiceId])).rows
-    .map((l: any) => ({ kind: l.kind, description: l.description, quantity: Number(l.quantity), unitPrice: Number(l.unit_price), taxable: l.taxable, amount: Number(l.amount) }));
+  return (await db.query("select kind, description, note, quantity, unit_price, taxable, amount from invoice_lines where invoice_id = $1 order by position", [invoiceId])).rows
+    .map((l: any) => ({ kind: l.kind, description: l.description, note: l.note, quantity: Number(l.quantity), unitPrice: Number(l.unit_price), taxable: l.taxable, amount: Number(l.amount) }));
 }
 
 const ITEM_SQL = `select b.*, k.name as contract_name, tk.id as task_id, tk.number as task_number, tk.title as task_title
@@ -161,7 +161,7 @@ const toItem = (r: any): ItemForLine => ({
   id: r.id, source: r.source, description: r.description, quantity: Number(r.quantity), unitPrice: Number(r.unit_price), taxable: r.taxable !== false,
   workDate: r.work_date ? String(r.work_date).slice(0, 10) : null, contractName: r.contract_name, taskId: r.task_id, taskNumber: r.task_number, taskTitle: r.task_title,
 });
-const asWrite = (ls: BuiltLine[]): WriteLine[] => ls.map((l) => ({ description: l.description, quantity: l.quantity, unitPrice: l.unitPrice, taxable: l.taxable, billingItemIds: l.billingItemIds }));
+const asWrite = (ls: BuiltLine[]): WriteLine[] => ls.map((l) => ({ description: l.description, quantity: l.quantity, unitPrice: l.unitPrice, taxable: l.taxable, billingItemIds: l.billingItemIds, unit: l.unit ?? "" }));
 /** Does an invoice made now for this client carry the administration fee? (firm setting and client flag) */
 async function feeAppliesFor(clientId: string, s: Settings, db: Db = pool): Promise<boolean> {
   if (!s.adminFee.enabled || s.adminFee.percent <= 0) return false;
@@ -287,7 +287,7 @@ invoicingRoutes.post("/invoices/preview-pdf", requirePermission("accounting.invo
     // The lines as they are on screen, not saved yet (a draft being edited): drawn as they are, the fee line recomputed.
     lines: z.array(LineInput).min(1).max(200).optional(), invoiceId: z.string().uuid().optional(), adminFee: z.boolean().optional(),
   }));
-  let lines: { description: string; quantity: number; unitPrice: number; taxable: boolean; amount?: number }[];
+  let lines: { description: string; quantity: number; unitPrice: number; taxable: boolean; amount?: number; note?: string; unit?: string }[];
   if (d.lines) lines = d.lines.filter((l) => l.kind !== "admin_fee");
   else {
     if (!d.itemIds?.length) throw new Fail(400, "no_items");
