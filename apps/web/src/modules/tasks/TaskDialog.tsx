@@ -80,13 +80,13 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
   const newClientId = !taskId && typeof (values ?? defaults)?.clientId === "string" ? String((values ?? defaults)?.clientId) : "";
   const resourceQ = useQuery({ queryKey: ["client-resource", newClientId], queryFn: () => api<{ resource?: { id: string | null; name: string | null } }>(`/api/clients/${newClientId}`), enabled: Boolean(newClientId), retry: false });
   const t = detail.data;
-  if (taskId && !t) return null;
   const form = values ?? (t
     ? { ...t, assigneeId: t.assigneeId ?? "", clientId: t.clientId ?? "", dueDate: t.dueDate ?? "", startDate: t.startDate ?? "", startTime: t.startTime ?? "", dueTime: t.dueTime ?? "", remindEveryDays: t.remindEveryDays ?? "", estimateMinutes: t.estimateMinutes ?? "", waitsForId: t.waitsForId ?? "", tags: t.tags.join(", "), taskType: t.taskType ?? "standard", hourlyRate: t.hourlyRate ?? "", recEvery: t.recurrence?.every ?? "", recUnit: t.recurrence?.unit ?? "week", recUntil: t.recurrence?.until ?? "" }
     : { status: "todo", priority: "normal", kind: "normal", visibility: "team", assigneeId: me.user?.id, recUnit: "week", ...defaults });
   const editable = !t || can("tasks.manage", "command.pipeline.manage") || t.createdBy === me.user?.id || Boolean(t.assignees?.some((a) => a.id === me.user?.id)) || t.assigneeId === me.user?.id;
   const canRate = can("clients.billing.manage", "accounting.approvals.manage", "accounting.invoices.manage");
   const links = useQuery({ queryKey: ["task-client-links", form.clientId], queryFn: () => api<{ id: string; clientId: string; name: string; kind: string; label: string }[]>(`/api/tasks/client-links/${form.clientId}`), enabled: Boolean(form.clientId) && (editable || form.taskType === "impot") });
+  if (taskId && !t) return null; // after every hook (rules of hooks)
   const kindLabel = (k: string, label: string) => (k === "spouse" ? l("Conjoint(e)", "Spouse") : k === "married" ? l("Marié(e)", "Married") : k === "parent" ? l("Parent", "Parent") : k === "child" ? l("Enfant", "Child") : label || l("Autre", "Other"));
   const selViewers = viewerIds ?? t?.viewers.map((v) => v.id) ?? [];
   // New task with a client: the client's resource person is the default assignee, until the user picks people.
