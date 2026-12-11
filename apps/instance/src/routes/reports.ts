@@ -4,6 +4,7 @@ import { audit } from "../auth/access.ts";
 import { requirePermission, type Env } from "../auth/session.ts";
 import { isRealDate, quebecDay, toCsv } from "../lib/timesheetPayroll.ts";
 import { MAX_WEEKS, buildReport, lastWeeks, reportCsvRows, weeksBetween, type ReportInvoice } from "../lib/weeklyReport.ts";
+import { MAX_DAYS, buildClientReport, buildClientTasks, clientCsvRows, fetchEntries, taskCsvRows, type TaskTypeFilter } from "../lib/clientTimeReport.ts";
 import { auth, fail } from "./util.ts";
 
 // Reports for administrators only (permission accounting.reports.weekly is granted to the locked Administrators group alone).
@@ -47,4 +48,33 @@ reportRoutes.get("/weekly-billed", WEEKLY, async (c) => {
     } });
   }
   return c.json(report);
+});
+
+/**
+ * Time per client over a period (administrators only, same permission as the weekly report).
+ * ?from&to (required, YYYY-MM-DD, 400 days max) &type=all|standard|impot &client=<id> (task detail) &format=csv.
+ */
+const csvHeaders = (name: string) => ({ "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="${name}"`, "cache-control": "private, no-store", "x-content-type-options": "nosniff" });
+reportRoutes.get("/client-time", WEEKLY, async (c) => {
+  const from = c.req.query("from"), to = c.req.query("to"), type = c.req.query("type") ?? "all", client = c.req.query("client");
+  if (!from || !to || !isRealDate(from) || !isRealDate(to) || to < from || (Date.parse(to) - Date.parse(from)) / 86400000 > MAX_DAYS) return fail(c, 400, "client_time_range_invalid");
+  if (!["all", "standard", "impot"].includes(type) || (client && !/^[0-9a-f-]{36}$/i.test(client))) return fail(c, 400, "client_time_filter_invalid");
+  const filter = type as TaskTypeFilter;
+  const entries = await fetchEntries(pool, from, to);
+  const wantCsv = c.req.query("format") === "csv";
+  if (client) {
+    const rep = buildClientTasks(entries, client, filter);
+    const name = entries.find((e) => e.clientId === client)?.clientName ?? "";
+    if (wantCsv) {
+      await audit("report.client_time.export", { userId: auth(c).user.id, target: client, detail: { from, to, type, tasks: rep.rows.length, totals: rep.totals } });
+      return new Response(toCsv(taskCsvRows(rep)), { headers: csvHeaders(`temps_client_taches_${from}_${to}.csv`) });
+    }
+    return c.json({ clientId: client, clientName: name, from, to, type, ...rep });
+  }
+  const rep = buildClientReport(entries, filter);
+  if (wantCsv) {
+    await audit("report.client_time.export", { userId: auth(c).user.id, target: `${from} ${to}`, detail: { type, clients: rep.rows.length, totals: rep.totals } });
+    return new Response(toCsv(clientCsvRows(rep)), { headers: csvHeaders(`temps_par_client_${from}_${to}.csv`) });
+  }
+  return c.json({ from, to, type, ...rep });
 });

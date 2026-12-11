@@ -313,6 +313,9 @@ const T: Record<string, Pair> = {
   credit_line_invalid: ["Ligne de facture invalide pour un crédit.", "Invalid invoice line for a credit."],
   credit_quantity_exceeds: ["La quantité ou le montant dépasse celui de la ligne de facture.", "The quantity or amount is more than the invoice line."],
   report_range_invalid: ["Période invalide (36 semaines maximum).", "Invalid period (36 weeks maximum)."],
+  // v0.2.22 lot E
+  client_time_range_invalid: ["Période invalide : indiquez une date de début et une date de fin (400 jours maximum, la fin après le début).", "Invalid period: give a start and an end date (400 days maximum, end after start)."],
+  client_time_filter_invalid: ["Filtre invalide : choisissez Tous, Standard ou Impôt.", "Invalid filter: choose All, Standard or Tax."],
 
   // lot D
   entry_on_sent_invoice: ["Ce temps est sur une facture déjà émise : il ne peut pas être modifié.", "This time is on an invoice that was already issued: it cannot be changed."],

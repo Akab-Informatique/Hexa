@@ -1682,5 +1682,14 @@ ok("assignee filter accepts several people", (await call("GET", `/api/tasks?assi
   await call("DELETE", "/api/admin/branding/logo");
 }
 
+// ---- v0.2.22 lot E: time per client report ----
+{
+  const t0 = new Date().toISOString().slice(0, 10);
+  const ct = await call("GET", `/api/reports/client-time?from=${t0.slice(0, 4)}-01-01&to=${t0}&type=all`);
+  ok("lot E: client time report for an admin", ct.status === 200 && Array.isArray(ct.body.rows) && ct.body.totals && typeof ct.body.totals.unbilled === "number", JSON.stringify(ct.body)?.slice(0, 200));
+  ok("lot E: client time report rejects a bad period", (await call("GET", "/api/reports/client-time?from=2026-12-31&to=2026-01-01")).status === 400);
+  ok("lot E: client time report rejects a bad filter", (await call("GET", `/api/reports/client-time?from=${t0}&to=${t0}&type=zzz`)).status === 400);
+}
+
 console.log(failures ? `\n${failures} FAILED` : "\nall passed");
 process.exit(failures ? 1 : 0);

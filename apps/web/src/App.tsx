@@ -41,6 +41,7 @@ const ClientsPage = lazy(() => import("./modules/clients/ClientsPage"));
 const TrackingPage = lazy(() => import("./modules/clients/TrackingPage"));
 const ClientDetail = lazy(() => import("./modules/clients/ClientDetail"));
 const WeeklyBilledPage = lazy(() => import("./modules/accounting/WeeklyBilledPage"));
+const ClientTimePage = lazy(() => import("./modules/accounting/ClientTimePage"));
 const InvoicesPage = lazy(() => import("./modules/accounting/InvoicesPage"));
 const ApprovalsPage = lazy(() => import("./modules/accounting/ApprovalsPage"));
 const VendorsPage = lazy(() => import("./modules/accounting/VendorsPage"));
@@ -81,7 +82,7 @@ const PAGES: Record<string, ReactNode> = {
   "/my/calendar": <Wait><ConnectPage kind="calendar" /></Wait>, "/my/mail": <Wait><ConnectPage kind="mail" /></Wait>, "/my/timesheet": <Wait><TimesheetPage /></Wait>, "/my/expenses": <Wait><ExpensesPage /></Wait>, "/my/kb": <Wait><KbPage /></Wait>, "/my/procedures": <Wait><ProceduresPage /></Wait>,
   "/command/pipeline": <Wait><PipelinePage /></Wait>,
   "/clients": <Wait><ClientsPage /></Wait>, "/tracking": <Wait><TrackingPage /></Wait>, "/tasks": <Wait><TasksPage /></Wait>, "/docs": <Wait><DocsPage /></Wait>,
-  "/accounting/invoices": <Wait><InvoicesPage /></Wait>, "/accounting/weekly-billed": <Wait><WeeklyBilledPage /></Wait>, "/accounting/contracts": <Wait><ContractsPage /></Wait>, "/services": <Wait><ServicesPage /></Wait>, "/accounting/approvals": <Wait><ApprovalsPage /></Wait>, "/accounting/vendors": <Wait><VendorsPage /></Wait>, "/accounting/client-bills": <Wait><ClientBillsPage /></Wait>, "/hr": <Wait><HrPage /></Wait>, "/evolutions": <Wait><EvolutionsPage /></Wait>,
+  "/accounting/invoices": <Wait><InvoicesPage /></Wait>, "/accounting/weekly-billed": <Wait><WeeklyBilledPage /></Wait>, "/accounting/client-time": <Wait><ClientTimePage /></Wait>, "/accounting/contracts": <Wait><ContractsPage /></Wait>, "/services": <Wait><ServicesPage /></Wait>, "/accounting/approvals": <Wait><ApprovalsPage /></Wait>, "/accounting/vendors": <Wait><VendorsPage /></Wait>, "/accounting/client-bills": <Wait><ClientBillsPage /></Wait>, "/hr": <Wait><HrPage /></Wait>, "/evolutions": <Wait><EvolutionsPage /></Wait>,
 };
 
 function Signed({ userLocale, can }: { userLocale?: "fr" | "en"; can: (...k: string[]) => boolean }) {
