@@ -15,6 +15,7 @@ import { billingRecipient } from "../lib/billingContact.ts";
 import { invoicePdf, pdfHeaders, previewInvoicePdf } from "../lib/documentPdf.ts";
 import { onInvoiceSent } from "../lib/firmPayTask.ts";
 import { ServiceError } from "../lib/services.ts";
+import { deleteDraftInvoice } from "../lib/invoiceDraft.ts";
 import { buildInvoiceLines, planLineEdit, type BuiltLine, type ItemForLine } from "../lib/invoiceLines.ts";
 import { settings } from "./accounting.ts";
 import { auth, body, buildUpdate, camel, camelRows, can, fail, isUuid } from "./util.ts";
@@ -482,13 +483,9 @@ invoicingRoutes.delete("/invoices/:id", requirePermission("accounting.invoices.m
   let snapshot: unknown;
   try {
     await db.query("begin");
-    const inv = (await db.query("select i.*, cl.name as client_name from invoices i join clients cl on cl.id = i.client_id where i.id = $1 for update of i", [id])).rows[0];
-    if (!inv) { await db.query("rollback"); return c.json({ error: "not_found" }, 404); }
-    if (inv.status !== "draft") { await db.query("rollback"); return fail(c, 409, "invoice_not_draft", { status: inv.status }); }
-    const lines = await linesSnapshot(db, id);
-    const items = (await db.query("update billing_items set status = 'approved', invoice_id = null where invoice_id = $1 returning id", [id])).rows.map((r: { id: string }) => r.id);
-    await db.query("delete from invoice_lines where invoice_id = $1", [id]); // the links go with them (cascade)
-    await db.query("delete from invoices where id = $1", [id]);
+    const res = await deleteDraftInvoice(db, id, (x) => linesSnapshot(db, x));
+    if (!res.ok) { await db.query("rollback"); return res.reason === "not_found" ? c.json({ error: "not_found" }, 404) : fail(c, 409, "invoice_not_draft", { status: res.status }); }
+    const inv = res.invoice, lines = res.lines, items = res.releasedItems;
     snapshot = { number: inv.number, clientId: inv.client_id, client: inv.client_name, issueDate: String(inv.issue_date).slice(0, 10), dueDate: String(inv.due_date).slice(0, 10), poNumber: inv.po_number, notes: inv.notes,
       adminFeeApplies: inv.admin_fee_applies, lines, subtotal: Number(inv.subtotal), gst: Number(inv.gst), qst: Number(inv.qst), total: Number(inv.total), releasedItems: items.length,
       note: "Le numéro de cette facture ne sera pas réutilisé : un trou dans la numérotation est normal. / This invoice number is not reused: a gap in the numbering is expected." };

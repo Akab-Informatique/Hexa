@@ -9,6 +9,7 @@ import { addDays, fmtDate, money, mondayOf, todayISO, useL, useLocale } from "..
 import { Chip, Empty, errMsg, FormDialog, Tabs, type FieldDef } from "../../components/kit";
 import { Modal, PageHeader } from "../../components/ui";
 import { ToInvoice } from "./ToInvoice";
+import { DraftInvoices } from "./DraftInvoices";
 import TaskDialog from "../tasks/TaskDialog";
 
 interface Item { id: string; clientId: string; clientName: string; contractId: string | null; contractName: string | null; source: string; description: string; quantity: number; unitPrice: number; status: string; excludedReason: string; workDate: string | null; createdByName: string | null; taskId?: string | null; taskTitle?: string | null }
@@ -92,6 +93,7 @@ export default function ApprovalsPage() {
       {f.tab === "approved" ? (<>
         {msg && <p role="status" className="mb-3 text-sm text-muted">{msg}</p>}
         {error && <p role="alert" className="mb-3 text-sm text-danger">{error}</p>}
+        <DraftInvoices onChanged={refresh} />
         <ToInvoice rows={rows} from={from} to={to} manage={manage} canInvoice={can("accounting.invoices.edit", "accounting.invoices.manage")} onBulk={() => setInvoicing({ mode: "send" })} onDone={refresh} />
       </>) : (<>
       <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
