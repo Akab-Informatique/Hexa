@@ -9,7 +9,7 @@ describe("one line per task (lot B #13)", () => {
   it("groups time items of a task by rate: quantity is the sum, amount is quantity x rate", () => {
     const lines = buildInvoiceLines([t("a", { quantity: 1.25, description: "Appels" }), t("b", { quantity: 0.5, description: "Courriels", workDate: "2026-12-02" }), t("c", { quantity: 2, description: "Appels", workDate: "2026-12-03" })]);
     expect(lines).toHaveLength(1);
-    expect(lines[0]).toMatchObject({ description: "#12 Bilan 2025 : Appels; Courriels", quantity: 3.75, unitPrice: 100, billingItemIds: ["a", "b", "c"] });
+    expect(lines[0]).toMatchObject({ description: "#12 Bilan 2025", quantity: 3.75, unitPrice: 100, billingItemIds: ["a", "b", "c"] });
     expect(computeInvoice([lines[0]!], DEFAULT_RATES).lines[0]!.amount).toBe(375);
   });
   it("two rates on the same task make two lines", () => {
@@ -22,11 +22,13 @@ describe("one line per task (lot B #13)", () => {
     expect(lines[0]!.description.startsWith("#12 ")).toBe(true);
     expect(lines.find((l) => l.billingItemIds[0] === "n")!.description).toBe("Réunion (2026-12-04)");
   });
-  it("drops empty, repeated and title-only descriptions, keeps the work-date order", () => {
-    expect(taskLineDescription(7, "Titre", ["", "  ", "Titre", "x", "X", "y"])).toBe("#7 Titre : x; y");
-    expect(taskLineDescription(7, "Titre", [])).toBe("#7 Titre");
+  it("writes the task number and title only, never the entry descriptions", () => {
+    expect(taskLineDescription(7, "Titre")).toBe("#7 Titre");
+    expect(taskLineDescription(null, " Titre ")).toBe("Titre");
     const lines = buildInvoiceLines([t("late", { description: "tard", workDate: "2026-12-09" }), t("early", { description: "tôt", workDate: "2026-12-01" })]);
-    expect(lines[0]!.description).toBe("#12 Bilan 2025 : tôt; tard");
+    expect(lines).toHaveLength(1);
+    expect(lines[0]!.description).toBe("#12 Bilan 2025");
+    expect(lines[0]!.description).not.toMatch(/tôt|tard/);
   });
   it("rounds the summed hours to two decimals", () => {
     expect(buildInvoiceLines([t("a", { quantity: 0.33 }), t("b", { quantity: 0.33 }), t("c", { quantity: 0.34 })])[0]!.quantity).toBe(1);

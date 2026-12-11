@@ -7,7 +7,7 @@ export interface ItemForLine {
   id: string; source?: string; description: string; quantity: number; unitPrice: number; taxable: boolean; workDate?: string | null; contractName?: string | null;
   taskId?: string | null; taskNumber?: number | null; taskTitle?: string | null;
 }
-export interface BuiltLine { description: string; quantity: number; unitPrice: number; taxable: boolean; billingItemIds: string[] }
+export interface BuiltLine { description: string; quantity: number; unitPrice: number; taxable: boolean; billingItemIds: string[]; unit?: "h" | "" }
 
 const day = (d?: string | null) => (d ? String(d).slice(0, 10) : "");
 const round2 = (n: number) => Math.round(n * 100 + 1e-9) / 100;
@@ -15,21 +15,12 @@ const round2 = (n: number) => Math.round(n * 100 + 1e-9) / 100;
 /** One line per item, as before: « {contract} · {description} ({date}) ». */
 export const singleLine = (it: ItemForLine): BuiltLine => ({
   description: `${it.contractName ? `${it.contractName} · ` : ""}${it.description}${it.workDate ? ` (${day(it.workDate)})` : ""}`,
-  quantity: Number(it.quantity), unitPrice: Number(it.unitPrice), taxable: it.taxable !== false, billingItemIds: [it.id],
+  quantity: Number(it.quantity), unitPrice: Number(it.unitPrice), taxable: it.taxable !== false, billingItemIds: [it.id], unit: it.source === "time" ? "h" : "",
 });
 
-/** « #12 Title : desc1; desc2 »: empty and repeated descriptions (and the title itself) left out, work-date order kept. */
-export function taskLineDescription(number: number | null | undefined, title: string, descriptions: string[]): string {
-  const seen = new Set<string>([title.trim().toLowerCase()]);
-  const parts: string[] = [];
-  for (const raw of descriptions) {
-    const d = raw.trim();
-    if (!d || seen.has(d.toLowerCase())) continue;
-    seen.add(d.toLowerCase());
-    parts.push(d);
-  }
-  const head = `${number != null ? `#${number} ` : ""}${title.trim()}`.trim();
-  return parts.length ? `${head} : ${parts.join("; ")}` : head;
+/** « #12 Title »: the task number and title only. Entry descriptions are never written on the invoice (a free note per line does that, see `note`). */
+export function taskLineDescription(number: number | null | undefined, title: string): string {
+  return `${number != null ? `#${number} ` : ""}${title.trim()}`.trim();
 }
 
 /**
@@ -51,8 +42,8 @@ export function buildInvoiceLines(items: ItemForLine[]): BuiltLine[] {
   for (const g of groups.values()) {
     const first = g.items[0]!;
     out[g.at] = {
-      description: taskLineDescription(first.taskNumber, first.taskTitle ?? "", g.items.map((i) => i.description)),
-      quantity: round2(g.items.reduce((a, i) => a + Number(i.quantity), 0)), unitPrice: Number(first.unitPrice), taxable: first.taxable !== false, billingItemIds: g.items.map((i) => i.id),
+      description: taskLineDescription(first.taskNumber, first.taskTitle ?? ""),
+      quantity: round2(g.items.reduce((a, i) => a + Number(i.quantity), 0)), unitPrice: Number(first.unitPrice), taxable: first.taxable !== false, billingItemIds: g.items.map((i) => i.id), unit: "h",
     };
   }
   return out;
