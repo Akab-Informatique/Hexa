@@ -1685,6 +1685,8 @@ ok("assignee filter accepts several people", (await call("GET", `/api/tasks?assi
   const i16 = await fetch(BASE + "/api/branding/icon-16.png"), i512 = await fetch(BASE + "/api/branding/icon-512.png");
   ok("v0.2.22: icon-16.png and icon-512.png are PNG, public", i16.status === 200 && i16.headers.get("content-type") === "image/png" && i512.status === 200 && i512.headers.get("content-type") === "image/png");
   await call("DELETE", "/api/admin/branding/logo");
+  const d16 = await fetch(BASE + "/api/branding/icon-16.png"), d180 = await fetch(BASE + "/api/branding/apple-touch-icon.png");
+  ok("v0.2.22: with no logo, the default icons are served (no 404)", d16.status === 200 && d16.headers.get("content-type") === "image/png" && d180.status === 200);
 }
 
 // ---- v0.2.22 lot E: time per client report ----

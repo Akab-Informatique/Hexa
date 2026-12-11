@@ -60,6 +60,23 @@ export function ensureIcons(): Promise<IconSet | null> {
   })();
 }
 
+// Clean default icon (same mark as apps/web/public/favicon.svg) for when no logo is stored: the tab never ends up without an icon.
+const DEFAULT_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7c3aed"/><stop offset="1" stop-color="#2563eb"/></linearGradient></defs><path d="M32 4 56 18v28L32 60 8 46V18z" fill="url(#g)"/></svg>';
+let defaultCache: Promise<IconSet | null> | undefined;
+/** The default icon set (built once in memory from the default mark). Null only when the image library is missing. */
+export function defaultIcons(): Promise<IconSet | null> {
+  return (defaultCache ??= renderIcons(Buffer.from(DEFAULT_SVG)).then((r) => {
+    if (!r) { defaultCache = undefined; return null; }
+    const mk = (b: Buffer): StoredIcon => ({ v: "default", b64: b.toString("base64") });
+    return { i16: mk(r.png16), i32: mk(r.png32), i180: mk(r.png180), i512: mk(r.png512) };
+  }).catch(() => { defaultCache = undefined; return null; }));
+}
+
+/** Logo icons when a logo is stored, else the default set. */
+export async function iconsOrDefault(): Promise<IconSet | null> {
+  return (await ensureIcons()) ?? (await defaultIcons());
+}
+
 export async function clearIcons(): Promise<void> {
   for (const n of ICON_SIZES) await setSetting(`branding_icon_${n}`, null);
 }

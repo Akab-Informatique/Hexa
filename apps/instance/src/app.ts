@@ -47,7 +47,7 @@ import { quickbooksRoutes } from "./routes/quickbooks.ts";
 import { classRoutes } from "./routes/classes.ts";
 import { directoryRoutes } from "./routes/directory.ts";
 import { massMailingRoutes, publicUnsubscribeRoutes } from "./routes/massMailing.ts";
-import { ensureIcons } from "./lib/brandingIcons.ts";
+import { ensureIcons, iconsOrDefault } from "./lib/brandingIcons.ts";
 import { integrationRoutes } from "./routes/integrations.ts";
 import { z, ZodError } from "zod";
 import { errorField, errorText, frZodErrorMap, pgError, zodIssues } from "@hexa/shared/errors";
@@ -137,12 +137,12 @@ export function buildApp(): Hono<Env> {
   app.get("/api/branding/icon-32.png", async (c) => {
     const f = await explicitPng();
     if (f) return pngReply(f.b64);
-    const i = await ensureIcons();
+    const i = await iconsOrDefault();
     return i ? pngReply(i.i32.b64) : c.json({ error: "not_found" }, 404);
   });
   for (const n of [16, 512] as const) {
     app.get(`/api/branding/icon-${n}.png`, async (c) => {
-      const i = await ensureIcons();
+      const i = await iconsOrDefault();
       return i ? pngReply(i[`i${n}` as const].b64) : c.json({ error: "not_found" }, 404);
     });
   }
@@ -150,7 +150,9 @@ export function buildApp(): Hono<Env> {
     const i = await ensureIcons();
     if (i) return pngReply(i.i180.b64);
     const f = await explicitPng();
-    return f ? pngReply(f.b64) : c.json({ error: "not_found" }, 404);
+    if (f) return pngReply(f.b64);
+    const d = await iconsOrDefault();
+    return d ? pngReply(d.i180.b64) : c.json({ error: "not_found" }, 404);
   });
   app.get("/api/config", (c) => {
     const lic = license.current();
