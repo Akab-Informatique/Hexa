@@ -1693,5 +1693,19 @@ ok("assignee filter accepts several people", (await call("GET", `/api/tasks?assi
   ok("lot E: client time report rejects a bad filter", (await call("GET", `/api/reports/client-time?from=${t0}&to=${t0}&type=zzz`)).status === 400);
 }
 
+// ---- v0.2.22 point 4: clear French errors naming the faulty field (client, task, invoice) ----
+{
+  const ENGLISH = /\b(Required|Invalid|Expected|must|should|received|Please|is required|undefined)\b/;
+  const frenchField = (r, field, name) => ok(name, r.status === 400 && typeof r.body?.message === "string" && !ENGLISH.test(r.body.message) && /[éèàêô]|obligatoire|aucune|client/i.test(r.body.message) && r.body.field === field, JSON.stringify(r.body));
+  frenchField(await call("POST", "/api/clients", { email: "smoke-noname@example.test" }), "name", "p4: client without name -> 400, French message, field=name");
+  frenchField(await call("POST", "/api/tasks", { clientId: null }), "title", "p4: task without title -> 400, French message, field=title");
+  const smokeCli = (await call("POST", "/api/clients", { name: "SMOKE Errors client" })).body?.id;
+  frenchField(await call("POST", "/api/tasks", { title: "SMOKE no client p4" }), "clientId", "p4: task without client -> 400, French message, field=clientId");
+  frenchField(await call("POST", "/api/accounting/invoices", { lines: [{ description: "SMOKE", quantity: 1, unitPrice: 10, taxable: true }] }), "clientId", "p4: invoice without client -> 400, French message, field=clientId");
+  frenchField(await call("POST", "/api/accounting/invoices", { clientId: smokeCli, lines: [] }), "lines", "p4: invoice without lines -> 400, French message, field=lines");
+  const unk = await call("GET", "/api/clients/not-a-uuid");
+  ok("p4: a malformed id gives a French 404, not a database error", unk.status === 404 && !/invalid input syntax|uuid/i.test(JSON.stringify(unk.body)), JSON.stringify(unk.body));
+}
+
 console.log(failures ? `\n${failures} FAILED` : "\nall passed");
 process.exit(failures ? 1 : 0);

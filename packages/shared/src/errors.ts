@@ -60,7 +60,7 @@ const T: Record<string, Pair> = {
   unknown_permission: ["Droit inconnu.", "Unknown permission."],
   unknown_provider: ["Fournisseur inconnu.", "Unknown provider."],
   resource_not_staff: ["La ressource doit être un membre actif de l'équipe.", "The resource must be an active staff member."],
-  invalid_assignee: ["Personne assignée invalide.", "Invalid assignee."],
+  invalid_assignee: ["Une personne assignée est introuvable ou désactivée. Retirez-la et choisissez une autre personne.", "An assignee was not found or is inactive. Remove them and choose someone else."],
   // ---- Branding and images ----
   icon_type: ["L'icône doit être une image PNG, ICO ou WebP.", "The icon must be a PNG, ICO or WebP image."],
   icon_too_large: ["L'icône est trop grande (256 Ko maximum).", "The icon is too large (256 KB maximum)."],
@@ -135,7 +135,7 @@ const T: Record<string, Pair> = {
   intuit_refused: ["Intuit a refusé la connexion (vérifiez l'ID et le secret).", "Intuit refused the connection (check the ID and secret)."],
   item_not_found: ["Article introuvable : synchronisez les articles d'abord.", "Item not found: sync the items first."],
   // ---- Clients, contacts, contracts, services ----
-  client_required: ["Choisissez un client.", "Choose a client."],
+  client_required: ["Le client est obligatoire. Choisissez un client dans la liste pour continuer.", "The client is required. Choose a client from the list to continue."],
   client_inactive: ["Ce client est inactif.", "This client is inactive."],
   bad_client: ["Client invalide.", "Invalid client."],
   bad_kinds: ["Types invalides.", "Invalid kinds."],
@@ -143,8 +143,8 @@ const T: Record<string, Pair> = {
   client_parent_self: ["Un client ne peut pas être son propre parent.", "A client cannot be its own parent."],
   client_refer_self: ["Un client ne peut pas se référer lui-même.", "A client cannot refer itself."],
   client_has_history: ["Ce client a un historique : désactivez-le plutôt que de le supprimer.", "This client has history: deactivate it instead of deleting it."],
-  unknown_parent: ["Client parent inconnu.", "Unknown parent client."],
-  unknown_referrer: ["Client référent inconnu.", "Unknown referring client."],
+  unknown_parent: ["Le client parent est introuvable. Choisissez un client parent dans la liste.", "The parent client was not found. Choose a parent client from the list."],
+  unknown_referrer: ["Le client référent est introuvable. Choisissez un client dans la liste ou videz ce champ.", "The referring client was not found. Choose a client from the list or clear the field."],
   unknown_class: ["Classe de clients inconnue.", "Unknown client class."],
   unknown_user: ["Utilisateur inconnu.", "Unknown user."],
   unknown_type: ["Type inconnu.", "Unknown type."],
@@ -153,7 +153,7 @@ const T: Record<string, Pair> = {
   too_deep: ["La hiérarchie des clients est trop profonde.", "The client hierarchy is too deep."],
   already_linked: ["Ces clients sont déjà liés.", "These clients are already linked."],
   cannot_link_self: ["Un client ne peut pas être lié à lui-même.", "A client cannot be linked to itself."],
-  label_required: ["Indiquez une étiquette.", "Enter a label."],
+  label_required: ["L'étiquette est obligatoire. Précisez le lien (par exemple « associé ») pour continuer.", "The label is required. Describe the link (for example \"partner\") to continue."],
   contact_email_missing: ["Ce contact n'a pas de courriel valide.", "This contact has no valid email."],
   contact_no_email: ["Ce contact n'a pas de courriel.", "This contact has no email."],
   no_billing_contact: ["Aucune personne ressource pour la facturation.", "No billing contact."],
@@ -305,7 +305,7 @@ const T: Record<string, Pair> = {
   unsubscribe_invalid: ["Ce lien de désabonnement n'est pas valide.", "This unsubscribe link is not valid."],
   // lot B
   invoice_not_draft: ["Seul un brouillon peut être supprimé. Pour une facture envoyée, payée ou annulée, émettez une note de crédit.", "Only a draft can be deleted. For an invoice that was sent, paid or voided, issue a credit note."],
-  no_lines: ["Ajoutez au moins une ligne à la facture.", "Add at least one line to the invoice."],
+  no_lines: ["La facture n'a aucune ligne. Ajoutez au moins une ligne avec une description pour continuer.", "The invoice has no line. Add at least one line with a description to continue."],
   // lot E
   invoice_is_draft: ["La facture est un brouillon : envoyez-la d'abord.", "The invoice is a draft: send it first."],
   invoice_is_void: ["La facture est annulée.", "The invoice is void."],
@@ -439,9 +439,38 @@ export const frZodErrorMap: z.ZodErrorMap = (issue, ctx) => {
 };
 
 export interface FieldIssue { path: string; message: string }
+
+/** The form field a known validation code is about, so the screen can highlight it (`field` in the API answer). */
+export const ERROR_FIELDS: Record<string, string> = {
+  client_required: "clientId", no_lines: "lines", label_required: "label", unknown_parent: "parentId", unknown_referrer: "referralClientId",
+  client_parent_self: "parentId", client_refer_self: "referralClientId", invalid_assignee: "assigneeIds", unknown_class: "classKey",
+  task_depends_self: "waitsForId", dependency_loop: "waitsForId", email_used: "email", password_too_short: "password",
+};
+export const errorField = (code: string | null | undefined): string | undefined => (code && Object.prototype.hasOwnProperty.call(ERROR_FIELDS, code) ? ERROR_FIELDS[code] : undefined);
+
+/** What a person must do when a field is empty, in French, with the field's name (« Le champ « Courriel » est obligatoire... »). */
+const REQUIRED_SPECIFIC: Record<string, string> = {
+  email: "Le courriel est obligatoire. Entrez une adresse courriel pour continuer.",
+  clientId: "Le client est obligatoire. Choisissez un client dans la liste pour continuer.",
+  title: "Le titre est obligatoire. Entrez un titre pour continuer.",
+  name: "Le nom est obligatoire. Entrez un nom pour continuer.",
+  lines: "La facture n'a aucune ligne. Ajoutez au moins une ligne avec une description pour continuer.",
+};
+export function requiredMessage(field: string, label?: string): string {
+  if (Object.prototype.hasOwnProperty.call(REQUIRED_SPECIFIC, field)) return REQUIRED_SPECIFIC[field]!;
+  const name = label ?? FIELD_LABELS[field] ?? field;
+  return `Le champ « ${name} » est obligatoire. Remplissez-le pour continuer.`;
+}
+const REQUIRED_RAW = new Set(["Ce champ est obligatoire", "Ajoutez au moins un élément"]);
 /** A ZodError as readable French: the list of field issues and one sentence ("Nom : Ce champ est obligatoire; ..."). */
-export function zodIssues(err: z.ZodError): { fields: FieldIssue[]; message: string } {
-  const fields = err.issues.map((i) => ({ path: i.path.join("."), message: i.message }));
-  const message = err.issues.map((i) => { const f = fieldLabel(i.path); return f ? `${f} : ${i.message}` : i.message; }).join("; ");
-  return { fields, message };
+export function zodIssues(err: z.ZodError): { fields: FieldIssue[]; message: string; field: string } {
+  const lastName = (path: (string | number)[]) => [...path].reverse().find((p) => typeof p === "string") as string | undefined;
+  const fields = err.issues.map((i) => ({ path: i.path.join("."), message: REQUIRED_RAW.has(i.message) && lastName(i.path) ? requiredMessage(lastName(i.path)!, fieldLabel(i.path)) : i.message }));
+  const message = err.issues.map((i) => {
+    const f = fieldLabel(i.path);
+    const last = [...i.path].reverse().find((p) => typeof p === "string") as string | undefined;
+    if (REQUIRED_RAW.has(i.message)) return last ? requiredMessage(last, f) : i.message;
+    return f ? `${f} : ${i.message}. Corrigez ce champ puis réessayez.` : i.message;
+  }).join(" ");
+  return { fields, message, field: fields[0]?.path ?? "" };
 }

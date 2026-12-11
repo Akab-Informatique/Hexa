@@ -5,7 +5,7 @@ import { MIN_TIMER_SECONDS } from "@hexa/shared";
 import { api } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { fmtDate, useL, useLocale } from "../../lib/l";
-import { Chip, errMsg, FormFields, useClients, useUsers, type FieldDef } from "../../components/kit";
+import { Chip, errMsg, FormFields, useClients, useFieldErrors, useUsers, validateRequired, type FieldDef } from "../../components/kit";
 import { Modal } from "../../components/ui";
 import FilePreview from "../../components/FilePreview";
 import { TaskTypeBadge, type TaskRow } from "./TasksPage";
@@ -37,6 +37,7 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
   const open = useQuery({ queryKey: ["tasks-open-list"], queryFn: () => api<TaskRow[]>("/api/tasks?status=open&parent=none") });
   const [values, setValues] = useState<Record<string, unknown> | null>(null);
   const [error, setError] = useState("");
+  const fe = useFieldErrors();
   const [busy, setBusy] = useState(false);
   const [newItem, setNewItem] = useState("");
   const [draftItems, setDraftItems] = useState<string[]>([]); // bullet points of a task not saved yet
@@ -134,6 +135,9 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
       catch (e) { setError(errMsg(e)); return; }
     }
     clientOk.current = false;
+    const missing = validateRequired(fields.filter((f) => f.name === "title" || f.name === "clientId"), v, (f) => l(...f.label)); // French message + highlighted field, before anything is sent
+    if (Object.keys(missing).length) { fe.set(missing); setError(Object.values(missing)[0]!); return; }
+    fe.clear();
     setBusy(true); setError("");
     const body = {
       title: v.title, description: v.description ?? "", status: v.status, priority: v.priority, visibility: v.visibility,
@@ -159,7 +163,7 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
         }
       }
       await refresh(); onClose();
-    } catch (e) { const m = errMsg(e); setError(m); } finally { setBusy(false); }
+    } catch (e) { const m = errMsg(e); setError(m); fe.from(e); } finally { setBusy(false); }
   };
 
   const act = async (fn: () => Promise<unknown>) => { try { await fn(); await refresh(); } catch (e) { setError(errMsg(e)); } };
@@ -211,7 +215,7 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
         </div>
       )}
       <fieldset disabled={!editable} className="min-w-0 border-0 p-0">
-        <FormFields fields={fields.slice(0, 2)} values={form} onChange={setValues} />
+        <FormFields fields={fields.slice(0, 2)} values={form} onChange={setValues} errors={fe.errors} onEdit={fe.clear} />
         <div className="mb-5">
           <h3 className="mb-2 text-sm font-semibold">{l("Points à faire", "Bullet points")}{t ? ` (${t.checklist.filter((c) => c.done).length}/${t.checklist.length})` : draftItems.length ? ` (${draftItems.length})` : ""}</h3>
           <ul className="mb-2 space-y-1.5">
@@ -233,7 +237,7 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
               <button type="button" className="btn" onClick={() => void addItems()} aria-label={l("Ajouter", "Add")}><Plus size={15} /></button>
             </div>)}
         </div>
-        <FormFields fields={fields.slice(2)} values={form} onChange={setValues} />
+        <FormFields fields={fields.slice(2)} values={form} onChange={setValues} errors={fe.errors} onEdit={fe.clear} />
         {(editable || form.taskType === "impot") && Boolean(links.data?.length) && (
           <div className="mb-4"><span className="label">{l("Personnes liées", "Linked persons")}</span>
             <div className="flex flex-wrap items-center gap-2">{links.data!.map((k) => (
@@ -255,7 +259,7 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
             })}</div></div>
         )}
         <details className="mb-4"><summary className="cursor-pointer text-sm text-muted">{l("Récurrence", "Recurrence")}{form.recEvery ? ` · ${form.recEvery} ${form.recUnit}` : ""}</summary>
-          <div className="mt-3"><FormFields fields={recFields} values={form} onChange={setValues} /></div>
+          <div className="mt-3"><FormFields fields={recFields} values={form} onChange={setValues} errors={fe.errors} onEdit={fe.clear} /></div>
         </details>
       </fieldset>
 

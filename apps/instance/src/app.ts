@@ -50,7 +50,7 @@ import { massMailingRoutes, publicUnsubscribeRoutes } from "./routes/massMailing
 import { ensureIcons } from "./lib/brandingIcons.ts";
 import { integrationRoutes } from "./routes/integrations.ts";
 import { z, ZodError } from "zod";
-import { errorText, frZodErrorMap, pgError, zodIssues } from "@hexa/shared/errors";
+import { errorField, errorText, frZodErrorMap, pgError, zodIssues } from "@hexa/shared/errors";
 
 async function updater<T>(path: string, init?: RequestInit): Promise<T | null> {
   if (!config.updaterUrl) return null;
@@ -89,7 +89,8 @@ export function buildApp(): Hono<Env> {
     if (!data || typeof data.error !== "string" || data.message !== undefined) return;
     const headers = new Headers(res.headers);
     headers.delete("content-length");
-    c.res = new Response(JSON.stringify({ ...data, message: errorText(data.error) }), { status: res.status, headers });
+    const field = errorField(data.error);
+    c.res = new Response(JSON.stringify({ ...data, message: errorText(data.error), ...(field && data.field === undefined ? { field } : {}) }), { status: res.status, headers });
   });
   app.use("/api/*", requestSizeLimit);
   app.use("/api/*", sameOriginWrites);
@@ -208,7 +209,10 @@ export function buildApp(): Hono<Env> {
     if (err instanceof ZodError) return c.json({ error: "validation", ...zodIssues(err) }, 400);
     // Database refusals the person can act on (duplicate, still in use, missing field, bad value; a malformed id in the address is a missing record).
     const pg = pgError((err as { code?: string }).code);
-    if (pg) return c.json({ error: pg.error, message: errorText(pg.error) }, pg.status);
+    if (pg) {
+      const col = (err as { column?: string }).column; // a missing value (23502) names its column
+      return c.json({ error: pg.error, message: errorText(pg.error), ...(col ? { field: col.replace(/_([a-z])/g, (_, ch: string) => ch.toUpperCase()) } : {}) }, pg.status);
+    }
     console.error(err);
     return c.json({ error: "internal", message: errorText("internal") }, 500);
   });

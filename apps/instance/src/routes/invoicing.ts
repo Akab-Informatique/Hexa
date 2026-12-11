@@ -327,8 +327,9 @@ invoicingRoutes.post("/invoices/send", requirePermission("accounting.invoices.ma
   return c.json({ results });
 });
 
+export const InvoiceCreateInput = z.object({ clientId: z.string().uuid(), lines: z.array(LineInput).min(1).max(200), issueDate: Day.optional(), dueDate: Day.optional(), poNumber: z.string().max(60).optional(), notes: z.string().max(2000).optional() });
 invoicingRoutes.post("/invoices", requirePermission("accounting.invoices.edit", "accounting.invoices.manage"), async (c) => {
-  const d = await body(c, z.object({ clientId: z.string().uuid(), lines: z.array(LineInput).min(1).max(200), issueDate: Day.optional(), dueDate: Day.optional(), poNumber: z.string().max(60).optional(), notes: z.string().max(2000).optional() }));
+  const d = await body(c, InvoiceCreateInput);
   const id = await newInvoice(d.clientId, auth(c).user.id, d.lines, d);
   await autoPushDraft(id, auth(c).user.id); // only when QuickBooks is set to "push at creation"
   return c.json({ id }, 201);

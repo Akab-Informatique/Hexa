@@ -61,8 +61,8 @@ describe("zod messages in French", () => {
     const r = TaskInput.safeParse({ title: "" }, { errorMap: frZodErrorMap });
     if (r.success) throw new Error("should fail");
     const { message, fields } = zodIssues(r.error);
-    expect(message).toBe("Titre : Ce champ est obligatoire");
-    expect(fields).toEqual([{ path: "title", message: "Ce champ est obligatoire" }]);
+    expect(message).toBe("Le titre est obligatoire. Entrez un titre pour continuer.");
+    expect(fields).toEqual([{ path: "title", message: "Le titre est obligatoire. Entrez un titre pour continuer." }]);
   });
 
   it("works as the global map too", () => {
@@ -78,7 +78,7 @@ describe("errorText", () => {
   it("translates known codes in both languages", () => {
     expect(errorText("not_found")).toBe("Introuvable.");
     expect(errorText("not_found", "en")).toBe("Not found.");
-    expect(errorText("client_required", "fr")).toBe("Choisissez un client.");
+    expect(errorText("client_required", "fr")).toBe("Le client est obligatoire. Choisissez un client dans la liste pour continuer.");
   });
   it("gives a generic French message for an unknown code, and keeps a sentence as it is", () => {
     expect(errorText("code_that_does_not_exist")).toBe("Une erreur est survenue. Réessayez.");

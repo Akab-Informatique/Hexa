@@ -7,7 +7,8 @@ import { api } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { useBranding } from "../../lib/theme";
 import { fmtDate, money, todayISO, useL, useLocale } from "../../lib/l";
-import { Chip, errCode, errMsg, useClients } from "../../components/kit";
+import { Chip, errCode, errMsg, useClients, useFieldErrors } from "../../components/kit";
+import { requiredMessage } from "@hexa/shared/errors";
 import { Modal } from "../../components/ui";
 import TaskDialog from "../tasks/TaskDialog";
 import { TaskLink } from "./ApprovalsPage";
@@ -56,6 +57,7 @@ export function InvoiceDialog({ id, onClose, onChanged, onStatement }: { id: str
   const [task, setTask] = useState<string | null>(null);
   const [pay, setPay] = useState<null | { amount: string; method: string; reference: string; paidOn: string }>(null);
   const [error, setError] = useState("");
+  const fe = useFieldErrors();
   const [send, setSend] = useState<null | "sent" | "reminder">(null);
   const [preview, setPreview] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
@@ -81,9 +83,17 @@ export function InvoiceDialog({ id, onClose, onChanged, onStatement }: { id: str
   const manage = can("accounting.invoices.manage");
   const showSheet = sheet || (d && d.status !== "draft");
   const refreshAll = async () => { await onChanged(); await detail.refetch(); };
-  const run = async (fn: () => Promise<unknown>, close = false) => { setError(""); try { await fn(); await refreshAll(); if (close) onClose(); } catch (e) { setError(codeText(errCode(e), l)); } };
+  const run = async (fn: () => Promise<unknown>, close = false) => { setError(""); fe.clear(); try { await fn(); await refreshAll(); if (close) onClose(); } catch (e) { setError(codeText(errCode(e), l)); fe.from(e); } };
 
-  const save = () => run(async () => {
+  const save = () => {
+    // A French message and a highlighted field before anything is sent.
+    const missing: Record<string, string> = {};
+    if (!id && !clientId) missing.clientId = requiredMessage("clientId");
+    if (!rows.some((r) => r.description.trim())) missing.lines = requiredMessage("lines");
+    if (Object.keys(missing).length) { fe.set(missing); setError(Object.values(missing)[0]!); return Promise.resolve(); }
+    return saveNow();
+  };
+  const saveNow = () => run(async () => {
     const payload = { lines: rows.filter((r) => r.description.trim()).map((r) => ({ ...(r.id ? { id: r.id } : {}), description: r.description, note: r.note ?? "", unit: r.unit ?? "", quantity: Number(r.quantity), unitPrice: Number(r.unitPrice), taxable: r.taxable })), issueDate: issueDate ?? d?.issueDate, dueDate: dueDate ?? d?.dueDate, poNumber: po ?? d?.poNumber ?? "", notes: notes ?? d?.notes, ...(d && feeToggle !== null ? { adminFeeApplies: feeToggle } : {}) };
     if (id) await api(`/api/accounting/invoices/${id}`, { method: "PUT", body: payload }); else await api("/api/accounting/invoices", { body: { clientId, ...payload } });
   }, true);
@@ -157,7 +167,7 @@ export function InvoiceDialog({ id, onClose, onChanged, onStatement }: { id: str
       ) : (
         <>
           <div className="mb-4 grid gap-x-4 sm:grid-cols-4">
-            <label className="mb-3"><span className="label">Client</span>{d ? <div className="py-2 text-sm font-medium">{d.clientName}</div> : <select className="input" value={clientId} onChange={(e) => setClientId(e.target.value)}><option value="">—</option>{clients.data?.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>}</label>
+            <label className="mb-3"><span className="label">Client</span>{d ? <div className="py-2 text-sm font-medium">{d.clientName}</div> : <select className="input" data-field="clientId" aria-invalid={fe.errors.clientId ? true : undefined} value={clientId} onChange={(e) => { setClientId(e.target.value); fe.clear("clientId"); }}><option value="">—</option>{clients.data?.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>}{fe.errors.clientId && <span role="alert" className="mt-1 block text-xs text-danger">{fe.errors.clientId}</span>}</label>
             <label className="mb-3"><span className="label">{l("Date d'émission", "Issue date")}</span><input className="input" type="date" value={issueDate ?? d?.issueDate ?? todayISO()} onChange={(e) => setIssueDate(e.target.value)} /></label>
             <label className="mb-3"><span className="label">{l("Échéance", "Due date")}</span><input className="input" type="date" value={dueDate ?? d?.dueDate ?? ""} onChange={(e) => setDueDate(e.target.value)} /></label>
             <label className="mb-3"><span className="label">{l("# bon de commande", "PO number")}</span><input className="input" value={po ?? d?.poNumber ?? ""} onChange={(e) => setPo(e.target.value)} /></label>
@@ -166,7 +176,7 @@ export function InvoiceDialog({ id, onClose, onChanged, onStatement }: { id: str
           <div className="overflow-x-auto"><table className="grid"><thead><tr><th>{l("Description", "Description")}</th><th style={{ width: 80 }}>{l("Qté", "Qty")}</th><th style={{ width: 110 }}>{l("Prix unitaire", "Unit price")}</th><th style={{ width: 60 }}>{l("Taxable", "Tax")}</th><th style={{ width: 100 }} className="text-right">{l("Montant", "Amount")}</th><th style={{ width: 36 }} /></tr></thead>
             <tbody>{rows.map((r, i) => (
               <Fragment key={i}><tr>
-                <td><input className="input" value={r.description} onChange={(e) => setRow(i, { description: e.target.value })} />{r.workedHours != null && <WorkedGap worked={r.workedHours} billed={Number(r.quantity) || 0} />}{r.taskId && <div className="mt-1"><TaskLink id={r.taskId} title={r.taskTitle} onOpen={setTask} /></div>}</td>
+                <td><input className="input" {...(i === rows.findIndex((x) => !x.description.trim()) ? { "data-field": "lines" } : {})} aria-invalid={fe.errors.lines && !r.description.trim() ? true : undefined} value={r.description} onChange={(e) => { setRow(i, { description: e.target.value }); fe.clear("lines"); }} />{r.workedHours != null && <WorkedGap worked={r.workedHours} billed={Number(r.quantity) || 0} />}{r.taskId && <div className="mt-1"><TaskLink id={r.taskId} title={r.taskTitle} onOpen={setTask} /></div>}</td>
                 <td><input className="input" type="number" step="0.01" value={r.quantity} onChange={(e) => setRow(i, { quantity: e.target.value as unknown as number })} /></td>
                 <td><input className="input" type="number" step="0.01" value={r.unitPrice} onChange={(e) => setRow(i, { unitPrice: e.target.value as unknown as number })} /></td>
                 <td className="text-center"><input type="checkbox" className="h-4 w-4 accent-[var(--brand)]" checked={r.taxable} onChange={(e) => setRow(i, { taxable: e.target.checked })} /></td>
@@ -176,6 +186,7 @@ export function InvoiceDialog({ id, onClose, onChanged, onStatement }: { id: str
               <tr className="border-b border-white/10"><td colSpan={6}><input className="input !py-1 text-xs" maxLength={1000} placeholder={l("Note sous la ligne (facultatif, imprimée sur la facture)", "Note under the line (optional, printed on the invoice)")} value={r.note ?? ""} onChange={(e) => setRow(i, { note: e.target.value })} /></td></tr>
               </Fragment>))}
               {d && feeOn && <tr className="opacity-80"><td><input className="input" disabled value={feeDesc} readOnly /></td><td /><td /><td className="text-center text-xs text-muted">✓</td><td className="text-right">{money(calc.feeLine ? calc.fee : 0, loc)}</td><td /></tr>}</tbody></table></div>
+          {fe.errors.lines && <p role="alert" className="mt-1 text-xs text-danger">{fe.errors.lines}</p>}
           {d && (d.rates.adminFee?.enabled || d.adminFeeApplies) && <label className="mt-2 flex items-center gap-2 text-xs"><input type="checkbox" className="h-4 w-4 accent-[var(--brand)]" checked={feeOn} onChange={(e) => setFeeToggle(e.target.checked)} />{l(`Frais d'administration (${feePercent} %) sur cette facture`, `Administration fee (${feePercent}%) on this invoice`)}</label>}
           <button className="btn mt-2" onClick={() => setLines([...rows, { description: "", quantity: 1, unitPrice: 0, taxable: true }])}><Plus size={14} />{l("Ligne", "Line")}</button>
           <div className="ml-auto mt-4 w-full max-w-xs space-y-1 text-sm">
@@ -222,7 +233,7 @@ export function InvoiceDialog({ id, onClose, onChanged, onStatement }: { id: str
           {d && manage && d.paid === 0 && (d.status === "draft" || d.status === "sent") && <button className="btn btn-danger" onClick={() => { if (window.confirm(l("Annuler cette facture ? Le travail sera remis à facturer.", "Void this invoice? The work goes back to be billed."))) void action("void"); }}>{l("Annuler la facture", "Void")}</button>}
         </div>
         <div className="flex gap-2"><button className="btn" onClick={onClose}>{l("Fermer", "Close")}</button>
-          {draft && !sheet && <button className="btn" disabled={!d && !clientId} onClick={() => void save()}>{l("Enregistrer", "Save")}</button>}
+          {draft && !sheet && <button className="btn" onClick={() => void save()}>{l("Enregistrer", "Save")}</button>}
           {d && manage && d.status === "draft" && <button className="btn btn-primary" onClick={() => setPreview(true)}>{l("Envoyer (finaliser)", "Send (finalize)")}</button>}</div>
       </div>
       {d?.firmPayTaskId && <p className="mt-3 text-xs text-muted">{l("Tâche de paiement créée", "Payment task created")} → <Link className="text-[var(--brand)] underline" to={`/tasks?open=${d.firmPayTaskId}`} onClick={onClose}>{l("Ouvrir la tâche", "Open the task")}</Link></p>}
