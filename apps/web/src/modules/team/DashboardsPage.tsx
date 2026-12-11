@@ -7,6 +7,7 @@ import { useL } from "../../lib/l";
 import { errMsg, useUsers } from "../../components/kit";
 import { Modal, PageHeader } from "../../components/ui";
 import { WIDGETS } from "./widgets";
+import MyNumbers from "./MyNumbers";
 
 interface Widget { id: string; type: string; size: number; taskType?: "standard" | "impot" }
 interface Dash {
@@ -59,6 +60,8 @@ export default function DashboardsPage() {
     <>
       <PageHeader title={l("Tableau de bord", "Dashboard")} subtitle={dash.isOwner || dash.builtin ? undefined : `${l("Partagé par", "Shared by")} ${dash.ownerName}`}
         actions={can("team.dashboard.edit") && <button className="btn" onClick={() => setNaming({ name: "" })}><Plus size={15} />{l("Nouveau", "New")}</button>} />
+
+      <MyNumbers />
 
       <div className="mb-4 flex flex-wrap items-center gap-2" role="tablist">
         {list.data?.map((d) => (

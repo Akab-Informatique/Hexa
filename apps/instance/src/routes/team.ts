@@ -7,6 +7,7 @@ import { requirePermission, type Env } from "../auth/session.ts";
 import { taskVisibleSql, isAssigneeSql, ASSIGNEES_JSON } from "../lib/taskAssignees.ts";
 import { dueInstant, isDueWithin48h } from "../lib/dueSoon.ts";
 import { quebecToday } from "../lib/quebecDate.ts";
+import { myNumbers } from "../lib/myNumbers.ts";
 import { auth, body, camel, camelRows, can, fail, isUuid } from "./util.ts";
 
 export const teamRoutes = new Hono<Env>();
@@ -112,6 +113,11 @@ teamRoutes.get("/due-48h", requirePermission("tasks.view", "command.pipeline.vie
     .map((t) => ({ ...t, overdue: dueInstant(t.dueDate, t.dueTime) <= now.getTime() }))
     .filter((t) => t.overdue || isDueWithin48h(t.dueDate, t.dueTime, now));
   return c.json({ items });
+});
+
+/** "Pour moi": the logged-in user's own figures, nobody else's (tasks, hours, items to approve). Any signed-in user with tasks or timesheet access. */
+teamRoutes.get("/my-numbers", requirePermission("tasks.view", "command.pipeline.view", "mytools.timesheet.use", "mytools.timesheet.manage"), async (c) => {
+  return c.json(await myNumbers(pool, auth(c).user.id, quebecToday(new Date())));
 });
 
 /** Without the team right only the person's own dashboards exist for them (no built-in team dashboard, nothing shared by others). */
