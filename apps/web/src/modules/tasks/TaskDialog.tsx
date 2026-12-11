@@ -5,10 +5,10 @@ import { MIN_TIMER_SECONDS } from "@hexa/shared";
 import { api } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { fmtDate, useL, useLocale } from "../../lib/l";
-import { Chip, errMsg, FormFields, useUsers, type FieldDef } from "../../components/kit";
+import { Chip, errMsg, FormFields, useClients, useFieldErrors, useUsers, validateRequired, type FieldDef } from "../../components/kit";
 import { Modal } from "../../components/ui";
 import FilePreview from "../../components/FilePreview";
-import type { TaskRow } from "./TasksPage";
+import { TaskTypeBadge, type TaskRow } from "./TasksPage";
 import { AddTimeDialog, autoStartPref, clock, EditTimeDialog, LogTimeDialog, minLabel, setAutoStartPref, useElapsed, useTimerActions, useTimerState, SHORT_NOTICE, type Stopped, type TaskTimeEntry } from "./timer";
 
 interface Full extends TaskRow {
@@ -37,6 +37,7 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
   const open = useQuery({ queryKey: ["tasks-open-list"], queryFn: () => api<TaskRow[]>("/api/tasks?status=open&parent=none") });
   const [values, setValues] = useState<Record<string, unknown> | null>(null);
   const [error, setError] = useState("");
+  const fe = useFieldErrors();
   const [busy, setBusy] = useState(false);
   const [newItem, setNewItem] = useState("");
   const [draftItems, setDraftItems] = useState<string[]>([]); // bullet points of a task not saved yet
@@ -51,10 +52,15 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
   const [auto, setAuto] = useState(autoStartPref);
   const [log, setLog] = useState<Stopped | null>(null);
   const [editEntry, setEditEntry] = useState<TaskTimeEntry | null>(null);
+  const [changeClient, setChangeClient] = useState(false);
+  const [pickEntry, setPickEntry] = useState<TaskTimeEntry | null>(null); // administrator: one entry picked, to edit or delete
+  const isTimeAdmin = can("mytools.timesheet.adminedit");
   const [addTime, setAddTime] = useState(false);
   const [closing, setClosing] = useState(false);
   const [short, setShort] = useState(false); // last stop was under 5 min: nothing recorded
   const closeOk = useRef(false);
+  const clientOk = useRef(false);
+  const [impact, setImpact] = useState<null | { total: number; movable: number; billed: number }>(null); // the client was changed and the task has time: confirm first
   const tried = useRef(false);
   const segs = useQuery({ queryKey: ["task-segments", taskId], queryFn: () => api<{ id: string; minutes: number; startedAt: string }[]>(`/api/tasks/${taskId}/segments`), enabled: Boolean(taskId) && timer.enabled });
   const runHere = Boolean(taskId) && timer.state?.running?.taskId === taskId;
@@ -74,17 +80,20 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
   const newClientId = !taskId && typeof (values ?? defaults)?.clientId === "string" ? String((values ?? defaults)?.clientId) : "";
   const resourceQ = useQuery({ queryKey: ["client-resource", newClientId], queryFn: () => api<{ resource?: { id: string | null; name: string | null } }>(`/api/clients/${newClientId}`), enabled: Boolean(newClientId), retry: false });
   const t = detail.data;
-  if (taskId && !t) return null;
   const form = values ?? (t
-    ? { ...t, assigneeId: t.assigneeId ?? "", clientId: t.clientId ?? "", dueDate: t.dueDate ?? "", startDate: t.startDate ?? "", startTime: t.startTime ?? "", dueTime: t.dueTime ?? "", remindEveryDays: t.remindEveryDays ?? "", estimateMinutes: t.estimateMinutes ?? "", waitsForId: t.waitsForId ?? "", tags: t.tags.join(", "), recEvery: t.recurrence?.every ?? "", recUnit: t.recurrence?.unit ?? "week", recUntil: t.recurrence?.until ?? "" }
+    ? { ...t, assigneeId: t.assigneeId ?? "", clientId: t.clientId ?? "", dueDate: t.dueDate ?? "", startDate: t.startDate ?? "", startTime: t.startTime ?? "", dueTime: t.dueTime ?? "", remindEveryDays: t.remindEveryDays ?? "", estimateMinutes: t.estimateMinutes ?? "", waitsForId: t.waitsForId ?? "", tags: t.tags.join(", "), taskType: t.taskType ?? "standard", hourlyRate: t.hourlyRate ?? "", recEvery: t.recurrence?.every ?? "", recUnit: t.recurrence?.unit ?? "week", recUntil: t.recurrence?.until ?? "" }
     : { status: "todo", priority: "normal", kind: "normal", visibility: "team", assigneeId: me.user?.id, recUnit: "week", ...defaults });
   const editable = !t || can("tasks.manage", "command.pipeline.manage") || t.createdBy === me.user?.id || Boolean(t.assignees?.some((a) => a.id === me.user?.id)) || t.assigneeId === me.user?.id;
+  const canRate = can("clients.billing.manage", "accounting.approvals.manage", "accounting.invoices.manage");
+  const links = useQuery({ queryKey: ["task-client-links", form.clientId], queryFn: () => api<{ id: string; clientId: string; name: string; kind: string; label: string }[]>(`/api/tasks/client-links/${form.clientId}`), enabled: Boolean(form.clientId) && (editable || form.taskType === "impot") });
+  if (taskId && !t) return null; // after every hook (rules of hooks)
+  const kindLabel = (k: string, label: string) => (k === "spouse" ? l("Conjoint(e)", "Spouse") : k === "married" ? l("Marié(e)", "Married") : k === "parent" ? l("Parent", "Parent") : k === "child" ? l("Enfant", "Child") : label || l("Autre", "Other"));
   const selViewers = viewerIds ?? t?.viewers.map((v) => v.id) ?? [];
   // New task with a client: the client's resource person is the default assignee, until the user picks people.
   const defaultsGive = Boolean(defaults && ("assigneeIds" in defaults || "assigneeId" in defaults));
   const resourceId = !defaultsGive && assigneeIds === null && newClientId ? resourceQ.data?.resource?.id ?? null : null;
   const selAssignees = assigneeIds ?? (t ? (t.assignees ?? []).map((a) => a.id) : resourceId ? [resourceId] : defaultAssignees(defaults, me.user?.id));
-  const refresh = async () => { await qc.invalidateQueries({ queryKey: ["task", taskId] }); await qc.invalidateQueries({ queryKey: ["tasks"] }); await qc.invalidateQueries({ queryKey: ["pipeline"] }); await qc.invalidateQueries({ queryKey: ["tasks-open-list"] }); };
+  const refresh = async () => { await qc.invalidateQueries({ queryKey: ["task", taskId] }); await qc.invalidateQueries({ queryKey: ["tasks"] }); await qc.invalidateQueries({ queryKey: ["tasks-counts"] }); await qc.invalidateQueries({ queryKey: ["pipeline"] }); await qc.invalidateQueries({ queryKey: ["tasks-open-list"] }); };
 
   const fields: FieldDef[] = [
     { name: "title", label: ["Titre", "Title"], required: true, span: 2 },
@@ -92,6 +101,8 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
     { name: "status", label: ["Statut", "Status"], type: "select", required: true, options: [{ value: "todo", label: ["Nouvelle", "New"] }, { value: "taken", label: ["Prise en charge", "Taken over"] }, { value: "doing", label: ["En cours", "In progress"] }, { value: "blocked", label: ["En attente du client", "Waiting for customer"] }, { value: "done", label: ["Terminée", "Completed"] }] },
     { name: "priority", label: ["Priorité", "Priority"], type: "select", required: true, options: [{ value: "low", label: ["Basse", "Low"] }, { value: "normal", label: ["Normale", "Normal"] }, { value: "high", label: ["Haute", "High"] }, { value: "urgent", label: ["Urgente", "Urgent"] }] },
     { name: "clientId", label: ["Client", "Client"], type: "client", required: true },
+    { name: "taskType", label: ["Type (Standard / Impôt)", "Type (Standard / Tax)"], type: "select", required: true, options: [{ value: "standard", label: ["Standard", "Standard"] }, { value: "impot", label: ["Impôt", "Tax"] }] },
+    ...(canRate ? [{ name: "hourlyRate", label: ["Taux horaire de la tâche", "Task hourly rate"] as [string, string], type: "number" as const, hint: ["Facultatif : remplace le taux du client pour le temps de cette tâche", "Optional: replaces the client rate for this task's time"] as [string, string] }] : []),
     { name: "kind", label: ["Type de tâche", "Kind of task"], type: "select", required: true, options: [{ value: "normal", label: ["Normale", "Normal"] }, { value: "continuous", label: ["Continue (rappel tous les n jours)", "Continuous (reminder every n days)"] }, { value: "daily", label: ["Quotidienne (recommence chaque jour)", "Daily (starts over each day)"] }] },
     ...(form.kind === "continuous" ? [{ name: "remindEveryDays", label: ["Rappel tous les (jours)", "Remind every (days)"] as [string, string], type: "number" as const }] : []),
     { name: "startDate", label: ["Début", "Start"], type: "date" }, { name: "startTime", label: ["Pas avant (heure)", "Not before (time)"], placeholder: "09:00", hint: ["Planifiée à partir de cette heure le jour du début", "Planned from that time on the start day"] },
@@ -118,6 +129,15 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
     const v = form as Record<string, unknown>;
     // Completing a task with time not yet entered: ask what to do with it.
     if (taskId && t && v.status === "done" && t.status !== "done" && timer.enabled && ((runHere && elapsed >= MIN_TIMER_SECONDS) || pendingHere.length > 0) && !closeOk.current) { setClosing(true); return; }
+    // Changing the client moves the task's time with it: say how much, and what is already invoiced and stays.
+    if (taskId && t && v.clientId && v.clientId !== t.clientId && !clientOk.current) {
+      try { const im = await api<{ total: number; movable: number; billed: number }>(`/api/tasks/${taskId}/client-change-impact?to=${String(v.clientId)}`); if (im.total > 0) { setImpact(im); return; } }
+      catch (e) { setError(errMsg(e)); return; }
+    }
+    clientOk.current = false;
+    const missing = validateRequired(fields.filter((f) => f.name === "title" || f.name === "clientId"), v, (f) => l(...f.label)); // French message + highlighted field, before anything is sent
+    if (Object.keys(missing).length) { fe.set(missing); setError(Object.values(missing)[0]!); return; }
+    fe.clear();
     setBusy(true); setError("");
     const body = {
       title: v.title, description: v.description ?? "", status: v.status, priority: v.priority, visibility: v.visibility,
@@ -125,31 +145,38 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
       assigneeIds: selAssignees, clientId: v.clientId || null, startDate: v.startDate || null, dueDate: v.dueDate || null,
       estimateMinutes: v.estimateMinutes === "" || v.estimateMinutes == null ? null : Number(v.estimateMinutes), waitsForId: v.waitsForId || null,
       tags: String(v.tags ?? "").split(",").map((s) => s.trim()).filter(Boolean),
+      taskType: v.taskType === "impot" ? "impot" : "standard",
+      ...(canRate ? { hourlyRate: v.hourlyRate === "" || v.hourlyRate == null ? null : Number(v.hourlyRate) } : {}),
       recurrence: v.recEvery ? { every: Number(v.recEvery), unit: v.recUnit, until: v.recUntil || null } : null,
       viewerIds: v.visibility === "selected" ? selViewers : [],
       ...(taskId ? {} : { checklist: [...draftItems, ...(newItem.trim() ? [newItem.trim()] : [])] }),
     };
     try {
-      if (taskId) await api(`/api/tasks/${taskId}`, { method: "PATCH", body });
-      else {
+      if (taskId) {
+        const res = await api<{ warning?: { code: string; count: number } }>(`/api/tasks/${taskId}`, { method: "PATCH", body });
+        if (res?.warning?.code === "billed_time_not_moved") window.alert(l(`${res.warning.count} entrée(s) de temps déjà facturée(s) sont restées sur l'ancien client.`, `${res.warning.count} time entr${res.warning.count > 1 ? "ies" : "y"} already invoiced stayed with the previous client.`));
+      } else {
         const made = await api<{ id: string }>("/api/tasks", { body });
         if (mail) {
           try { await api(`/api/tasks/${made.id}/from-mail`, { body: { messageId: mail.messageId, ...(mail.mailbox ? { mailbox: mail.mailbox } : {}) } }); }
-          catch (e) { await refresh(); setError(l("Tâche créée, mais le courriel n'a pas pu être joint : ", "Task created, but the e-mail could not be attached: ") + errMsg(e, "Error")); setBusy(false); return; }
+          catch (e) { await refresh(); setError(l("Tâche créée, mais le courriel n'a pas pu être joint : ", "Task created, but the e-mail could not be attached: ") + errMsg(e)); setBusy(false); return; }
         }
       }
       await refresh(); onClose();
-    } catch (e) { const m = errMsg(e, l("Erreur", "Error")); setError(m.includes("client_required") ? l("Choisissez un client", "Choose a client") : m); } finally { setBusy(false); }
+    } catch (e) { const m = errMsg(e); setError(m); fe.from(e); } finally { setBusy(false); }
   };
 
-  const act = async (fn: () => Promise<unknown>) => { try { await fn(); await refresh(); } catch (e) { setError(errMsg(e, "Error")); } };
+  const act = async (fn: () => Promise<unknown>) => { try { await fn(); await refresh(); } catch (e) { setError(errMsg(e)); } };
 
   return (
-    <Modal title={taskId ? l("Tâche", "Task") : l("Nouvelle tâche", "New task")} onClose={onClose} xl>
+    <Modal title={taskId ? `${l("Tâche", "Task")}${t?.number != null ? ` #${t.number}` : ""}` : l("Nouvelle tâche", "New task")} onClose={onClose} xl>
       {!taskId && mail && (
         <div className="glass-flat mb-5 flex items-start gap-3 p-3.5 text-sm"><Mail size={17} className="mt-0.5 shrink-0 text-muted" />
           <span>{l("Le courriel sera joint à la tâche", "The e-mail will be attached to the task")}{mail.attachments.length ? l(` avec ses ${mail.attachments.length} pièce(s) jointe(s)`, ` with its ${mail.attachments.length} attachment(s)`) : ""}.
             <span className="mt-0.5 block text-xs text-muted">{l("La description ci-dessous n'est qu'un résumé : le courriel complet est dans les fichiers de la tâche.", "The description below is only a summary: the whole e-mail is in the task's files.")}</span></span></div>)}
+      {t?.taskType === "impot" && <p className="mb-2"><TaskTypeBadge type="impot" /></p>}
+      {taskId && t && editable && <p className="mb-3 flex flex-wrap items-center gap-2 text-sm"><span className="text-muted">{l("Client :", "Client:")}</span><b>{t.clientName ?? l("aucun", "none")}</b>
+        <button type="button" className="btn !py-1 text-xs" onClick={() => setChangeClient(true)}>{l("Changer de client", "Change client")}</button></p>}
       {t?.isWaiting && <p className="mb-3 text-sm text-warn">⏳ {l("En attente de", "Waiting for")}: {t.waitsForTitle}</p>}
       {taskId && timer.enabled && t && (
         <div className="glass-flat mb-4 flex flex-wrap items-center gap-3 p-3 text-sm">
@@ -188,7 +215,7 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
         </div>
       )}
       <fieldset disabled={!editable} className="min-w-0 border-0 p-0">
-        <FormFields fields={fields.slice(0, 2)} values={form} onChange={setValues} />
+        <FormFields fields={fields.slice(0, 2)} values={form} onChange={setValues} errors={fe.errors} onEdit={fe.clear} />
         <div className="mb-5">
           <h3 className="mb-2 text-sm font-semibold">{l("Points à faire", "Bullet points")}{t ? ` (${t.checklist.filter((c) => c.done).length}/${t.checklist.length})` : draftItems.length ? ` (${draftItems.length})` : ""}</h3>
           <ul className="mb-2 space-y-1.5">
@@ -210,7 +237,14 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
               <button type="button" className="btn" onClick={() => void addItems()} aria-label={l("Ajouter", "Add")}><Plus size={15} /></button>
             </div>)}
         </div>
-        <FormFields fields={fields.slice(2)} values={form} onChange={setValues} />
+        <FormFields fields={fields.slice(2)} values={form} onChange={setValues} errors={fe.errors} onEdit={fe.clear} />
+        {(editable || form.taskType === "impot") && Boolean(links.data?.length) && (
+          <div className="mb-4"><span className="label">{l("Personnes liées", "Linked persons")}</span>
+            <div className="flex flex-wrap items-center gap-2">{links.data!.map((k) => (
+              <span key={k.id} className="inline-flex items-center gap-1">
+                {editable ? <button type="button" className="chip cursor-pointer" title={l("Mettre cette tâche sur ce client", "Move this task to this client")} onClick={() => setValues({ ...form, clientId: k.clientId })}>{k.name} · {kindLabel(k.kind, k.label)}</button> : <span className="chip">{k.name} · {kindLabel(k.kind, k.label)}</span>}
+                <a href={`/clients/${k.clientId}`} target="_blank" rel="noreferrer" className="text-xs" aria-label={l("Ouvrir le client dans un nouvel onglet", "Open the client in a new tab")}>{l("ouvrir", "open")}</a>
+              </span>))}</div></div>)}
         {!form.clientId && <p role="alert" className="mt-1 text-sm text-danger">{l("Choisissez un client", "Choose a client")}{t ? l(" : cette tâche n'a pas de client, assignez-en un.", ": this task has no client, please assign one.") : ""}</p>}
         <div className="mb-4"><span className="label">{l("Assignée à", "Assigned to")}{resourceId && <span className="ml-2 text-xs font-normal text-muted">{l("Personne ressource du client", "Client resource person")}</span>}</span>
           <div className="flex flex-wrap gap-2">{users.data?.map((u) => {
@@ -225,7 +259,7 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
             })}</div></div>
         )}
         <details className="mb-4"><summary className="cursor-pointer text-sm text-muted">{l("Récurrence", "Recurrence")}{form.recEvery ? ` · ${form.recEvery} ${form.recUnit}` : ""}</summary>
-          <div className="mt-3"><FormFields fields={recFields} values={form} onChange={setValues} /></div>
+          <div className="mt-3"><FormFields fields={recFields} values={form} onChange={setValues} errors={fe.errors} onEdit={fe.clear} /></div>
         </details>
       </fieldset>
 
@@ -253,10 +287,10 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
             <div className="mb-4 overflow-x-auto">
               <table className="w-full text-sm">
                 <tbody>{t.timeEntries.map((e) => (
-                  <tr key={e.id} className="border-b border-white/5 align-top"><td className="py-1.5 pr-3 whitespace-nowrap text-muted">{fmtDate(e.workDate, loc)}</td><td className="py-1.5 pr-3 whitespace-nowrap">{e.userName}</td>
-                    <td className="py-1.5 pr-3 text-muted">{e.description || "—"}{e.mine && e.billable != null && <> <Chip tone={e.billable ? "ok" : "off"}>{e.billable ? l("Facturable", "Billable") : l("Non facturable", "Not billable")}</Chip></>}</td>
-                    <td className="py-1.5 whitespace-nowrap text-right">{minLabel(e.minutes)}</td>
-                    <td className="py-1.5 pl-2 whitespace-nowrap text-right">{e.editable && <span className="inline-flex gap-1">
+                  <tr key={e.id} className={`border-b border-white/5 align-top ${isTimeAdmin ? "cursor-pointer hover:bg-black/5" : ""}`} onClick={isTimeAdmin ? () => setPickEntry(e) : undefined}><td className="py-1.5 pr-3 whitespace-nowrap text-muted">{fmtDate(e.workDate, loc)}</td><td className="py-1.5 pr-3 whitespace-nowrap">{e.userName}</td>
+                    <td className="py-1.5 pr-3 text-muted">{e.description || "—"}{e.billable != null && <> <Chip tone={e.billable ? "ok" : "off"}>{e.billable ? l("Facturable", "Billable") : l("Non facturable", "Not billable")}</Chip></>}</td>
+                    <td className="py-1.5 whitespace-nowrap text-right">{minLabel(e.minutes)}{e.invoiced && <> <Chip tone="off">{l("Facturé", "Invoiced")}</Chip></>}</td>
+                    <td className="py-1.5 pl-2 whitespace-nowrap text-right" onClick={(ev) => ev.stopPropagation()}>{e.editable && <span className="inline-flex gap-1">
                       <button type="button" className="text-muted hover:text-[var(--fg)]" onClick={() => setEditEntry(e)} aria-label={l("Modifier le temps", "Edit time")} title={l("Modifier", "Edit")}><Pencil size={13} /></button>
                       <button type="button" className="text-muted hover:text-danger" onClick={() => { if (window.confirm(l("Supprimer cette entrée de temps ?", "Delete this time entry?"))) void act(() => api(`/api/time/entries/${e.id}`, { method: "DELETE" })); }} aria-label={l("Supprimer le temps", "Delete time")} title={l("Supprimer", "Delete")}><Trash2 size={13} /></button>
                     </span>}</td></tr>
@@ -274,6 +308,14 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
       </div>
       {log && <LogTimeDialog seg={log} onClose={() => { setLog(null); void acts.refresh(); void detail.refetch(); }} />}
       {addTime && t && <AddTimeDialog task={{ id: t.id, title: t.title, clientId: t.clientId }} onClose={() => { setAddTime(false); void acts.refresh(); void detail.refetch(); }} />}
+      {impact && taskId && (
+        <Modal title={l("Changer le client de la tâche ?", "Change the task's client?")} onClose={() => setImpact(null)}>
+          <p className="mb-3 text-sm">{l(`Le temps de cette tâche suit le nouveau client : ${impact.movable} entrée(s) déplacée(s).`, `The task's time follows the new client: ${impact.movable} entr${impact.movable === 1 ? "y" : "ies"} moved.`)}</p>
+          {impact.billed > 0 && <p role="alert" className="mb-3 text-sm text-warn">{l(`Attention : ${impact.billed} entrée(s) déjà sur une facture (brouillon ou envoyée) ne seront pas déplacées et resteront sur l'ancien client.`, `Warning: ${impact.billed} entr${impact.billed === 1 ? "y" : "ies"} already on an invoice (draft or sent) will not be moved and stay with the previous client.`)}</p>}
+          <div className="flex justify-end gap-2"><button className="btn" onClick={() => setImpact(null)}>{l("Annuler", "Cancel")}</button><button className="btn btn-primary" onClick={() => { clientOk.current = true; setImpact(null); void save(); }}>{l("Confirmer le changement", "Confirm the change")}</button></div>
+        </Modal>)}
+      {changeClient && taskId && t && <ChangeClientDialog taskId={taskId} fromId={t.clientId} fromName={t.clientName} onClose={() => setChangeClient(false)} onDone={async () => { setChangeClient(false); await refresh(); }} />}
+      {pickEntry && <AdminEntryDialog entry={pickEntry} onClose={() => setPickEntry(null)} onEdit={() => { setEditEntry(pickEntry); setPickEntry(null); }} onDeleted={async () => { setPickEntry(null); await refresh(); }} />}
       {editEntry && <EditTimeDialog entry={editEntry} onClose={() => { setEditEntry(null); void detail.refetch(); }} />}
       {closing && (
         <Modal title={l("Du temps n'est pas saisi", "Some time is not logged")} onClose={() => setClosing(false)}>
@@ -305,7 +347,7 @@ function Files({ taskId, editable }: { taskId: string; editable: boolean }) {
       if (f.size > 5 * 1024 * 1024) throw new Error(l("Le fichier dépasse 5 Mo.", "The file is over 5 MB."));
       await api(`/api/pipeline/tasks/${taskId}/files`, { body: { name: f.name, type: f.type || undefined, data: await b64(f) } });
       await refresh();
-    } catch (e) { setError(errMsg(e, "Error")); }
+    } catch (e) { setError(errMsg(e)); }
   };
   return (
     <div className="mb-5">
@@ -317,10 +359,87 @@ function Files({ taskId, editable }: { taskId: string; editable: boolean }) {
             <span className="hidden shrink-0 text-xs text-muted sm:inline">{Math.max(1, Math.round(f.size / 1024))} KB · {f.byName}</span>
             <button type="button" className="btn !p-1.5" title={l("Aperçu", "Preview")} aria-label={l("Aperçu", "Preview")} onClick={() => setView(f)}><Eye size={14} /></button>
             <a className="btn !p-1.5" title={l("Télécharger", "Download")} aria-label={l("Télécharger", "Download")} href={`/api/pipeline/files/${f.id}`}><Download size={14} /></a>
-            {editable && <button className="text-muted hover:text-danger" aria-label="remove file" onClick={() => { setError(""); void api(`/api/pipeline/files/${f.id}`, { method: "DELETE" }).then(refresh).catch((e) => setError(errMsg(e, "Error"))); }}><Trash2 size={14} /></button>}</li>))}</ul>)}
+            {editable && <button className="text-muted hover:text-danger" aria-label="remove file" onClick={() => { setError(""); void api(`/api/pipeline/files/${f.id}`, { method: "DELETE" }).then(refresh).catch((e) => setError(errMsg(e))); }}><Trash2 size={14} /></button>}</li>))}</ul>)}
       {editable && <input type="file" className="input" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void upload(f); }} />}
       {error && <p role="alert" className="mt-1 text-sm text-danger">{error}</p>}
       {view && <FilePreview name={view.name} url={`/api/pipeline/files/${view.id}`} onClose={() => setView(null)} />}
     </div>
+  );
+}
+
+/** Administrator: one time entry of anyone, with Modifier / Supprimer. A deletion is confirmed first and audited; an invoiced entry is refused with the reason and the way out (credit note). */
+function AdminEntryDialog({ entry, onClose, onEdit, onDeleted }: { entry: TaskTimeEntry; onClose: () => void; onEdit: () => void; onDeleted: () => Promise<void> }) {
+  const l = useL();
+  const loc = useLocale();
+  const [confirming, setConfirming] = useState(false);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const del = async () => {
+    setBusy(true); setError("");
+    try { await api(`/api/time/entries/${entry.id}`, { method: "DELETE" }); await onDeleted(); }
+    catch (e) { setError(errMsg(e)); setConfirming(false); } finally { setBusy(false); }
+  };
+  return (
+    <Modal title={l("Entrée de temps", "Time entry")} onClose={onClose}>
+      <dl className="mb-4 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
+        <dt className="text-muted">{l("Employé", "Employee")}</dt><dd>{entry.userName}</dd>
+        <dt className="text-muted">{l("Date", "Date")}</dt><dd>{fmtDate(entry.workDate, loc)}</dd>
+        <dt className="text-muted">{l("Durée", "Duration")}</dt><dd className="font-semibold">{minLabel(entry.minutes)}</dd>
+        <dt className="text-muted">{l("Description", "Description")}</dt><dd>{entry.description || "—"}</dd>
+      </dl>
+      {entry.invoiced ? (
+        <p role="alert" className="mb-4 rounded-lg border border-warn/40 p-3 text-sm text-warn">{l("Ce temps est déjà facturé : il figure sur une facture et ne peut être ni modifié ni supprimé, sinon la facture ne correspondrait plus au temps saisi. Pour corriger le montant, créez une note de crédit sur cette facture (Comptabilité, Factures).", "This time is already invoiced: it is on an invoice and can be neither changed nor deleted, otherwise the invoice would no longer match the time logged. To correct the amount, create a credit note on that invoice (Accounting, Invoices).")}</p>
+      ) : confirming ? (
+        <p role="alert" className="mb-4 rounded-lg border border-danger/40 p-3 text-sm">{l(`Supprimer ${minLabel(entry.minutes)} saisies par ${entry.userName} le ${fmtDate(entry.workDate, loc)} ? Le temps est retiré de sa feuille de temps et des éléments à facturer. L'action est inscrite au journal d'audit (qui, quoi, quand, durée supprimée).`, `Delete ${minLabel(entry.minutes)} logged by ${entry.userName} on ${fmtDate(entry.workDate, loc)}? The time is removed from their timesheet and from the items to bill. The action is recorded in the audit log (who, what, when, deleted duration).`)}</p>
+      ) : null}
+      {error && <p role="alert" className="mb-3 text-sm text-danger">{error}</p>}
+      <div className="flex flex-wrap justify-end gap-2">
+        <button className="btn" onClick={onClose}>{l("Fermer", "Close")}</button>
+        {!entry.invoiced && !confirming && <><button className="btn" onClick={onEdit}><Pencil size={14} />{l("Modifier", "Edit")}</button><button className="btn btn-danger" onClick={() => setConfirming(true)}><Trash2 size={14} />{l("Supprimer", "Delete")}</button></>}
+        {!entry.invoiced && confirming && <><button className="btn" onClick={() => setConfirming(false)}>{l("Annuler", "Cancel")}</button><button className="btn btn-danger" disabled={busy} onClick={() => void del()}><Trash2 size={14} />{l("Confirmer la suppression", "Confirm deletion")}</button></>}
+      </div>
+    </Modal>
+  );
+}
+
+/** "Changer de client": search, pick, then a confirmation that says how much time follows and what is already invoiced and stays. */
+function ChangeClientDialog({ taskId, fromId, fromName, onClose, onDone }: { taskId: string; fromId: string | null; fromName: string | null; onClose: () => void; onDone: () => Promise<void> }) {
+  const l = useL();
+  const clients = useClients();
+  const [q, setQ] = useState("");
+  const [to, setTo] = useState<{ id: string; name: string } | null>(null);
+  const [impact, setImpact] = useState<null | { total: number; movable: number; billed: number }>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const list = (clients.data ?? []).filter((c) => c.id !== fromId && c.name.toLowerCase().includes(q.trim().toLowerCase())).slice(0, 50);
+  const pick = async (c: { id: string; name: string }) => {
+    setError(""); setBusy(true);
+    try { setImpact(await api(`/api/tasks/${taskId}/client-change-impact?to=${c.id}`)); setTo(c); } catch (e) { setError(errMsg(e)); } finally { setBusy(false); }
+  };
+  const confirm = async () => {
+    if (!to) return;
+    setBusy(true); setError("");
+    try {
+      const res = await api<{ warning?: { code: string; count: number } }>(`/api/tasks/${taskId}`, { method: "PATCH", body: { clientId: to.id } });
+      if (res?.warning?.code === "billed_time_not_moved") window.alert(l(`${res.warning.count} entrée(s) de temps déjà facturée(s) sont restées sur l'ancien client.`, `${res.warning.count} time entr${res.warning.count > 1 ? "ies" : "y"} already invoiced stayed with the previous client.`));
+      await onDone();
+    } catch (e) { setError(errMsg(e)); } finally { setBusy(false); }
+  };
+  return (
+    <Modal title={l("Changer de client", "Change client")} onClose={onClose}>
+      {!to ? <>
+        <input className="input mb-2" autoFocus placeholder={l("Rechercher un client…", "Search clients…")} value={q} onChange={(e) => setQ(e.target.value)} aria-label={l("Rechercher un client", "Search clients")} />
+        <ul className="mb-3 max-h-64 overflow-auto">{list.map((c) => <li key={c.id}><button type="button" disabled={busy} className="w-full rounded px-2 py-1.5 text-left text-sm hover:bg-black/5" onClick={() => void pick(c)}>{c.name}</button></li>)}
+          {!list.length && <li className="px-2 py-1.5 text-sm text-muted">{l("Aucun client trouvé.", "No client found.")}</li>}</ul>
+      </> : <>
+        <p className="mb-3 text-sm">{l("Déplacer cette tâche de", "Move this task from")} <b>« {fromName ?? "—"} »</b> {l("vers", "to")} <b>« {to.name} »</b> ?</p>
+        {impact && impact.movable > 0 && <p className="mb-3 text-sm">{l(`Le temps pas encore facturé (${impact.movable} entrée(s), à approuver ou à facturer) suit la tâche et sera facturé à « ${to.name} ».`, `Time not yet invoiced (${impact.movable} entr${impact.movable === 1 ? "y" : "ies"}, to approve or to bill) follows the task and will be billed to "${to.name}".`)}</p>}
+        {impact && impact.billed > 0 && <p role="alert" className="mb-3 rounded-lg border border-warn/40 p-3 text-sm text-warn">{l(`Attention : ${impact.billed} entrée(s) de temps déjà facturée(s) restent sur la facture d'origine, au client « ${fromName ?? "—"} ». Pour les corriger, utilisez une note de crédit.`, `Warning: ${impact.billed} time entr${impact.billed === 1 ? "y" : "ies"} already invoiced stay on the original invoice, with "${fromName ?? "—"}". Use a credit note to correct them.`)}</p>}
+        <p className="mb-3 text-xs text-muted">{l("Le changement est inscrit dans l'historique de la tâche et au journal d'audit.", "The change is recorded in the task history and in the audit log.")}</p>
+      </>}
+      {error && <p role="alert" className="mb-3 text-sm text-danger">{error}</p>}
+      <div className="flex justify-end gap-2"><button className="btn" onClick={to ? () => { setTo(null); setImpact(null); } : onClose}>{to ? l("Retour", "Back") : l("Annuler", "Cancel")}</button>
+        {to && <button className="btn btn-primary" disabled={busy} onClick={() => void confirm()}>{l("Confirmer le changement", "Confirm the change")}</button>}</div>
+    </Modal>
   );
 }

@@ -25,6 +25,7 @@ export const MODULES: ModuleDef[] = [
       p("team.dashboard.share", "Partager des tableaux de bord", "Share dashboards"),
       p("team.dashboard.lock", "Verrouiller des tableaux de bord partagés", "Lock shared dashboards"),
       p("team.dashboard.manage", "Administrer les tableaux de bord partagés (sans en être le propriétaire)", "Administer shared dashboards (without owning them)"),
+      p("team.dashboard.team", "Voir les tableaux de bord d'équipe et les statistiques de groupe (administrateurs)", "See team dashboards and group-wide statistics (administrators)"),
       p("team.meeting.view", "Voir la rencontre d'équipe", "View the team meeting"),
       p("team.meeting.edit", "Ajouter des points à la rencontre", "Add meeting points"),
       p("team.meeting.manage", "Gérer la rencontre d'équipe", "Manage the team meeting"),
@@ -38,6 +39,7 @@ export const MODULES: ModuleDef[] = [
       p("mytools.timesheet.use", "Feuille de temps", "Timesheet"),
       p("mytools.timesheet.approve", "Approuver les feuilles de temps", "Approve timesheets"),
       p("mytools.timesheet.manage", "Saisir et corriger le temps des autres, rapports", "Enter and correct others' time, reports"),
+      p("mytools.timesheet.adminedit", "Modifier ou supprimer le temps de n'importe qui, même approuvé (administrateurs)", "Edit or delete anyone's time, even approved (administrators)"),
       p("mytools.expenses.use", "Dépenses", "Expenses"),
       p("mytools.expenses.approve", "Approuver les dépenses", "Approve expenses"),
       p("mytools.kb.view", "Voir la base de connaissances", "View the knowledge base"),
@@ -106,6 +108,7 @@ export const MODULES: ModuleDef[] = [
       p("accounting.vendors.manage", "Gérer les fournisseurs et paiements", "Manage vendors and payments"),
       p("accounting.clientbills.view", "Voir les factures reçues des clients", "View bills received from clients"),
       p("accounting.clientbills.manage", "Traiter les factures des clients et gérer leurs centres et postes", "Process client bills and manage their centres and accounts"),
+      p("accounting.reports.weekly", "Voir le rapport de facturation hebdomadaire (administrateurs)", "View the weekly billing report (administrators)"),
     ],
   },
   {
@@ -143,6 +146,7 @@ export const MODULES: ModuleDef[] = [
       p("admin.time.manage", "Gérer les types de temps et de dépenses", "Manage time and expense types"),
       p("admin.audit.view", "Voir le journal d'activité", "View the activity log"),
       p("admin.updates.install", "Installer les mises à jour", "Install updates"),
+      p("mailing.mass.send", "Envoyer un courriel à plusieurs clients", "Send an email to many clients"),
     ],
   },
   {

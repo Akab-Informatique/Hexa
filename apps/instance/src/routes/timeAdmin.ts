@@ -29,7 +29,7 @@ timeAdminRoutes.post("/time-types", async (c) => {
 timeAdminRoutes.patch("/time-types/:key", async (c) => {
   const d = await body(c, z.object({ labelFr: z.string().min(1).max(80).optional(), labelEn: z.string().min(1).max(80).optional(), active: z.boolean().optional(), position: z.number().int().optional() }));
   const cur = (await pool.query("select kind, built_in from time_types where key = $1", [c.req.param("key")])).rows[0];
-  if (!cur) return c.json({ error: "not found" }, 404);
+  if (!cur) return c.json({ error: "not_found" }, 404);
   if (d.active === false && LOCKED_KINDS.has(cur.kind)) return c.json({ error: "type_required" }, 409);
   await pool.query("update time_types set label_fr = coalesce($2,label_fr), label_en = coalesce($3,label_en), active = coalesce($4,active), position = coalesce($5,position) where key = $1", [c.req.param("key"), d.labelFr, d.labelEn, d.active, d.position]);
   return c.json({ ok: true });
@@ -59,7 +59,7 @@ timeAdminRoutes.post("/expense-types", async (c) => {
 timeAdminRoutes.patch("/expense-types/:key", async (c) => {
   const d = await body(c, ExpType.partial());
   const cur = (await pool.query("select unit from expense_types where key = $1", [c.req.param("key")])).rows[0];
-  if (!cur) return c.json({ error: "not found" }, 404);
+  if (!cur) return c.json({ error: "not_found" }, 404);
   // Changing the unit of a type that already has items would turn kilometres into dollars.
   if (d.unit && d.unit !== cur.unit && (await pool.query("select 1 from expense_items where type_key = $1 limit 1", [c.req.param("key")])).rowCount) return c.json({ error: "type_in_use" }, 409);
   await pool.query(

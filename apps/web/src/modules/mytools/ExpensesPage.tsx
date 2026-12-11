@@ -1,10 +1,10 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Check, FolderOpen, Paperclip, Pencil, Plus, Send, Star, Trash2, X } from "lucide-react";
-import { api } from "../../lib/api";
+import { api, sharedText } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { fmtDate, money, mondayOf, addDays, todayISO, useL, useLocale } from "../../lib/l";
-import { Chip, confirmDo, Empty, errMsg, Stat, Tabs, useClients } from "../../components/kit";
+import { Chip, confirmDo, Empty, errCode, errMsg, Stat, Tabs, useClients } from "../../components/kit";
 import { Modal, PageHeader } from "../../components/ui";
 
 interface EType { key: string; labelFr: string; labelEn: string; unit: "none" | "km"; billable: boolean }
@@ -27,7 +27,7 @@ function codeText(code: string, l: (a: string, b: string) => string) {
     report_period_items: ["Des dépenses sortiraient de la période.", "Some expenses would fall outside the period."], nothing_to_submit: ["Rien à envoyer.", "Nothing to send."],
     expense_billed: ["Cette dépense est déjà facturée.", "This expense is already invoiced."], own_expense: ["Vous ne pouvez pas approuver votre propre dépense.", "You cannot approve your own expense."],
   };
-  return m[code] ? l(...m[code]!) : code;
+  return m[code] ? l(...m[code]!) : sharedText(code, l);
 }
 
 export default function ExpensesPage() {
@@ -81,7 +81,7 @@ function NewReport({ onClose, onDone }: { onClose: () => void; onDone: (id: stri
       <div className="grid grid-cols-1 gap-x-4 sm:grid-cols-2"><label className="mb-4 block"><span className="label">{l("Du", "From")}</span><input className="input" type="date" value={from} onChange={(e) => setFrom(e.target.value)} /></label><label className="mb-4 block"><span className="label">{l("Au", "To")}</span><input className="input" type="date" value={to} onChange={(e) => setTo(e.target.value)} /></label></div>
       {error && <p role="alert" className="mb-3 text-sm text-danger">{error}</p>}
       <div className="flex justify-end gap-2"><button className="btn" onClick={onClose}>{l("Annuler", "Cancel")}</button>
-        <button className="btn btn-primary" disabled={!title.trim()} onClick={async () => { try { const r = await api<{ id: string }>("/api/expenses/reports", { body: { title, periodStart: from, periodEnd: to } }); onClose(); await onDone(r.id); } catch (e) { setError(codeText(errMsg(e, "Error"), l)); } }}>{l("Créer", "Create")}</button></div>
+        <button className="btn btn-primary" disabled={!title.trim()} onClick={async () => { try { const r = await api<{ id: string }>("/api/expenses/reports", { body: { title, periodStart: from, periodEnd: to } }); onClose(); await onDone(r.id); } catch (e) { setError(codeText(errCode(e), l)); } }}>{l("Créer", "Create")}</button></div>
     </Modal>
   );
 }
@@ -96,7 +96,7 @@ function ReportView({ id, onBack }: { id: string; onBack: () => void }) {
   const favs = useQuery({ queryKey: ["exp-favs"], queryFn: () => api<Fav[]>("/api/expenses/favorites") });
   const d = q.data;
   const refresh = () => qc.invalidateQueries({ queryKey: ["exp-report", id] });
-  const run = async (fn: () => Promise<unknown>) => { setError(""); try { await fn(); await refresh(); } catch (e) { setError(codeText(errMsg(e, "Error"), l)); } };
+  const run = async (fn: () => Promise<unknown>) => { setError(""); try { await fn(); await refresh(); } catch (e) { setError(codeText(errCode(e), l)); } };
   if (!d) return null;
   const groups = [...new Set(d.items.map((i) => i.typeKey))];
   const canSend = d.mine && d.items.some((i) => i.status === "draft" || i.status === "refused");
@@ -107,7 +107,7 @@ function ReportView({ id, onBack }: { id: string; onBack: () => void }) {
         actions={<div className="flex flex-wrap gap-2"><button className="btn" onClick={onBack}><ArrowLeft size={15} />{l("Retour", "Back")}</button>
           {d.editable && <button className="btn" onClick={() => setDlg({})}><Plus size={15} />{l("Dépense", "Expense")}</button>}
           {canSend && <button className="btn btn-primary" onClick={() => confirmDo(l("Envoyer ce rapport pour approbation ?", "Send this report for approval?"), () => void run(() => api(`/api/expenses/reports/${id}/submit`, { method: "POST" })))}><Send size={15} />{l("Envoyer", "Send")}</button>}
-          {d.mine && d.state !== "paid" && <button className="btn btn-danger !p-2" aria-label="delete" onClick={() => confirmDo(l("Supprimer ce rapport et ses dépenses ?", "Delete this report and its expenses?"), () => void api(`/api/expenses/reports/${id}`, { method: "DELETE" }).then(onBack).catch((e) => setError(codeText(errMsg(e, "Error"), l))))}><Trash2 size={15} /></button>}</div>} />
+          {d.mine && d.state !== "paid" && <button className="btn btn-danger !p-2" aria-label="delete" onClick={() => confirmDo(l("Supprimer ce rapport et ses dépenses ?", "Delete this report and its expenses?"), () => void api(`/api/expenses/reports/${id}`, { method: "DELETE" }).then(onBack).catch((e) => setError(codeText(errCode(e), l))))}><Trash2 size={15} /></button>}</div>} />
       {error && <p role="alert" className="mb-3 text-sm text-danger">{error}</p>}
       {d.editable && favs.data && favs.data.length > 0 && (
         <div className="mb-4 flex flex-wrap items-center gap-2"><Star size={14} className="text-warn" />{favs.data.map((f) => <button key={f.id} className="chip hover:brightness-125" onClick={() => setDlg({ fav: f })}>{f.label}</button>)}</div>)}
@@ -176,7 +176,7 @@ function ItemDialog({ report, item, fav, onDone, onClose }: { report: Detail; it
         if (label?.trim()) await api("/api/expenses/favorites", { body: { label: label.trim(), typeKey: tk, description: desc, amount: trip ? undefined : Number(amount), km: trip ? Number(km) : undefined, fromPlace: from, toPlace: to, clientId: clientId || null, billable } });
       }
       await onDone(); onClose();
-    } catch (e) { setError(codeText(errMsg(e, "Error"), l)); }
+    } catch (e) { setError(codeText(errCode(e), l)); }
   };
 
   return (
@@ -211,7 +211,7 @@ function Approvals() {
   const [picked, setPicked] = useState<string[]>([]);
   const [error, setError] = useState("");
   const q = useQuery({ queryKey: ["exp-approvals", status], queryFn: () => api<Group[]>(`/api/expenses/approvals?status=${status}`) });
-  const run = async (fn: () => Promise<unknown>) => { setError(""); try { await fn(); setPicked([]); await qc.invalidateQueries({ queryKey: ["exp-approvals"] }); } catch (e) { setError(codeText(errMsg(e, "Error"), l)); } };
+  const run = async (fn: () => Promise<unknown>) => { setError(""); try { await fn(); setPicked([]); await qc.invalidateQueries({ queryKey: ["exp-approvals"] }); } catch (e) { setError(codeText(errCode(e), l)); } };
   const toggle = (id: string) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
   const allIds = (q.data ?? []).flatMap((g) => g.items.map((i) => i.id));
   return (

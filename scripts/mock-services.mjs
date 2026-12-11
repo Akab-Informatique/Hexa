@@ -53,7 +53,7 @@ const server = http.createServer(async (req, res) => {
       const badAtt = (m.Attachments ?? []).some((a) => !a.ContentType || !a.Filename || typeof a.Base64Content !== "string" || !a.Base64Content);
       const bad = badAtt || !m.From?.Email || !m.To?.[0]?.Email || !m.Subject || !(m.HTMLPart || m.TextPart);
       if (bad || String(m.To[0].Email).startsWith("reject@")) return { Status: "error", Errors: [{ ErrorMessage: bad ? "Missing field" : "Recipient rejected" }] };
-      state.mails.push({ id: state.seq++, from: m.From, to: m.To, replyTo: m.ReplyTo ?? null, cc: m.Cc ?? [], bcc: m.Bcc ?? [], subject: m.Subject, html: m.HTMLPart ?? "", text: m.TextPart ?? "",
+      state.mails.push({ id: state.seq++, from: m.From, to: m.To, replyTo: m.ReplyTo ?? null, cc: m.Cc ?? [], bcc: m.Bcc ?? [], subject: m.Subject, headers: m.Headers ?? null, html: m.HTMLPart ?? "", text: m.TextPart ?? "",
         attachments: (m.Attachments ?? []).map((a) => { const buf = Buffer.from(a.Base64Content, "base64"); return { filename: a.Filename, contentType: a.ContentType, size: buf.length, head: buf.subarray(0, 5).toString("latin1") }; }) });
       return { Status: "success", To: m.To.map((t) => ({ Email: t.Email, MessageID: 1000 + state.seq })) };
     });

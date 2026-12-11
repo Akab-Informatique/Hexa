@@ -1,7 +1,7 @@
 {
   "name": "hexa",
   "private": true,
-  "version": "0.2.20",
+  "version": "0.2.22",
   "type": "module",
   "engines": {
     "node": ">=22"
@@ -28,6 +28,7 @@
     "pdfkit": "0.21.0",
     "pg": "^8.13.1",
     "qrcode": "^1.5.4",
+    "sharp": "^0.35.6",
     "tsx": "^4.19.2",
     "zod": "^3.24.1"
   },

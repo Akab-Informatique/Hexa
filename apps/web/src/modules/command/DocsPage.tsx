@@ -74,7 +74,7 @@ function Files({ libs, drive, path, go, canAccess }: { libs: Lib[]; drive: strin
   });
   const shortcuts = useQuery({ queryKey: ["docs-shortcuts"], queryFn: () => api<Shortcut[]>("/api/docs/shortcuts") });
   const refresh = async () => { await qc.invalidateQueries({ queryKey: ["docs-browse"] }); await qc.invalidateQueries({ queryKey: ["docs-shortcuts"] }); };
-  const run = async (fn: () => Promise<unknown>) => { setError(""); setBusy(true); try { await fn(); await refresh(); } catch (e) { setError(errMsg(e, "Error")); } finally { setBusy(false); } };
+  const run = async (fn: () => Promise<unknown>) => { setError(""); setBusy(true); try { await fn(); await refresh(); } catch (e) { setError(errMsg(e)); } finally { setBusy(false); } };
   const crumbs = path ? path.split("/") : [];
   const lib = libs.find((x) => x.id === drive);
 
@@ -165,7 +165,7 @@ function AccessDialog({ drive, driveName, path, onClose }: { drive: string; driv
   const row = (r: Rule, ro: boolean) => (
     <tr key={r.id}><td className="flex items-center gap-2">{r.principalType === "group" ? <Users size={14} className="text-muted" /> : <span className="text-muted">👤</span>}{r.principalName ?? "?"}{ro && <span className="text-xs text-muted">· {l("hérité de", "inherited from")} /{r.path || driveName}</span>}</td>
       <td><Chip tone={r.level === "edit" ? "warn" : "ok"}>{levelLabel(r.level)}</Chip></td>
-      <td className="text-right">{!ro && <button className="btn btn-danger !p-1.5" aria-label="remove" onClick={() => void api(`/api/docs/access/${r.id}`, { method: "DELETE" }).then(refresh).catch((e) => setError(errMsg(e, "Error")))}><Trash2 size={14} /></button>}</td></tr>);
+      <td className="text-right">{!ro && <button className="btn btn-danger !p-1.5" aria-label="remove" onClick={() => void api(`/api/docs/access/${r.id}`, { method: "DELETE" }).then(refresh).catch((e) => setError(errMsg(e)))}><Trash2 size={14} /></button>}</td></tr>);
 
   return (
     <Modal title={`${l("Accès", "Access")} · ${driveName}/${path}`} onClose={onClose} wide>
@@ -178,7 +178,7 @@ function AccessDialog({ drive, driveName, path, onClose }: { drive: string; driv
         <label><span className="label">{l("Pour", "For")}</span><select className="input" value={type} onChange={(e) => { setType(e.target.value as "group" | "user"); setWho(""); }}><option value="group">{l("Un groupe", "A group")}</option><option value="user">{l("Une personne", "A person")}</option></select></label>
         <label className="min-w-[180px] flex-1"><span className="label">{type === "group" ? l("Groupe", "Group") : l("Personne", "Person")}</span><select className="input" value={who} onChange={(e) => setWho(e.target.value)}><option value="">—</option>{options?.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}</select></label>
         <label><span className="label">{l("Niveau", "Level")}</span><select className="input" value={level} onChange={(e) => setLevel(e.target.value as "view" | "edit")}><option value="view">{l("Lecture", "View")}</option><option value="edit">{l("Modification", "Edit")}</option></select></label>
-        <button className="btn btn-primary" disabled={!who} onClick={async () => { setError(""); try { await api("/api/docs/access", { body: { drive, path, principalType: type, principalId: who, level } }); setWho(""); await refresh(); } catch (e) { setError(errMsg(e, "Error")); } }}>{l("Donner l'accès", "Give access")}</button>
+        <button className="btn btn-primary" disabled={!who} onClick={async () => { setError(""); try { await api("/api/docs/access", { body: { drive, path, principalType: type, principalId: who, level } }); setWho(""); await refresh(); } catch (e) { setError(errMsg(e)); } }}>{l("Donner l'accès", "Give access")}</button>
       </div>
       {error && <p role="alert" className="mt-3 text-sm text-danger">{error}</p>}
     </Modal>
@@ -200,7 +200,7 @@ function AccessOverview() {
           <tbody>{rules.data.map((r) => (
             <tr key={r.id}><td>{r.driveName}<span className="text-muted"> / {r.path || "—"}</span></td><td>{r.principalType === "group" ? "👥 " : "👤 "}{r.principalName}</td>
               <td><Chip tone={r.level === "edit" ? "warn" : "ok"}>{r.level === "edit" ? l("Modification", "Edit") : l("Lecture", "View")}</Chip></td>
-              <td className="text-right"><button className="btn btn-danger !p-1.5" aria-label="remove" onClick={() => void api(`/api/docs/access/${r.id}`, { method: "DELETE" }).then(() => qc.invalidateQueries({ queryKey: ["docs-access"] })).catch((e) => setError(errMsg(e, "Error")))}><Trash2 size={14} /></button></td></tr>))}</tbody></table>)}
+              <td className="text-right"><button className="btn btn-danger !p-1.5" aria-label="remove" onClick={() => void api(`/api/docs/access/${r.id}`, { method: "DELETE" }).then(() => qc.invalidateQueries({ queryKey: ["docs-access"] })).catch((e) => setError(errMsg(e)))}><Trash2 size={14} /></button></td></tr>))}</tbody></table>)}
     </div>
   );
 }

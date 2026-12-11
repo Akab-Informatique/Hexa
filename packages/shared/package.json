@@ -1,6 +1,6 @@
 {
   "name": "@hexa/shared",
-  "version": "0.2.20",
+  "version": "0.2.22",
   "private": true,
   "type": "module",
   "main": "src/index.ts",
@@ -13,6 +13,7 @@
     "./contractCharges": "./src/contractCharges.ts",
     "./productSale": "./src/productSale.ts",
     "./clientRelations": "./src/clientRelations.ts",
-    "./migrate": "./src/migrate.ts"
+    "./migrate": "./src/migrate.ts",
+    "./errors": "./src/errors.ts"
   }
 }

@@ -1,6 +1,7 @@
 import type { Context } from "hono";
 import type { z } from "zod";
 import { hasPermission } from "@hexa/shared/permissions";
+import { errorField, errorText, zodIssues } from "@hexa/shared/errors";
 import type { AuthCtx, Env } from "../auth/session.ts";
 
 /** snake_case DB row -> camelCase JSON. */
@@ -29,3 +30,11 @@ export function buildUpdate(patch: Record<string, unknown>, columns: Record<stri
   }
   return { sets, values };
 }
+
+// ---------- Errors: every error answer is { error: <code>, message: <French text>, ...extra } ----------
+/** The JSON body of an error answer. */
+export const failBody = (error: string, extra?: object) => ({ error, message: errorText(error), ...(errorField(error) ? { field: errorField(error) } : {}), ...extra });
+/** Answers an error with its code and the French text (statuses are the caller's). */
+export const fail = (c: Context, status: number, error: string, extra?: object) => c.json(failBody(error, extra), status as 400);
+/** A ZodError as a 400 { error: "validation", message, field (the first faulty field), fields }. */
+export const invalid = (c: Context, err: z.ZodError) => c.json({ error: "validation", ...zodIssues(err) }, 400);

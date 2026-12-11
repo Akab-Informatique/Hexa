@@ -2,9 +2,9 @@ import { useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, Copy, Link2, Mail, RefreshCw, Unplug } from "lucide-react";
-import { api } from "../lib/api";
+import { api, sharedText } from "../lib/api";
 import { fmtDate, useL, useLocale } from "../lib/l";
-import { Chip, errMsg } from "../components/kit";
+import { Chip, errCode, errMsg } from "../components/kit";
 import { QuickBooksParity, type QbParityStatus } from "./QuickBooksParity";
 
 const ERR: Record<string, [string, string]> = {
@@ -17,7 +17,7 @@ const ERR: Record<string, [string, string]> = {
   qb_docnumber_taken: ["Ce numéro de facture existe déjà dans QuickBooks pour un autre client.", "This invoice number already exists in QuickBooks for another customer."], qb_customer_not_linked: ["Ce client n'est pas lié à QuickBooks (synchronisation des clients désactivée).", "This client is not linked to QuickBooks (customer sync is off)."],
   item_not_found: ["Article introuvable : synchronisez les articles d'abord.", "Item not found: sync the items first."],
 };
-export const codeText = (code: string, l: (a: string, b: string) => string) => (ERR[code] ? l(...ERR[code]!) : code);
+export const codeText = (code: string, l: (a: string, b: string) => string) => (ERR[code] ? l(...ERR[code]!) : sharedText(code, l));
 
 function RedirectHint({ uri }: { uri: string | null }) {
   const l = useL();
@@ -45,7 +45,7 @@ function MailjetPanel() {
   const send = async () => {
     setBusy(true); setMsg(null);
     try { const r = await api<{ to: string }>("/api/admin/integrations/mailjet/test", { body: to ? { to } : {} }); setMsg({ ok: true, text: l(`Message de test envoyé à ${r.to}.`, `Test message sent to ${r.to}.`) }); }
-    catch (e) { setMsg({ ok: false, text: codeText(errMsg(e, "Error"), l) }); } finally { setBusy(false); }
+    catch (e) { setMsg({ ok: false, text: codeText(errCode(e), l) }); } finally { setBusy(false); }
   };
   return (
     <div className="mt-6 border-t border-white/10 pt-5">
@@ -89,7 +89,7 @@ function QuickBooksPanel() {
   const s = st.data;
   const refresh = () => qc.invalidateQueries({ queryKey: ["qb-status"] });
   const err = sp.get("error"), ok = sp.get("connected");
-  const run = async (fn: () => Promise<string>) => { setMsg(null); try { setMsg({ ok: true, text: await fn() }); await refresh(); } catch (e) { setMsg({ ok: false, text: codeText(errMsg(e, "Error"), l) }); } };
+  const run = async (fn: () => Promise<string>) => { setMsg(null); try { setMsg({ ok: true, text: await fn() }); await refresh(); } catch (e) { setMsg({ ok: false, text: codeText(errCode(e), l) }); } };
   const todo = (plan.data?.rows ?? []).filter((r) => r.action !== "linked");
   const chosen = pick ?? todo.map((r) => r.clientId);
   if (!s) return null;
@@ -101,7 +101,7 @@ function QuickBooksPanel() {
         <Chip tone={s.connected && !s.needsReauth ? "ok" : "off"}>● {s.connected ? (s.needsReauth ? l("Reconnexion requise", "Reconnect needed") : l("Connecté", "Connected")) : l("Non connecté", "Not connected")}</Chip>
         {s.connected && <span className="text-xs text-muted">{l("Entreprise", "Company")} {s.realmId} · {s.environment}{s.connectedAt ? ` · ${fmtDate(s.connectedAt, loc)}` : ""}</span>}
         <div className="flex-1" />
-        {s.configured && <button className="btn btn-primary" onClick={() => void api<{ url: string }>("/api/accounting/quickbooks/connect").then((r) => { window.location.href = r.url; }).catch((e) => setMsg({ ok: false, text: codeText(errMsg(e, "Error"), l) }))}><Link2 size={15} />{s.connected ? l("Reconnecter", "Reconnect") : l("Connecter à QuickBooks", "Connect to QuickBooks")}</button>}
+        {s.configured && <button className="btn btn-primary" onClick={() => void api<{ url: string }>("/api/accounting/quickbooks/connect").then((r) => { window.location.href = r.url; }).catch((e) => setMsg({ ok: false, text: codeText(errCode(e), l) }))}><Link2 size={15} />{s.connected ? l("Reconnecter", "Reconnect") : l("Connecter à QuickBooks", "Connect to QuickBooks")}</button>}
         {s.connected && <button className="btn btn-danger" onClick={() => { if (window.confirm(l("Déconnecter QuickBooks ? Les liens clients/factures sont conservés.", "Disconnect QuickBooks? Client and invoice links are kept."))) void run(async () => { await api("/api/accounting/quickbooks/disconnect", { body: {} }); setSp({}, { replace: true }); return l("Déconnecté.", "Disconnected."); }); }}><Unplug size={15} />{l("Déconnecter", "Disconnect")}</button>}
       </div>
       {!s.configured && <p className="mb-3 text-xs text-muted">{l("Enregistrez l'ID client et le secret de votre application Intuit, puis activez l'intégration.", "Save your Intuit app's client ID and secret, then enable the integration.")}</p>}

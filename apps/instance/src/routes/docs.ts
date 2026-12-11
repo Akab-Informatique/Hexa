@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
+import { looksLikeCode } from "@hexa/shared/errors";
 import { pool } from "../db.ts";
 import { audit } from "../auth/access.ts";
 import { type Env } from "../auth/session.ts";
@@ -40,11 +41,11 @@ async function provider(): Promise<Provider> {
   return p;
 }
 async function assertDrive(p: Provider, drive: string) {
-  if (!(await p.libraries()).some((l) => l.id === drive)) throw new SpError(404, "unknown library");
+  if (!(await p.libraries()).some((l) => l.id === drive)) throw new SpError(404, "unknown_library");
 }
 
 docsRoutes.onError((e, c) => {
-  if (e instanceof SpError) return c.json({ error: e.message }, e.status as 400);
+  if (e instanceof SpError) return c.json({ error: looksLikeCode(e.message) ? e.message : "sharepoint_error" }, e.status as 400);
   throw e;
 });
 
@@ -95,7 +96,7 @@ docsRoutes.get("/file", async (c) => {
   const p = await provider();
   const drive = c.req.query("drive") ?? "";
   const path = cleanPath(c.req.query("path") ?? "");
-  if (!path) throw new SpError(400, "invalid path");
+  if (!path) throw new SpError(400, "invalid_path");
   await assertDrive(p, drive);
   await need(c, drive, path, false);
   const f = await p.download(drive, path);
@@ -107,7 +108,7 @@ docsRoutes.get("/file", async (c) => {
   } });
 });
 
-const NameSchema = z.string().min(1).max(200).refine((n) => !/[\\/<>:"|?*\u0000-\u001f]/.test(n) && n !== "." && n !== "..", "invalid name");
+const NameSchema = z.string().min(1).max(200).refine((n) => !/[\\/<>:"|?*\u0000-\u001f]/.test(n) && n !== "." && n !== "..", "Nom invalide");
 
 docsRoutes.put("/file", async (c) => {
   const p = await provider();
@@ -117,7 +118,7 @@ docsRoutes.put("/file", async (c) => {
   await assertDrive(p, drive);
   await need(c, drive, path, true);
   const data = await c.req.arrayBuffer();
-  if (data.byteLength === 0) throw new SpError(400, "empty file");
+  if (data.byteLength === 0) throw new SpError(400, "empty_file");
   await p.upload(drive, path, name, data);
   await audit("docs.upload", { userId: auth(c).user.id, target: `${drive}/${joinPath(path, name)}` });
   return c.json({ ok: true });
@@ -138,7 +139,7 @@ docsRoutes.delete("/item", async (c) => {
   const p = await provider();
   const drive = c.req.query("drive") ?? "";
   const path = cleanPath(c.req.query("path") ?? "");
-  if (!path) throw new SpError(400, "invalid path");
+  if (!path) throw new SpError(400, "invalid_path");
   await assertDrive(p, drive);
   await need(c, drive, path, true);
   await p.remove(drive, path);
@@ -178,7 +179,7 @@ docsRoutes.post("/shortcuts", async (c) => {
   if (path) {
     const parent = path.split("/").slice(0, -1).join("/");
     const leaf = path.split("/").pop()!.toLowerCase();
-    if (!(await p.list(d.drive, parent)).some((i) => i.folder && i.name.toLowerCase() === leaf)) throw new SpError(404, "folder not found");
+    if (!(await p.list(d.drive, parent)).some((i) => i.folder && i.name.toLowerCase() === leaf)) throw new SpError(404, "folder_not_found");
   }
   const lib = (await p.libraries()).find((l) => l.id === d.drive)!;
   const label = d.label || (path ? path.split("/").pop()! : lib.name);
@@ -211,14 +212,14 @@ docsRoutes.put("/hr-folder/:userId", async (c) => {
   const p = await provider();
   const d = await body(c, z.object({ drive: z.string().min(1), path: z.string().min(1) }));
   const path = cleanPath(d.path);
-  if (!path) throw new SpError(400, "choose a folder");
+  if (!path) throw new SpError(400, "choose_folder");
   await assertDrive(p, d.drive);
   await need(c, d.drive, path, false); // you can only point at a folder you can open yourself
   const parent = path.split("/").slice(0, -1).join("/");
   const leaf = path.split("/").pop()!.toLowerCase();
-  if (!(await p.list(d.drive, parent)).some((i) => i.folder && i.name.toLowerCase() === leaf)) throw new SpError(404, "folder not found");
+  if (!(await p.list(d.drive, parent)).some((i) => i.folder && i.name.toLowerCase() === leaf)) throw new SpError(404, "folder_not_found");
   const u = await pool.query("select 1 from users where id::text = $1 and kind = 'staff'", [c.req.param("userId")]);
-  if (!u.rowCount) throw new SpError(404, "unknown user");
+  if (!u.rowCount) throw new SpError(404, "unknown_user");
   await pool.query(
     `insert into hr_folders (user_id, drive_id, path, updated_by) values ($1,$2,$3,$4)
      on conflict (user_id) do update set drive_id = excluded.drive_id, path = excluded.path, updated_by = excluded.updated_by, updated_at = now()`,
@@ -257,25 +258,25 @@ docsRoutes.post("/access", async (c) => {
   const d = await body(c, RuleInput);
   const path = cleanPath(d.path);
   const lib = (await p.libraries()).find((l) => l.id === d.drive);
-  if (!lib) throw new SpError(404, "unknown library");
+  if (!lib) throw new SpError(404, "unknown_library");
   // Same rule as for rights: nobody hands out more access than they hold themselves.
   if (!sees(c)) {
     const mine = levelOn(await myRules(c, d.drive), path);
     if (!mine || (d.level === "edit" && mine !== "edit")) throw new SpError(403, "forbidden");
   }
   // A client's portal users only ever get "view": they hold no docs.edit right, and the rule must not promise more.
-  if (d.principalType === "client" && d.level !== "view") throw new SpError(400, "clients get view access only");
+  if (d.principalType === "client" && d.level !== "view") throw new SpError(400, "clients_view_only");
   const exists = d.principalType === "user"
     ? (await pool.query("select 1 from users where id = $1 and kind = 'staff'", [d.principalId])).rowCount
     : d.principalType === "client"
       ? (await pool.query("select 1 from clients where id = $1", [d.principalId])).rowCount
       : (await pool.query("select 1 from groups where id = $1", [d.principalId])).rowCount;
-  if (!exists) throw new SpError(404, "unknown user or group");
+  if (!exists) throw new SpError(404, "unknown_principal");
   // The folder must exist: a typo would otherwise create a rule that protects nothing.
   if (path) {
     const parent = path.split("/").slice(0, -1).join("/");
     const leaf = path.split("/").pop()!.toLowerCase();
-    if (!(await p.list(d.drive, parent)).some((i) => i.folder && i.name.toLowerCase() === leaf)) throw new SpError(404, "folder not found");
+    if (!(await p.list(d.drive, parent)).some((i) => i.folder && i.name.toLowerCase() === leaf)) throw new SpError(404, "folder_not_found");
   }
   const r = await pool.query(
     `insert into doc_access (drive_id, drive_name, path, principal_type, principal_id, level, created_by) values ($1,$2,$3,$4,$5,$6,$7)
@@ -288,7 +289,7 @@ docsRoutes.post("/access", async (c) => {
 docsRoutes.delete("/access/:id", async (c) => {
   if (!canManageAccess(c)) return c.json({ error: "forbidden" }, 403);
   const row = (await pool.query("select drive_id, path from doc_access where id::text = $1", [c.req.param("id")])).rows[0];
-  if (!row) return c.json({ error: "not found" }, 404);
+  if (!row) return c.json({ error: "not_found" }, 404);
   if (!sees(c) && !levelOn(await myRules(c, row.drive_id), row.path)) return c.json({ error: "forbidden" }, 403);
   const r = await pool.query("delete from doc_access where id::text = $1 returning drive_name, path", [c.req.param("id")]);
   await audit("docs.access_removed", { userId: auth(c).user.id, target: `${r.rows[0].drive_name}/${r.rows[0].path}` });

@@ -32,7 +32,7 @@ export function WeekPlanner() {
   const days = q.data?.days ?? [];
   const today = todayISO();
   const cur = days.find((d) => d.date === sel) ?? days[0];
-  const run = async (fn: () => Promise<unknown>) => { try { setError(""); await fn(); await refresh(); } catch (e) { setError(errMsg(e, "Error")); } };
+  const run = async (fn: () => Promise<unknown>) => { try { setError(""); await fn(); await refresh(); } catch (e) { setError(errMsg(e)); } };
   const weekday = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString(loc, { weekday: "short" });
 
   const eventFields: FieldDef[] = [

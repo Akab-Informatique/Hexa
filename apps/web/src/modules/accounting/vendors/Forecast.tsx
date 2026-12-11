@@ -28,7 +28,7 @@ export function Forecast({ manage }: { manage: boolean }) {
   const save = async () => {
     setError("");
     try { await api("/api/accounting/forecast/settings", { method: "PUT", body: { balance: Number(f.balance) || 0, payDelayDays: Number(f.pay) || 0, lateDelayDays: Number(f.late) || 0 } }); setDraft(null); await qc.invalidateQueries({ queryKey: ["vp-forecast"] }); }
-    catch (e) { setError(errMsg(e, "Error")); }
+    catch (e) { setError(errMsg(e)); }
   };
   const max = Math.max(1, ...d.rows.map((r) => Math.abs(r.balanceCents)));
   const kindLabel = (k: Item["kind"]) => ({ invoice: l("Facture client", "Client invoice"), bill: l("Facture fournisseur", "Vendor bill"), recurring: l("Récurrent", "Recurring"), payroll: l("Paie", "Payroll") }[k]);

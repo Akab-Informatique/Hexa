@@ -5,7 +5,7 @@ import { lineTotalCents, parseCents, quantityHundredths } from "@hexa/shared/pro
 import { api } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { fmtDate, money, todayISO, useL, useLocale } from "../../lib/l";
-import { Chip, Empty, errMsg } from "../../components/kit";
+import { Chip, Empty, errCode, errMsg } from "../../components/kit";
 import { Modal } from "../../components/ui";
 import { codeText } from "./ContractWindow";
 
@@ -62,7 +62,7 @@ function SaleDialog({ clientId, products, onDone, onClose }: { clientId: string;
       <form className="grid grid-cols-1 gap-3 sm:grid-cols-2" onSubmit={async (e) => {
         e.preventDefault(); if (!ok) return; setBusy(true); setErr("");
         try { await api(`/api/clients/${clientId}/products`, { body: { serviceId: sel, quantity: Number(qty), priceCents: price === "" ? undefined : priceCents, note: note.trim() || undefined, date: day, idempotencyKey: key.current } }); await onDone(); onClose(); }
-        catch (x) { setErr(codeText(errMsg(x, "Error"), l)); setBusy(false); }
+        catch (x) { setErr(codeText(errCode(x), l)); setBusy(false); }
       }}>
         <label className="sm:col-span-2"><span className="label">{l("Produit", "Product")} *</span><select className="input" value={sel} onChange={(e) => { setSel(e.target.value); setPrice(""); }}><option value="">—</option>{products.map((p) => <option key={p.id} value={p.id}>{p.name} ({money(p.priceCents / 100, loc)})</option>)}</select></label>
         <label><span className="label">{l("Quantité", "Quantity")}</span><input className="input" type="number" step="0.01" min="0.01" max="1000" value={qty} onChange={(e) => setQty(e.target.value)} /></label>
@@ -97,7 +97,7 @@ function AttachDialog({ clientId, services, onDone, onClose }: { clientId: strin
       <form className="grid grid-cols-1 gap-3 sm:grid-cols-2" onSubmit={async (e) => {
         e.preventDefault(); if (!ok) return; setBusy(true); setErr("");
         try { await api(`/api/clients/${clientId}/services`, { body: { serviceId: sel, priceCents: can("clients.billing.manage") && priceCents != null ? priceCents : undefined, quantity: Number(qty), startsOn: start, endsOn: end || null } }); await onDone(); onClose(); }
-        catch (x) { setErr(codeText(errMsg(x, "Error"), l)); setBusy(false); }
+        catch (x) { setErr(codeText(errCode(x), l)); setBusy(false); }
       }}>
         <label className="sm:col-span-2"><span className="label">{l("Service", "Service")} *</span><select className="input" value={sel} onChange={(e) => { setSel(e.target.value); setPrice(""); }}><option value="">—</option>{services.map((s) => <option key={s.id} value={s.id}>{s.name} ({money(s.priceCents / 100, loc)} {per(s.period)})</option>)}</select></label>
         {can("clients.billing.manage") && <label><span className="label">{l("Prix pour ce client ($)", "Price for this client ($)")}</span><input className="input" inputMode="decimal" placeholder={chosen ? String(chosen.priceCents / 100) : ""} value={price} onChange={(e) => setPrice(e.target.value)} /></label>}

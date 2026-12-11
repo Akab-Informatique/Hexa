@@ -1,4 +1,4 @@
-import { ApiError, api } from "./api";
+import { ApiError, api, sharedText } from "./api";
 
 export type BillStatus = "draft" | "submitted" | "returned" | "refused" | "awaiting_second" | "approved" | "processing" | "filed" | "to_fix";
 export const STATUSES: BillStatus[] = ["draft", "submitted", "returned", "refused", "awaiting_second", "approved", "processing", "filed", "to_fix"];
@@ -39,11 +39,11 @@ const ERR: Record<string, [string, string]> = {
 };
 /** A readable message for an API error; validation lists are expanded. */
 export function billErr(e: unknown, l: L): string {
-  if (!(e instanceof ApiError)) return l("Erreur.", "Error.");
+  if (!(e instanceof ApiError)) return l("Une erreur est survenue.", "Something went wrong.");
   const b = e.body as { error?: string; errors?: string[] } | null;
-  const one = (c: string) => (ERR[c] ? l(...ERR[c]!) : c);
+  const one = (c: string) => (ERR[c] ? l(...ERR[c]!) : sharedText(c, l));
   if (b?.errors?.length) return b.errors.map(one).join(" ");
-  return one(e.message);
+  return e.code === "validation" ? e.message : one(e.code);
 }
 
 /** "1 234,56" / "1234.56" -> cents (null when empty or invalid). */

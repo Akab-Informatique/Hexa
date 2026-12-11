@@ -50,10 +50,10 @@ serviceRoutes.post("/", requirePermission("services.manage"), async (c) => {
 
 serviceRoutes.patch("/:id", requirePermission("services.manage"), async (c) => {
   const id = c.req.param("id");
-  if (!isUuid(id)) return c.json({ error: "not found" }, 404);
+  if (!isUuid(id)) return c.json({ error: "not_found" }, 404);
   const d = await body(c, Input.partial());
   const cur = (await pool.query("select kind, active from services where id = $1", [id])).rows[0];
-  if (!cur) return c.json({ error: "not found" }, 404);
+  if (!cur) return c.json({ error: "not_found" }, 404);
   const sets: string[] = [], values: unknown[] = [id];
   const add = (col: string, v: unknown) => { values.push(v); sets.push(`${col} = $${values.length}`); };
   if (d.name !== undefined) add("name", d.name);
@@ -68,7 +68,7 @@ serviceRoutes.patch("/:id", requirePermission("services.manage"), async (c) => {
   if (d.costCents !== undefined) add("cost_cents", d.costCents);
   if (d.taxable !== undefined) add("taxable", d.taxable);
   if (d.active !== undefined) add("active", d.active);
-  if (!sets.length) return c.json({ error: "nothing to update" }, 400);
+  if (!sets.length) return c.json({ error: "nothing_to_update" }, 400);
   try {
     // A price change never reaches the contract lines and sales that already exist (they keep what was agreed).
     await pool.query(`update services set ${sets.join(", ")} where id = $1`, values);
@@ -80,7 +80,7 @@ serviceRoutes.patch("/:id", requirePermission("services.manage"), async (c) => {
 
 serviceRoutes.delete("/:id", requirePermission("services.manage"), async (c) => {
   const id = c.req.param("id");
-  if (!isUuid(id)) return c.json({ error: "not found" }, 404);
+  if (!isUuid(id)) return c.json({ error: "not_found" }, 404);
   const used = await pool.query("select 1 from contract_services where service_id = $1 union all select 1 from billing_items where service_id = $1 limit 1", [id]);
   if (used.rowCount) return c.json({ error: "service_in_use" }, 409);
   const r = await pool.query("delete from services where id = $1 returning name", [id]);

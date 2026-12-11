@@ -42,7 +42,7 @@ export const securityHeaders: MiddlewareHandler = async (c, next) => {
 };
 
 // ---- Request size caps -----------------------------------------------------------------------------------------------
-const tooLarge = (c: Context) => c.json({ error: "request too large" }, 413);
+const tooLarge = (c: Context) => c.json({ error: "request_too_large" }, 413);
 /** File uploads (raw bytes) up to 60 MB (the proxy template allows 50 MB); everything else (JSON, base64 files up to ~9 MB) up to 12 MB. */
 export const MAX_UPLOAD_BYTES = 60 * 1024 * 1024;
 export const MAX_JSON_BYTES = 12 * 1024 * 1024;
@@ -73,7 +73,7 @@ export function hit(key: string, max: number, windowMs: number, now = Date.now()
 /** Limit per user (or per address when anonymous) for one family of routes. */
 export const rateLimit = (name: string, max: number, windowMs = 60_000): MiddlewareHandler => async (c, next) => {
   const who = (c.get("auth" as never) as { user?: { id: string } } | undefined)?.user?.id ?? clientIp(c);
-  if (hit(`${name}|${who}`, max, windowMs)) return c.json({ error: "too many requests" }, 429, { "retry-after": String(Math.ceil(windowMs / 1000)) });
+  if (hit(`${name}|${who}`, max, windowMs)) return c.json({ error: "too_many_requests" }, 429, { "retry-after": String(Math.ceil(windowMs / 1000)) });
   await next();
 };
 

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/api";
 import { useL } from "../../lib/l";
-import { errMsg } from "../../components/kit";
+import { errCode, errMsg } from "../../components/kit";
 import { Modal } from "../../components/ui";
 import { codeText } from "../../admin/IntegrationPanels";
 
@@ -36,12 +36,12 @@ export function EmailTemplatesDialog({ onClose, initialKey }: { onClose: () => v
     if (!text) return;
     setMsg(null);
     try { await api(`/api/accounting/email-templates/${key}/${lang}`, { method: "PUT", body: text }); await refresh(); setMsg({ ok: true, text: l("Enregistré.", "Saved.") }); }
-    catch (e) { setMsg({ ok: false, text: codeText(errMsg(e, "Error"), l) }); }
+    catch (e) { setMsg({ ok: false, text: codeText(errCode(e), l) }); }
   };
   const reset = async () => {
     setMsg(null);
     try { await api(`/api/accounting/email-templates/${key}/${lang}`, { method: "DELETE" }); await refresh(); setMsg({ ok: true, text: l("Texte par défaut rétabli.", "Default text restored.") }); }
-    catch (e) { setMsg({ ok: false, text: codeText(errMsg(e, "Error"), l) }); }
+    catch (e) { setMsg({ ok: false, text: codeText(errCode(e), l) }); }
   };
   const insert = (name: string) => {
     const el = bodyRef.current;

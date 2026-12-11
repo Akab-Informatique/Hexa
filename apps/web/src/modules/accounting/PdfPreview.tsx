@@ -45,7 +45,7 @@ export function InvoiceSendPreview({ ids, onClose, onDone, extra }: { ids: strin
       const r = await api<{ results: SendRes[] }>("/api/accounting/invoices/send", { body: { ids: list, lang: l("fr", "en") } });
       setRes((o) => ({ ...o, ...Object.fromEntries(r.results.map((x) => [x.invoiceId, x])) }));
       await onDone();
-    } catch (e) { setError(errMsg(e, "Error")); } finally { setBusy(false); }
+    } catch (e) { setError(errMsg(e)); } finally { setBusy(false); }
   };
   const pending = invs.filter((i) => res[i.id]?.status !== "sent" && i.status === "draft");
   const allDone = invs.length > 0 && pending.length === 0;

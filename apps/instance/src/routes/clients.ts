@@ -27,7 +27,7 @@ type Ctx = Context<Env>;
 
 const Str = z.string().max(500);
 const Day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
-const ClientInput = z.object({
+export const ClientInput = z.object({
   name: z.string().min(1).max(200),
   legalName: Str.optional(), parentId: z.string().uuid().nullable().optional(),
   status: z.enum(["active", "inactive", "prospect"]).optional(), clientType: z.enum(["business", "individual"]).optional(),
@@ -45,7 +45,7 @@ const ClientInput = z.object({
 });
 const BillingInput = z.object({
   billingEmail: z.string().max(200).optional(), termsDays: z.number().int().min(0).max(365).nullable().optional(), poRequired: z.boolean().optional(),
-  autoApproveKinds: z.array(z.enum(["time", "expense", "contract", "manual"])).max(4).optional(), invoiceNotes: z.string().max(2000).optional(), invoicesPaidByFirm: z.boolean().optional(), invoiceLang: z.enum(["fr", "en"]).optional(),
+  autoApproveKinds: z.array(z.enum(["time", "expense", "contract", "manual"])).max(4).optional(), invoiceNotes: z.string().max(2000).optional(), invoicesPaidByFirm: z.boolean().optional(), invoiceLang: z.enum(["fr", "en"]).optional(), adminFeeEnabled: z.boolean().optional(),
 });
 const COLS: Record<string, string> = {
   name: "name", legalName: "legal_name", parentId: "parent_id", clientType: "client_type", referralSource: "referral_source", referralName: "referral_name", referralClientId: "referral_client_id", referralDetail: "referral_detail", status: "status", businessNumber: "business_number", fiscalYearEnd: "fiscal_year_end",
@@ -53,7 +53,7 @@ const COLS: Record<string, string> = {
   identificationNumber: "identification_number", neq: "neq", ccq: "ccq", rbq: "rbq", taxFrequency: "tax_frequency", taxDate: "tax_date",
   dasFrequency: "das_frequency", dasDate: "das_date", software: "software", hourlyRate: "hourly_rate",
 };
-const BCOLS: Record<string, string> = { billingEmail: "billing_email", termsDays: "terms_days", poRequired: "po_required", autoApproveKinds: "auto_approve_kinds", invoiceNotes: "invoice_notes", invoicesPaidByFirm: "invoices_paid_by_firm", invoiceLang: "invoice_lang" };
+const BCOLS: Record<string, string> = { billingEmail: "billing_email", termsDays: "terms_days", poRequired: "po_required", autoApproveKinds: "auto_approve_kinds", invoiceNotes: "invoice_notes", invoicesPaidByFirm: "invoices_paid_by_firm", invoiceLang: "invoice_lang", adminFeeEnabled: "admin_fee_enabled" };
 
 // ------------------------------------------------------------------ Static lookups (before /:id)
 clientRoutes.get("/classes", requirePermission("clients.view"), async (c) => c.json(camelRows(await pool.query("select * from client_classes order by position, key"))));
@@ -99,8 +99,12 @@ clientRoutes.get("/", requirePermission("clients.view"), async (c) => {
 });
 
 clientRoutes.post("/", requirePermission("clients.edit"), async (c) => {
-  const d = await body(c, ClientInput);
+  const d = await body(c, ClientInput.extend({ linkTo: z.object({ clientId: z.string().uuid(), kind: z.enum(RELATION_KINDS), label: z.string().max(80).optional() }).optional() })); // linkTo: "create and link a new person" in one step
   if (d.hourlyRate != null && !can(c, "clients.billing.manage")) return c.json({ error: "forbidden" }, 403);
+  if (d.linkTo) {
+    if (!(await pool.query("select 1 from clients where id = $1", [d.linkTo.clientId])).rowCount) return c.json({ error: "not_found" }, 404);
+    if (d.linkTo.kind === "other" && !(d.linkTo.label ?? "").trim()) return c.json({ error: "label_required" }, 400);
+  }
   if (d.referralClientId && !(await pool.query("select 1 from clients where id = $1", [d.referralClientId])).rowCount) return c.json({ error: "unknown_referrer" }, 400);
   if (d.parentId) {
     if (!(await pool.query("select 1 from clients where id = $1", [d.parentId])).rowCount) return c.json({ error: "unknown_parent" }, 400);
@@ -123,6 +127,12 @@ clientRoutes.post("/", requirePermission("clients.edit"), async (c) => {
   if ((await accountingSettings()).defaultLang === "en") await pool.query("update clients set invoice_lang = 'en' where id = $1", [r.rows[0].id]);
   autoTasksSoon(r.rows[0].id);
   await audit("client.created", { userId: auth(c).user.id, target: d.name });
+  if (d.linkTo) { // same stored row as POST /:id/relations (the new person is "kind" of the open client)
+    const row = relationRow(d.linkTo.clientId, r.rows[0].id, d.linkTo.kind);
+    await pool.query("insert into client_relations (client_a, client_b, kind, label, created_by) values ($1, $2, $3, $4, $5) on conflict do nothing",
+      [row.a, row.b, row.kind, d.linkTo.kind === "other" ? (d.linkTo.label ?? "").trim() : "", auth(c).user.id]);
+    await audit("client.relation_added", { userId: auth(c).user.id, target: d.name, detail: { clientId: d.linkTo.clientId, otherClientId: r.rows[0].id, kind: d.linkTo.kind, createdWithLink: true } });
+  }
   return c.json({ id: r.rows[0].id }, 201);
 });
 
@@ -219,7 +229,7 @@ clientRoutes.patch("/contracts/:cid", requirePermission("clients.contracts.edit"
   if (shifts && (await pool.query("select 1 from billing_items where contract_id = $1 and source = 'contract' limit 1", [k.id])).rowCount) throw new Fail(409, "contract_billed");
   if (d.supportDefault) await pool.query("update client_contracts set support_default = false where client_id = $1 and id <> $2", [k.client_id, k.id]);
   const { sets, values } = buildUpdate(d, CCOLS, 2);
-  if (!sets.length) return c.json({ error: "nothing to update" }, 400);
+  if (!sets.length) return c.json({ error: "nothing_to_update" }, 400);
   await pool.query(`update client_contracts set ${sets.join(", ")} where id = $1`, [k.id, ...values]);
   const stop = d.status && d.status !== k.status;
   await logEvent(k.id, stop ? (d.status === "active" ? "resumed" : "stopped") : "updated", Object.keys(d).join(", "), auth(c).user.id);
@@ -413,11 +423,11 @@ clientRoutes.get("/:id/products", requirePermission("clients.billing.manage", "c
 // ------------------------------------------------------------------ One client
 clientRoutes.get("/:id", requirePermission("clients.view"), async (c) => {
   const id = c.req.param("id");
-  if (!isUuid(id)) return c.json({ error: "not found" }, 404);
+  if (!isUuid(id)) return c.json({ error: "not_found" }, 404);
   const r = await pool.query(
     `select c.*, p.name as parent_name, rf.name as referral_client_name, k.label_fr as class_label_fr, k.label_en as class_label_en, k.color as class_color
        from clients c left join clients p on p.id = c.parent_id left join clients rf on rf.id = c.referral_client_id left join client_classes k on k.key = c.class_key where c.id = $1`, [id]);
-  if (!r.rows[0]) return c.json({ error: "not found" }, 404);
+  if (!r.rows[0]) return c.json({ error: "not_found" }, 404);
   const [contacts, contracts, children, rels] = await Promise.all([
     can(c, "clients.contacts.view") ? pool.query("select * from client_contacts where client_id = $1 order by is_primary desc, lower(name)", [id]) : { rows: [] },
     can(c, "clients.contracts.view") ? pool.query(
@@ -451,9 +461,9 @@ clientRoutes.patch("/:id", requirePermission("clients.edit"), async (c) => {
   // Deactivating or re-parenting is a "manage" action (reference rule: a client with history is never deleted).
   if ((d.status !== undefined || d.parentId !== undefined) && !can(c, "clients.manage")) return c.json({ error: "forbidden" }, 403);
   if (BILLING_FIELDS_CLIENT.some((f) => (d as Record<string, unknown>)[f] !== undefined) && !can(c, "clients.billing.manage")) return c.json({ error: "forbidden" }, 403);
-  if (d.referralClientId === id) return c.json({ error: "a client cannot refer itself" }, 400);
+  if (d.referralClientId === id) return c.json({ error: "client_refer_self" }, 400);
   if (d.referralClientId && !(await pool.query("select 1 from clients where id = $1", [d.referralClientId])).rowCount) return c.json({ error: "unknown_referrer" }, 400);
-  if (d.parentId === id) return c.json({ error: "a client cannot be its own parent" }, 400);
+  if (d.parentId === id) return c.json({ error: "client_parent_self" }, 400);
   if (d.parentId) {
     if (!(await pool.query("select 1 from clients where id = $1", [d.parentId])).rowCount) return c.json({ error: "unknown_parent" }, 400);
     const bad = await parentProblem(id, d.parentId);
@@ -461,7 +471,7 @@ clientRoutes.patch("/:id", requirePermission("clients.edit"), async (c) => {
   }
   if (d.classKey && !(await pool.query("select 1 from client_classes where key = $1", [d.classKey])).rowCount) return c.json({ error: "unknown_class" }, 400);
   const { sets, values } = buildUpdate(d, { ...COLS, ...BCOLS }, 2);
-  if (!sets.length) return c.json({ error: "nothing to update" }, 400);
+  if (!sets.length) return c.json({ error: "nothing_to_update" }, 400);
   // Typing another billing address by hand frees the link with the billing contact.
   const free = d.billingEmail !== undefined ? ", billing_contact_id = null" : "";
   const db = await pool.connect();
@@ -481,7 +491,7 @@ clientRoutes.patch("/:id", requirePermission("clients.edit"), async (c) => {
   if (r.rowCount && d.autoApproveKinds !== undefined) await applyAutoApprove(id);
   // Becoming active, a tax frequency or a class can imply tasks: create them now instead of waiting for the hourly tick.
   if (r.rowCount && (d.status !== undefined || d.taxFrequency !== undefined || d.classKey !== undefined)) autoTasksSoon(id);
-  return r.rowCount ? c.json({ ok: true }) : c.json({ error: "not found" }, 404);
+  return r.rowCount ? c.json({ ok: true }) : c.json({ error: "not_found" }, 404);
 });
 /** Cycle / depth check for a new parent. `clientId` is null for a client being created. */
 async function parentProblem(clientId: string | null, parentId: string) {
@@ -498,11 +508,11 @@ async function parentProblem(clientId: string | null, parentId: string) {
 const RelationInput = z.object({ otherClientId: z.string().uuid(), kind: z.enum(RELATION_KINDS), label: z.string().max(80).optional() });
 clientRoutes.post("/:id/relations", requirePermission("clients.edit"), async (c) => {
   const id = c.req.param("id");
-  if (!isUuid(id)) return c.json({ error: "not found" }, 404);
+  if (!isUuid(id)) return c.json({ error: "not_found" }, 404);
   const d = await body(c, RelationInput);
   if (d.otherClientId === id) return c.json({ error: "cannot_link_self" }, 400);
   const both = await pool.query("select id, name from clients where id = any($1::uuid[])", [[id, d.otherClientId]]);
-  if (both.rowCount !== 2) return c.json({ error: "not found" }, 404);
+  if (both.rowCount !== 2) return c.json({ error: "not_found" }, 404);
   const label = d.kind === "other" ? (d.label ?? "").trim() : "";
   if (d.kind === "other" && !label) return c.json({ error: "label_required" }, 400);
   const row = relationRow(id, d.otherClientId, d.kind);
@@ -517,10 +527,10 @@ clientRoutes.post("/:id/relations", requirePermission("clients.edit"), async (c)
 
 clientRoutes.delete("/relations/:rid", requirePermission("clients.edit"), async (c) => {
   const rid = c.req.param("rid");
-  if (!isUuid(rid)) return c.json({ error: "not found" }, 404);
+  if (!isUuid(rid)) return c.json({ error: "not_found" }, 404);
   const r = await pool.query(
     `delete from client_relations r using clients a, clients b where r.id = $1 and a.id = r.client_a and b.id = r.client_b returning r.kind, r.label, a.name as a_name, b.name as b_name`, [rid]);
-  if (!r.rowCount) return c.json({ error: "not found" }, 404);
+  if (!r.rowCount) return c.json({ error: "not_found" }, 404);
   await audit("client.relation_removed", { userId: auth(c).user.id, target: `${r.rows[0].a_name} / ${r.rows[0].b_name}`, detail: { kind: r.rows[0].kind, label: r.rows[0].label } });
   return c.json({ ok: true });
 });
@@ -606,7 +616,7 @@ clientRoutes.patch("/contacts/:cid", requirePermission("clients.contacts.edit"),
   const cid = c.req.param("cid");
   const d = await body(c, ContactInput.partial());
   const row = (await pool.query("select client_id from client_contacts where id = $1", [cid])).rows[0];
-  if (!row) return c.json({ error: "not found" }, 404);
+  if (!row) return c.json({ error: "not_found" }, 404);
   if (d.isPrimary) await pool.query("update client_contacts set is_primary = false where client_id = $1", [row.client_id]);
   const { isBilling, ...rest } = d;
   const { sets, values } = buildUpdate(rest, { name: "name", email: "email", phone: "phone", title: "title", isPrimary: "is_primary", notes: "notes" }, 2);

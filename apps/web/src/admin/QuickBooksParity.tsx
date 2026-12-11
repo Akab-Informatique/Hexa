@@ -5,7 +5,7 @@ import { api } from "../lib/api";
 import { useL } from "../lib/l";
 
 export interface QbParityStatus {
-  taxCodeId: string | null; defaultItemId: string | null; exemptTaxCodeId: string | null; taxAuto: boolean; pushAt: "send" | "creation";
+  taxCodeId: string | null; defaultItemId: string | null; adminFeeItemId?: string | null; exemptTaxCodeId: string | null; taxAuto: boolean; pushAt: "send" | "creation";
   sync: { customers: boolean; invoices: boolean; creditMemos: boolean; payments: boolean }; items: number; itemsSyncedAt: string | null;
 }
 interface ItemsRes { items: { id: string; name: string; type: string; sku: string }[]; services: { id: string; name: string; kind: string; active: boolean; itemId: string | null }[] }
@@ -51,6 +51,8 @@ export function QuickBooksParity({ s, run }: { s: QbParityStatus; run: (fn: () =
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <label className="text-xs">{l("Article par défaut (heures et lignes sans service)", "Default item (time and unmapped lines)")}
               <Pick value={s.defaultItemId ?? ""} empty={l("« Services » (créé automatiquement)", "\"Services\" (made automatically)")} onChange={(v) => void save({ defaultItemId: v })} /></label>
+            <label className="text-xs">{l("Article des frais d'administration", "Administration fee item")}
+              <Pick value={s.adminFeeItemId ?? ""} empty={l("Article par défaut", "Default item")} onChange={(v) => void save({ adminFeeItemId: v })} /></label>
             <label className="text-xs">{l("Code de taxe TPS/TVQ", "GST/QST tax code")}
               <select className="input !py-1 text-xs" value={s.taxCodeId ?? ""} onChange={(e) => void save({ taxCodeId: e.target.value })}>
                 <option value="">{l("Aucun : taxes en lignes séparées", "None: taxes as their own lines")}</option>

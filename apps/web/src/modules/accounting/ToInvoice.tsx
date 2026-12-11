@@ -8,7 +8,7 @@ import { Empty, errMsg } from "../../components/kit";
 import { InvoiceSendPreview } from "./PdfPreview";
 
 export interface ApprovedItem { id: string; clientId: string; clientName: string; contractId: string | null; contractName: string | null; source: string; description: string; quantity: number; unitPrice: number; workDate: string | null; createdByName: string | null }
-interface Prev { clientId: string; name: string; count: number; subtotal: number; gst: number; qst: number; total: number; dueDate: string; poRequired: boolean; defaultNotes: string; deliver: null | "no_billing_contact" | "mailjet_not_configured"; recipient: string | null }
+interface Prev { clientId: string; name: string; count: number; lines?: number; adminFee?: number; subtotal: number; gst: number; qst: number; total: number; dueDate: string; poRequired: boolean; defaultNotes: string; deliver: null | "no_billing_contact" | "mailjet_not_configured"; recipient: string | null }
 /** What was typed for one client's invoice (kept while the user flips between clients). */
 interface Cfg { issueDate: string; dueDate: string; poNumber: string; notes: string | null; off: string[]; edit: boolean }
 const EMPTY: Cfg = { issueDate: "", dueDate: "", poNumber: "", notes: null, off: [], edit: false };
@@ -55,7 +55,7 @@ export function ToInvoice({ rows, from, to, manage, canInvoice, onBulk, onDone }
       await onDone();
       if (r.skipped.length) setError(r.skipped.map((s) => `${s.name} : ${s.reason === "po_required" ? l("numéro de bon de commande requis", "PO number required") : s.reason}`).join(" · "));
       if (r.created.length) setMade(r.created);
-    } catch (e) { setError(errMsg(e, "Error")); } finally { setBusy(false); }
+    } catch (e) { setError(errMsg(e)); } finally { setBusy(false); }
   };
 
   const sendStep = made && <InvoiceSendPreview ids={made} onClose={() => setMade(null)} onDone={onDone} />;
@@ -135,13 +135,13 @@ function Panel({ client, cfg, set, lines, lang, manage, busy, setBusy, setError,
     const t = setTimeout(() => {
       fetch("/api/accounting/invoices/preview-pdf", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: bodyKey, signal: ctl.signal })
         .then(async (r) => { if (!r.ok) throw new Error(String(r.status)); made = URL.createObjectURL(await r.blob()); setPdf({ url: made, loading: false, error: "" }); })
-        .catch((e) => { if ((e as Error).name !== "AbortError") setPdf({ url: null, loading: false, error: "Error" }); });
+        .catch((e) => { if ((e as Error).name !== "AbortError") setPdf({ url: null, loading: false, error: l("Aperçu indisponible.", "Preview unavailable.") }); });
     }, 350);
     return () => { clearTimeout(t); ctl.abort(); if (made) URL.revokeObjectURL(made); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bodyKey]);
 
-  const back = async () => { setBusy(true); setError(""); try { await api("/api/accounting/billing-items/decision", { body: { ids: lines, decision: "restore" } }); await onDone(); } catch (e) { setError(errMsg(e, "Error")); } finally { setBusy(false); } };
+  const back = async () => { setBusy(true); setError(""); try { await api("/api/accounting/billing-items/decision", { body: { ids: lines, decision: "restore" } }); await onDone(); } catch (e) { setError(errMsg(e)); } finally { setBusy(false); } };
   const noContact = p?.deliver === "no_billing_contact";
   return (
     <>
@@ -158,6 +158,7 @@ function Panel({ client, cfg, set, lines, lang, manage, busy, setBusy, setError,
           <section className="glass-flat space-y-0.5 p-3 text-sm">
             <p className="flex justify-between text-xs text-muted"><span>{lines.length} / {client.items.length} {l("ligne(s)", "line(s)")}</span><span /></p>
             <p className="flex justify-between"><span className="text-muted">{l("Montant avant taxes", "Amount before taxes")}</span><span className="font-mono">{money(p.subtotal, loc)}</span></p>
+            {p.adminFee ? <p className="flex justify-between text-xs"><span className="text-muted">{l("dont frais d'administration", "incl. administration fee")}</span><span className="font-mono">{money(p.adminFee, loc)}</span></p> : null}
             <p className="flex justify-between"><span className="text-muted">TPS</span><span className="font-mono">{money(p.gst, loc)}</span></p>
             <p className="flex justify-between"><span className="text-muted">TVQ</span><span className="font-mono">{money(p.qst, loc)}</span></p>
             <p className="flex justify-between font-semibold"><span>{l("Grand total", "Grand total")}</span><span className="font-mono">{money(p.total, loc)}</span></p>

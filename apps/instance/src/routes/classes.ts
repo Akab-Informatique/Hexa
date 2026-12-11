@@ -24,7 +24,7 @@ classRoutes.post("/", async (c) => {
 classRoutes.patch("/:key", async (c) => {
   const d = await body(c, z.object({ labelFr: z.string().min(1).max(60).optional(), labelEn: z.string().min(1).max(60).optional(), color: Color.optional(), position: z.number().int().optional() }));
   const r = await pool.query("update client_classes set label_fr = coalesce($2,label_fr), label_en = coalesce($3,label_en), color = coalesce($4,color), position = coalesce($5,position) where key = $1", [c.req.param("key"), d.labelFr, d.labelEn, d.color, d.position]);
-  return r.rowCount ? c.json({ ok: true }) : c.json({ error: "not found" }, 404);
+  return r.rowCount ? c.json({ ok: true }) : c.json({ error: "not_found" }, 404);
 });
 
 /** Deleting a class clears it on the clients that had it (they just become unclassified). */

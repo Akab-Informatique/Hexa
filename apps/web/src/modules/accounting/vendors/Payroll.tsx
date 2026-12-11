@@ -28,7 +28,7 @@ export function Payroll() {
       await api("/api/accounting/payroll", { method: "PUT", body: { weekday: wd, amounts: p.rows.map((r) => ({ userId: r.userId, weekly: Number(val(r.userId, r.weeklyAmount)) || 0 })) } });
       setAmounts({}); setWeekday(null); setMsg(l("Enregistré", "Saved"));
       await qc.invalidateQueries({ queryKey: ["vp-payroll"] }); await qc.invalidateQueries({ queryKey: ["vp-forecast"] }); await qc.invalidateQueries({ queryKey: ["bills-calendar"] });
-    } catch (e) { setError(errMsg(e, "Error")); }
+    } catch (e) { setError(errMsg(e)); }
   };
   return (
     <section className="glass max-w-2xl p-5">

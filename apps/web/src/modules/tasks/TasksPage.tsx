@@ -6,7 +6,7 @@ import { useDebounced } from "../../lib/useDebounced";
 import { api } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { fmtDate, todayISO, useL, useLocale } from "../../lib/l";
-import { Chip, Empty, Toolbar, useClients, useUsers } from "../../components/kit";
+import { Chip, Empty, errMsg, Toolbar, useClients, useUsers } from "../../components/kit";
 import { PageHeader } from "../../components/ui";
 import TaskDialog from "./TaskDialog";
 import AutoTaskRules from "./AutoTaskRules";
@@ -16,7 +16,14 @@ export interface TaskRow {
   id: string; title: string; status: "todo" | "taken" | "doing" | "blocked" | "done"; priority: "low" | "normal" | "high" | "urgent"; assigneeId: string | null; assigneeName: string | null;
   clientId: string | null; clientName: string | null; dueDate: string | null; checklistTotal: number; checklistDone: number; subtaskTotal: number; isWaiting: boolean; visibility: string; recurrence: unknown;
   loggedMinutes?: number; estimateMinutes?: number | null; assignees?: { id: string; name: string }[];
+  number?: number | null; taskType?: "standard" | "impot"; hourlyRate?: number | null;
 }
+
+/** "Impôt" badge shown next to the title of a tax task. */
+export const TaskTypeBadge = ({ type }: { type?: string }) => {
+  const l = useL();
+  return type === "impot" ? <span className="chip ml-1 align-middle text-[11px]" style={{ background: "rgb(99 102 241 / .18)", borderColor: "transparent" }}>{l("Impôt", "Tax")}</span> : null;
+};
 
 /** "Annick", "Annick, Emmy" or "Annick, Emmy +1" (first names, main assignee first). */
 export const assigneesLabel = (list: { name: string }[] | undefined, fallback: string | null) => {
@@ -82,7 +89,7 @@ export default function TasksPage() {
   const clients = useClients();
   const [params, setParams] = useSearchParams();
   // Links (the meeting gauges, a person's count) arrive with their filters in the address.
-  const [f, setF] = useState({ q: "", assignee: params.get("assignee") ?? "", status: params.get("status") ?? "open", client: params.get("client") ?? "", priority: "", due: params.get("due") ?? "" });
+  const [f, setF] = useState({ q: "", assignee: params.get("assignee") ?? "", status: params.get("status") ?? "open", client: params.get("client") ?? "", priority: "", due: params.get("due") ?? "", type: params.get("type") === "impot" ? "impot" : "standard" });
   const [dialog, setDialog] = useState<{ id: string | null } | null>(null);
   const [rules, setRules] = useState(false);
   const set = (k: keyof typeof f, v: string) => {
@@ -95,16 +102,28 @@ export default function TasksPage() {
   const dq = useDebounced(f.q); // one request per pause in typing, not per key
   const qs = new URLSearchParams(Object.entries({ ...f, q: dq, parent: "none" }).filter(([, v]) => v)).toString();
   const list = useQuery({ queryKey: ["tasks", qs], queryFn: () => api<TaskRow[]>(`/api/tasks?${qs}`) });
+  const counts = useQuery({ queryKey: ["tasks-counts"], queryFn: () => api<Record<"standard" | "impot", { open: number; overdue: number; dueWeek: number }>>("/api/tasks/counts") });
   const today = todayISO();
   const toggle = async (t: TaskRow) => {
-    try { await api(`/api/tasks/${t.id}`, { method: "PATCH", body: { status: t.status === "done" ? "todo" : "done" } }); await qc.invalidateQueries({ queryKey: ["tasks"] }); }
-    catch (e) { alert(e instanceof Error ? e.message : "Error"); }
+    try { await api(`/api/tasks/${t.id}`, { method: "PATCH", body: { status: t.status === "done" ? "todo" : "done" } }); await qc.invalidateQueries({ queryKey: ["tasks"] }); await qc.invalidateQueries({ queryKey: ["tasks-counts"] }); }
+    catch (e) { alert(errMsg(e)); }
   };
 
   return (
     <>
       <PageHeader title={l("Tâches", "Tasks")} subtitle={l("Toutes les tâches de l'équipe", "All the team's tasks")}
         actions={<>{can("tasks.automation.manage") && <button className="btn" onClick={() => setRules(true)}><Zap size={16} />{l("Automatisation", "Automation")}</button>}{can("tasks.edit", "tasks.manage", "command.pipeline.edit") && <button className="btn btn-primary" onClick={() => setDialog({ id: null })}><Plus size={16} />{l("Nouvelle tâche", "New task")}</button>}</>} />
+      <div className="mb-3 flex flex-wrap gap-2" role="tablist" aria-label={l("Type de tâches", "Task type")}>
+        {([["standard", l("Tâches standards", "Standard tasks")], ["impot", l("Tâches impôts", "Tax tasks")]] as const).map(([k, label]) => {
+          const n = counts.data?.[k]; const on = f.type === k;
+          return (
+            <button key={k} role="tab" aria-selected={on} className="glass-flat flex min-w-[170px] flex-1 cursor-pointer flex-col gap-0.5 p-3 text-left sm:flex-none" onClick={() => set("type", k)}
+              style={on ? { background: "linear-gradient(135deg, var(--brand), var(--brand-2))", color: "#fff", borderColor: "transparent" } : undefined}>
+              <span className="font-semibold">{label}</span>
+              <span className="text-xs" style={{ opacity: .85 }}>{n ? `${n.open} ${l("ouvertes", "open")} · ${n.overdue} ${l("en retard", "overdue")} · ${n.dueWeek} ${l("cette semaine", "this week")}` : "…"}</span>
+            </button>);
+        })}
+      </div>
       <Toolbar>
         <div className="relative min-w-[200px] flex-1"><Search size={15} className="pointer-events-none absolute left-3 top-3 text-muted" /><input className="input !pl-9" placeholder={l("Rechercher…", "Search…")} value={f.q} onChange={(e) => set("q", e.target.value)} /></div>
         <select className="input !w-auto" value={f.status} onChange={(e) => set("status", e.target.value)} aria-label="status">
@@ -116,13 +135,13 @@ export default function TasksPage() {
       </Toolbar>
 
       <div className="glass overflow-x-auto p-2">
-        {list.isError ? <p role="alert" className="p-4 text-sm text-danger">{l("Impossible de charger les tâches.", "Could not load the tasks.")}</p> : list.isLoading ? <p className="p-4 text-sm text-muted">…</p> : list.data?.length === 0 ? <Empty>{l("Aucune tâche.", "No tasks.")}</Empty> : (
+        {list.isError ? <p role="alert" className="p-4 text-sm text-danger">{l("Impossible de charger les tâches.", "Could not load the tasks.")}</p> : list.isLoading ? <p className="p-4 text-sm text-muted">…</p> : list.data?.length === 0 ? <Empty>{f.type === "impot" ? l("Aucune tâche impôt.", "No tax tasks.") : l("Aucune tâche standard.", "No standard tasks.")}</Empty> : (
           <table className="grid">
             <thead><tr><th style={{ width: 40 }} /><th>{l("Tâche", "Task")}</th><th>{l("Client", "Client")}</th><th>{l("Assignée à", "Assignee")}</th><th>{l("Échéance", "Due")}</th><th className="text-right">{l("Temps", "Time")}</th><th>{l("Priorité", "Priority")}</th><th>{l("Statut", "Status")}</th></tr></thead>
             <tbody>{list.data?.map((t) => (
               <tr key={t.id} className="cursor-pointer" onClick={() => setDialog({ id: t.id })}>
                 <td onClick={(e) => { e.stopPropagation(); void toggle(t); }}><span className="grid h-5 w-5 place-items-center rounded-md border border-white/30" style={t.status === "done" ? { background: "var(--ok)", borderColor: "transparent" } : undefined}>{t.status === "done" && <Check size={13} color="#000" />}</span></td>
-                <td><div className={`font-medium ${t.status === "done" ? "text-muted line-through" : ""}`}>{t.title}{t.isWaiting && " ⏳"}{t.recurrence ? " ↻" : ""}{t.visibility === "private" ? " 🔒" : ""}</div>
+                <td><div className={`font-medium ${t.status === "done" ? "text-muted line-through" : ""}`}>{t.number != null && <span className="mr-1.5 text-xs font-normal text-muted">#{t.number}</span>}{t.title}<TaskTypeBadge type={t.taskType} />{t.isWaiting && " ⏳"}{t.recurrence ? " ↻" : ""}{t.visibility === "private" ? " 🔒" : ""}</div>
                   {(t.checklistTotal > 0 || t.subtaskTotal > 0) && <div className="text-xs text-muted">{t.checklistTotal > 0 && `☑ ${t.checklistDone}/${t.checklistTotal}`} {t.subtaskTotal > 0 && `· ${t.subtaskTotal} ${l("sous-tâches", "sub-tasks")}`}</div>}</td>
                 <td className="text-muted">{t.clientName ?? <span className="chip text-warn" title={l("Assignez un client à cette tâche", "Assign a client to this task")}>{l("Sans client", "No client")}</span>}</td><td className="text-muted" title={t.assignees?.map((a) => a.name).join(", ")}>{assigneesLabel(t.assignees, t.assigneeName)}</td>
                 <td style={{ color: t.dueDate && t.dueDate < today && t.status !== "done" ? "var(--danger)" : undefined }}>{fmtDate(t.dueDate, loc)}</td>
@@ -136,7 +155,7 @@ export default function TasksPage() {
         )}
       </div>
       {rules && <AutoTaskRules onClose={() => setRules(false)} />}
-      {dialog && <TaskDialog taskId={dialog.id} onClose={() => setDialog(null)} />}
+      {dialog && <TaskDialog taskId={dialog.id} defaults={dialog.id ? undefined : { taskType: f.type }} onClose={() => setDialog(null)} />}
     </>
   );
 }

@@ -27,12 +27,12 @@ const toPublicUser = (a: { user: { id: string; email: string; name: string; kind
  */
 async function checkCode(c: Context<Env>, a: AuthCtx, code: string, setup: boolean): Promise<Response | null> {
   const ip = clientIp(c);
-  if (throttled(ip)) return c.json({ error: "too many attempts" }, 429);
+  if (throttled(ip)) return c.json({ error: "too_many_attempts" }, 429);
   const r = await pool.query("select totp_secret_enc, failed_logins, locked_until from users where id = $1", [a.user.id]);
   const u = r.rows[0];
-  if (!u) return c.json({ error: "invalid code" }, 401);
-  if (u.locked_until && new Date(u.locked_until) > new Date()) return c.json({ error: "too many attempts" }, 429);
-  if (!u.totp_secret_enc) return c.json({ error: setup ? "start setup first" : "invalid code" }, setup ? 409 : 401);
+  if (!u) return c.json({ error: "invalid_code" }, 401);
+  if (u.locked_until && new Date(u.locked_until) > new Date()) return c.json({ error: "too_many_attempts" }, 429);
+  if (!u.totp_secret_enc) return c.json({ error: setup ? "setup_first" : "invalid_code" }, setup ? 409 : 401);
   const secret = unseal(u.totp_secret_enc, config.appSecret);
   const delta = totp(secret, a.user.email).validate({ token: code, window: 1 });
   if (delta !== null) {
@@ -53,9 +53,9 @@ async function checkCode(c: Context<Env>, a: AuthCtx, code: string, setup: boole
   await audit("mfa.failed", { userId: a.user.id, ip });
   if (lock) {
     await pool.query("delete from sessions where id = $1", [a.sessionId]);
-    return c.json({ error: "too many attempts" }, 429);
+    return c.json({ error: "too_many_attempts" }, 429);
   }
-  return c.json({ error: "invalid code" }, 401);
+  return c.json({ error: "invalid_code" }, 401);
 }
 
 export const authRoutes = new Hono<Env>();
@@ -68,9 +68,9 @@ authRoutes.get("/me", (c) => {
 
 authRoutes.post("/login", async (c) => {
   const ip = clientIp(c);
-  if (throttled(ip)) return c.json({ error: "too many attempts" }, 429);
+  if (throttled(ip)) return c.json({ error: "too_many_attempts" }, 429);
   const body = z.object({ email: z.string().email().max(200), password: z.string().min(1).max(MAX_PASSWORD) }).safeParse(await c.req.json().catch(() => null));
-  if (!body.success) return c.json({ error: "invalid credentials" }, 401);
+  if (!body.success) return c.json({ error: "invalid_credentials" }, 401);
   const r = await pool.query("select * from users where lower(email) = lower($1)", [body.data.email]);
   const u = r.rows[0];
   const fail = async () => {
@@ -81,7 +81,7 @@ authRoutes.post("/login", async (c) => {
       ]);
     }
     await audit("login.failed", { userId: u?.id, target: body.data.email, ip });
-    return c.json({ error: "invalid credentials" }, 401);
+    return c.json({ error: "invalid_credentials" }, 401);
   };
   // Same work and same answer whether the account exists, is locked or the password is wrong.
   const ok = u ? await verifyPassword(body.data.password, u.password_hash) : (await hashPassword("x"), false);
@@ -114,7 +114,7 @@ authRoutes.post("/mfa/verify", requireStage("mfa"), async (c) => {
 
 authRoutes.post("/mfa/setup", requireStage("mfa-setup", "ready", "password"), async (c) => {
   const a = c.get("auth")!;
-  if (a.user.totpEnabled) return c.json({ error: "already enabled" }, 409);
+  if (a.user.totpEnabled) return c.json({ error: "already_enabled" }, 409);
   const secret = new OTPAuth.Secret({ size: 20 }).base32;
   await pool.query("update users set totp_secret_enc = $2 where id = $1", [a.user.id, seal(secret, config.appSecret)]);
   const uri = totp(secret, a.user.email).toString();
@@ -136,10 +136,10 @@ authRoutes.post("/mfa/enable", requireStage("mfa-setup", "ready", "password"), a
 authRoutes.post("/password", requireStage("password", "ready"), async (c) => {
   const a = c.get("auth")!;
   const body = z.object({ current: z.string().max(MAX_PASSWORD), next: z.string().min(MIN_PASSWORD).max(MAX_PASSWORD) }).safeParse(await c.req.json().catch(() => null));
-  if (!body.success) return c.json({ error: `password must be at least ${MIN_PASSWORD} characters` }, 400);
+  if (!body.success) return c.json({ error: "password_too_short", message: `Le mot de passe doit contenir au moins ${MIN_PASSWORD} caractères.`, min: MIN_PASSWORD }, 400);
   const r = await pool.query("select password_hash from users where id = $1", [a.user.id]);
-  if (!(await verifyPassword(body.data.current, r.rows[0].password_hash))) return c.json({ error: "current password is wrong" }, 401);
-  if (body.data.current === body.data.next) return c.json({ error: "choose a different password" }, 400);
+  if (!(await verifyPassword(body.data.current, r.rows[0].password_hash))) return c.json({ error: "current_password_wrong" }, 401);
+  if (body.data.current === body.data.next) return c.json({ error: "password_same" }, 400);
   await pool.query("update users set password_hash = $2, must_change_password = false where id = $1", [a.user.id, await hashPassword(body.data.next)]);
   // Drop every other session of this user.
   await pool.query("delete from sessions where user_id = $1 and id <> $2", [a.user.id, a.sessionId]);
@@ -156,15 +156,15 @@ authRoutes.post("/locale", requireStage("ready", "password", "mfa-setup"), async
 // ---- One-time link (client portal welcome email): choose a password without knowing the current one ----
 authRoutes.post("/set-password", async (c) => {
   const ip = clientIp(c);
-  if (throttled(ip)) return c.json({ error: "too many attempts" }, 429);
+  if (throttled(ip)) return c.json({ error: "too_many_attempts" }, 429);
   const b = z.object({ token: z.string().min(20).max(200), password: z.string().min(MIN_PASSWORD).max(MAX_PASSWORD) }).safeParse(await c.req.json().catch(() => null));
-  if (!b.success) return c.json({ error: `password must be at least ${MIN_PASSWORD} characters` }, 400);
+  if (!b.success) return c.json({ error: "password_too_short", message: `Le mot de passe doit contenir au moins ${MIN_PASSWORD} caractères.`, min: MIN_PASSWORD }, 400);
   // Claimed atomically: one use only, and only while valid.
   const t = (await pool.query(
     "update password_tokens set used_at = now() where token_hash = $1 and used_at is null and expires_at > now() returning user_id", [sha256(b.data.token)])).rows[0];
-  if (!t) return c.json({ error: "link invalid or expired" }, 410);
+  if (!t) return c.json({ error: "link_invalid" }, 410);
   const u = (await pool.query("update users set password_hash = $2, must_change_password = false, failed_logins = 0, locked_until = null where id = $1 and active returning id", [t.user_id, await hashPassword(b.data.password)])).rows[0];
-  if (!u) return c.json({ error: "link invalid or expired" }, 410);
+  if (!u) return c.json({ error: "link_invalid" }, 410);
   await pool.query("delete from sessions where user_id = $1", [u.id]);
   await audit("password.set_by_link", { userId: u.id, ip });
   return c.json({ ok: true });

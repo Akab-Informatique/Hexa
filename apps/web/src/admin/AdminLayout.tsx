@@ -2,7 +2,7 @@ import { NavLink, Outlet } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { useTranslation } from "react-i18next";
-import { ArrowLeft, LogOut, Cloud, History, Mail, Palette, ShieldCheck, Users, FolderSync, Receipt, Clock, Tags, RefreshCw } from "lucide-react";
+import { ArrowLeft, LogOut, Cloud, History, Mail, Palette, ShieldCheck, Users, FolderSync, Receipt, Clock, Tags, RefreshCw, Send } from "lucide-react";
 import { useAuth } from "../lib/auth";
 import { useBranding } from "../lib/theme";
 import { BrandMark, LanguageToggle } from "../components/ui";
@@ -21,10 +21,13 @@ const GROUPS = [
   { key: "admin.groupTenant", items: [
     { to: "/admin/tenant", key: "admin.tenant", icon: Palette, perm: "admin.branding.view" },
     { to: "/admin/classes", key: "admin.classes", icon: Tags, perm: "admin.classes.manage" },
+    { to: "/admin/billing", key: "admin.billing", icon: Receipt, perm: "accounting.invoices.manage", via: [] as string[] },
     { to: "/admin/time", key: "admin.time", icon: Clock, perm: "admin.time.manage" },
     { to: "/admin/audit", key: "admin.audit", icon: History, perm: "admin.audit.view" },
     // Only the updates right opens this page (no groups.manage fallback).
     { to: "/admin/updates", key: "admin.updates", icon: RefreshCw, perm: "admin.updates.install", via: [] as string[] },
+    // Only the mass-mail right opens this page.
+    { to: "/admin/mailing", key: "admin.mailing", icon: Send, perm: "mailing.mass.send", via: [] as string[] },
   ] },
 ];
 

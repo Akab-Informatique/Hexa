@@ -10,7 +10,10 @@ import { ASSIGNEES_JSON, MAX_ASSIGNEES, invalidAssignees, isAssigneeSql, normali
 import { attachMail, copyAttachments, mailForTask, MAIL_ID } from "../lib/mailTask.ts";
 import { mailboxBase } from "../lib/microsoft.ts";
 import { ServiceError } from "../lib/services.ts";
-import { auth, body, buildUpdate, camel, camelRows, can, isUuid } from "./util.ts";
+import { clientChangeImpact, clientChangeNote, moveTaskClient } from "../lib/taskClientChange.ts";
+import { repriceTaskItems, validRate } from "../lib/hourlyRate.ts";
+import { relationView, type RelationKind } from "@hexa/shared/clientRelations";
+import { auth, body, buildUpdate, camel, camelRows, can, fail, isUuid } from "./util.ts";
 
 export const taskRoutes = new Hono<Env>();
 
@@ -18,12 +21,16 @@ export const taskRoutes = new Hono<Env>();
 const VIEW = ["tasks.view", "command.pipeline.view"];
 const EDIT = ["tasks.edit", "command.pipeline.edit", "tasks.manage", "command.pipeline.manage"];
 const isManager = (c: Parameters<typeof can>[0]) => can(c, "tasks.manage", "command.pipeline.manage");
+/** The task hourly rate is billing information: only people who handle billing see or set it (enforced here, not only in the UI). */
+export const canTaskRate = (c: Parameters<typeof can>[0]) => can(c, "clients.billing.manage", "accounting.approvals.manage", "accounting.invoices.manage");
+const hideRate = <T extends { hourlyRate?: unknown }>(c: Parameters<typeof can>[0], t: T): T => (canTaskRate(c) ? t : { ...t, hourlyRate: null });
+export const TASK_TYPES = ["standard", "impot"] as const;
 
 /** Reference rule: private tasks are hidden even from managers; "selected" only to chosen viewers. */
 const VISIBLE = taskVisibleSql("$1");
 
 const Day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullable();
-const TaskInput = z.object({
+export const TaskInput = z.object({
   title: z.string().min(1).max(300), description: z.string().max(20000).optional(),
   status: z.enum(["todo", "taken", "doing", "blocked", "done"]).optional(), priority: z.enum(["low", "normal", "high", "urgent"]).optional(),
   assigneeId: z.string().uuid().nullable().optional(), assigneeIds: z.array(z.string().uuid()).max(MAX_ASSIGNEES).optional(), clientId: z.string().uuid().nullable().optional(),
@@ -35,11 +42,14 @@ const TaskInput = z.object({
   kind: z.enum(["normal", "continuous", "daily"]).optional(), startTime: z.string().regex(/^\d{1,2}:\d{2}$/).nullable().optional(), dueTime: z.string().regex(/^\d{1,2}:\d{2}$/).nullable().optional(),
   remindEveryDays: z.number().int().min(1).max(365).nullable().optional(),
   checklist: z.array(z.string().trim().min(1).max(500)).max(100).optional(), // bullet points given when the task is created
+  taskType: z.enum(TASK_TYPES).optional(),
+  hourlyRate: z.number().refine(validRate, "Taux invalide").nullable().optional(),
 });
 const COLS: Record<string, string> = {
   title: "title", description: "description", status: "status", priority: "priority", assigneeId: "assignee_id", clientId: "client_id",
   startDate: "start_date", dueDate: "due_date", estimateMinutes: "estimate_minutes", visibility: "visibility", parentId: "parent_id",
   waitsForId: "waits_for_id", tags: "tags", kind: "kind", startTime: "start_time", dueTime: "due_time", remindEveryDays: "remind_every_days",
+  taskType: "task_type", hourlyRate: "hourly_rate",
 };
 
 const SELECT = `select t.*, a.name as assignee_name, ${ASSIGNEES_JSON}, cl.name as client_name,
@@ -68,6 +78,7 @@ taskRoutes.get("/", requirePermission(...VIEW), async (c) => {
   if (q.client && isUuid(q.client)) where.push(`t.client_id = ${arg(q.client)}`);
   else if (q.client === "none") where.push("t.client_id is null");
   if (q.priority && ["low", "normal", "high", "urgent"].includes(q.priority)) where.push(`t.priority = ${arg(q.priority)}`);
+  if (q.type && (TASK_TYPES as readonly string[]).includes(q.type)) where.push(`t.task_type = ${arg(q.type)}`);
   if (q.parent === "none") where.push("t.parent_id is null");
   else if (q.parent && isUuid(q.parent)) where.push(`t.parent_id = ${arg(q.parent)}`);
   const today = todayISO();
@@ -91,7 +102,34 @@ taskRoutes.get("/", requirePermission(...VIEW), async (c) => {
     args,
   );
   // Lists never show the description (the task window loads the full task): up to 20 000 characters x 500 rows is dead weight.
-  return c.json(camelRows<{ description?: string }>(r).map((t) => ({ ...t, description: (t.description ?? "").slice(0, 160) })));
+  return c.json(camelRows<{ description?: string; hourlyRate?: unknown }>(r).map((t) => hideRate(c, { ...t, description: (t.description ?? "").slice(0, 160) })));
+});
+
+/** Counters for the two sections of the Tasks page: per task type, open / overdue / due this week (top-level tasks the viewer may see). */
+taskRoutes.get("/counts", requirePermission(...VIEW), async (c) => {
+  const today = todayISO(), mon = mondayOf(today);
+  const r = await pool.query(
+    `select t.task_type, count(*)::int as open, count(*) filter (where t.due_date < $2)::int as overdue,
+            count(*) filter (where t.due_date between $2 and $3)::int as due_week
+       from tasks t where t.status <> 'done' and t.parent_id is null and ${VISIBLE} group by t.task_type`,
+    [auth(c).user.id, today, addDays(mon, 6)]);
+  const out: Record<string, { open: number; overdue: number; dueWeek: number }> = { standard: { open: 0, overdue: 0, dueWeek: 0 }, impot: { open: 0, overdue: 0, dueWeek: 0 } };
+  for (const x of r.rows) out[x.task_type as string] = { open: x.open, overdue: x.overdue, dueWeek: x.due_week };
+  return c.json(out);
+});
+
+/** Clients linked to a client (spouse, parent, child...), seen from that client: for the task window's "switch to a linked client" chips. */
+taskRoutes.get("/client-links/:clientId", requirePermission(...VIEW), async (c) => {
+  const id = c.req.param("clientId");
+  if (!isUuid(id)) return c.json([]);
+  const r = await pool.query(
+    `select r.id, r.client_a, r.client_b, r.kind, r.label, o.id as other_id, o.name as other_name
+       from client_relations r join clients o on o.id = case when r.client_a = $1 then r.client_b else r.client_a end
+      where r.client_a = $1 or r.client_b = $1 order by lower(o.name)`, [id]);
+  return c.json(r.rows.flatMap((x) => {
+    const v = relationView({ a: x.client_a, b: x.client_b, kind: x.kind as RelationKind }, id);
+    return v ? [{ id: x.id, clientId: x.other_id, name: x.other_name, kind: v.kind, label: x.label }] : [];
+  }));
 });
 
 /** The Pipeline's "my day": everything that needs me today, in order of urgency. */
@@ -130,12 +168,13 @@ taskRoutes.post("/", requirePermission(...EDIT), async (c) => {
     people = [rp?.id ?? me];
   }
   const bad = await invalidAssignees(pool, people);
-  if (bad.length) return c.json({ error: "invalid assignee" }, 400);
+  if (bad.length) return c.json({ error: "invalid_assignee" }, 400);
+  if (d.hourlyRate !== undefined && d.hourlyRate !== null && !canTaskRate(c)) return fail(c, 403, "task_rate_forbidden");
   const r = await pool.query(
-    `insert into tasks (title, description, status, priority, assignee_id, created_by, client_id, start_date, due_date, estimate_minutes, visibility, parent_id, waits_for_id, recurrence, tags)
-     values ($1, coalesce($2,''), coalesce($3,'todo'), coalesce($4,'normal'), $5, $6, $7, $8, $9, $10, coalesce($11,'team'), $12, $13, $14::jsonb, coalesce($15::text[], '{}')) returning id`,
+    `insert into tasks (title, description, status, priority, assignee_id, created_by, client_id, start_date, due_date, estimate_minutes, visibility, parent_id, waits_for_id, recurrence, tags, task_type, hourly_rate)
+     values ($1, coalesce($2,''), coalesce($3,'todo'), coalesce($4,'normal'), $5, $6, $7, $8, $9, $10, coalesce($11,'team'), $12, $13, $14::jsonb, coalesce($15::text[], '{}'), coalesce($16, 'standard'), $17) returning id, number`,
     [d.title, d.description, d.status, d.priority, people[0] ?? null, me, d.clientId ?? null, d.startDate ?? null, d.dueDate ?? null,
-     d.estimateMinutes ?? null, d.visibility, d.parentId ?? null, d.waitsForId ?? null, d.recurrence ? JSON.stringify(d.recurrence) : null, d.tags],
+     d.estimateMinutes ?? null, d.visibility, d.parentId ?? null, d.waitsForId ?? null, d.recurrence ? JSON.stringify(d.recurrence) : null, d.tags, d.taskType ?? null, d.hourlyRate ?? null],
   );
   const id = r.rows[0].id as string;
   await setAssignees(pool, id, people);
@@ -146,14 +185,14 @@ taskRoutes.post("/", requirePermission(...EDIT), async (c) => {
     // A continuous task comes back every n days (a week by default); a daily one never has a due day.
     await pool.query("update tasks set kind = coalesce($2, kind), start_time = $3, due_time = $4, remind_every_days = case when coalesce($2, kind) = 'continuous' then coalesce($5, 7) else null end where id = $1", [id, d.kind ?? null, d.startTime ?? null, d.dueTime ?? null, d.remindEveryDays ?? null]);
   }
-  return c.json({ id }, 201);
+  return c.json({ id, number: r.rows[0].number }, 201);
 });
 
 taskRoutes.get("/:id", requirePermission(...VIEW), async (c) => {
   const id = c.req.param("id");
-  if (!isUuid(id)) return c.json({ error: "not found" }, 404);
+  if (!isUuid(id)) return c.json({ error: "not_found" }, 404);
   const r = await pool.query(`${SELECT} where t.id = $2 and ${VISIBLE}`, [auth(c).user.id, id]);
-  if (!r.rows[0]) return c.json({ error: "not found" }, 404);
+  if (!r.rows[0]) return c.json({ error: "not_found" }, 404);
   const [checklist, notes, subtasks, viewers, time] = await Promise.all([
     pool.query("select * from task_checklist where task_id = $1 order by position, id", [id]),
     pool.query("select n.*, u.name as user_name from task_notes n left join users u on u.id = n.user_id where n.task_id = $1 order by n.created_at", [id]),
@@ -166,16 +205,17 @@ taskRoutes.get("/:id", requirePermission(...VIEW), async (c) => {
     // (owner, entry and week still draft/rejected, not invoiced) so the pencil and trash only show where they will work.
     pool.query(
       `select e.id, e.work_date, e.minutes, case when $3 or e.user_id = $2 then e.description else '' end as description, u.name as user_name,
-              e.user_id = $2 as mine, case when e.user_id = $2 then e.billable end as billable, e.client_id is not null as has_client,
-              (e.user_id = $2 and e.status in ('draft','rejected')
+              e.user_id = $2 as mine, case when e.user_id = $2 or $4 then e.billable end as billable, e.client_id is not null as has_client,
+              exists (select 1 from billing_items bi where bi.source = 'time' and bi.source_id = e.id and (bi.invoice_id is not null or bi.status = 'invoiced')) as invoiced,
+              ($4 or (e.user_id = $2 and e.status in ('draft','rejected')
                 and coalesce((select w.status from timesheet_weeks w where w.user_id = e.user_id and w.week_start = date_trunc('week', e.work_date)::date), 'draft') in ('draft','rejected')
-                and not exists (select 1 from billing_items b where b.source = 'time' and b.source_id = e.id and b.status <> 'pending')) as editable
+                and not exists (select 1 from billing_items b where b.source = 'time' and b.source_id = e.id and b.status <> 'pending'))) as editable
          from timesheet_entries e join users u on u.id = e.user_id
         where e.task_id = $1 and ($3 or e.user_id = $2 or e.status in ('submitted','approved'))
         order by e.work_date desc, e.created_at desc`,
-      [id, auth(c).user.id, can(c, "mytools.timesheet.approve", "mytools.timesheet.manage")]),
+      [id, auth(c).user.id, can(c, "mytools.timesheet.approve", "mytools.timesheet.manage"), can(c, "mytools.timesheet.adminedit")]),
   ]);
-  return c.json({ ...camel(r.rows[0]), checklist: camelRows(checklist), notes: camelRows(notes), subtasks: camelRows(subtasks), viewers: viewers.rows, timeEntries: camelRows(time) });
+  return c.json({ ...hideRate(c, camel<{ hourlyRate?: unknown }>(r.rows[0])), checklist: camelRows(checklist), notes: camelRows(notes), subtasks: camelRows(subtasks), viewers: viewers.rows, timeEntries: camelRows(time) });
 });
 
 async function loadForEdit(c: Parameters<typeof can>[0], id: string) {
@@ -190,21 +230,26 @@ async function loadForEdit(c: Parameters<typeof can>[0], id: string) {
 taskRoutes.patch("/:id", requirePermission(...EDIT), async (c) => {
   const id = c.req.param("id");
   const t = await loadForEdit(c, id);
-  if (!t) return c.json({ error: "not found" }, 404);
+  if (!t) return c.json({ error: "not_found" }, 404);
   if (t === "forbidden") return c.json({ error: "forbidden" }, 403);
   const d = await body(c, TaskInput.partial());
   // Mandatory client: it cannot be removed; a task without one (legacy) only accepts the exempt fields until one is chosen.
   if (d.clientId !== undefined && !(await clientExists(d.clientId))) return c.json({ error: "client_required" }, 400);
   if (d.clientId === undefined && !t.client_id && Object.entries(d).some(([k, v]) => v !== undefined && !NO_CLIENT_EXEMPT.has(k))) return c.json({ error: "client_required" }, 400);
+  // The task rate is billing data: refuse a change from anyone without a billing right (an unchanged value is simply ignored).
+  if (d.hourlyRate !== undefined && !canTaskRate(c)) {
+    if ((d.hourlyRate ?? null) !== (t.hourly_rate == null ? null : Number(t.hourly_rate))) return fail(c, 403, "task_rate_forbidden");
+    d.hourlyRate = undefined;
+  }
   const people = normalizeAssignees(d.assigneeIds, d.assigneeId);
-  if (people && (await invalidAssignees(pool, people)).length) return c.json({ error: "invalid assignee" }, 400);
-  if (d.parentId === id || d.waitsForId === id) return c.json({ error: "a task cannot depend on itself" }, 400);
+  if (people && (await invalidAssignees(pool, people)).length) return c.json({ error: "invalid_assignee" }, 400);
+  if (d.parentId === id || d.waitsForId === id) return c.json({ error: "task_depends_self" }, 400);
 
   // Dependency loop check: following "waits for" from the new target must never come back to this task.
   if (d.waitsForId) {
     let cursor: string | null = d.waitsForId;
     for (let i = 0; cursor && i < 50; i++) {
-      if (cursor === id) return c.json({ error: "dependency loop" }, 400);
+      if (cursor === id) return c.json({ error: "dependency_loop" }, 400);
       cursor = (await pool.query("select waits_for_id from tasks where id = $1", [cursor])).rows[0]?.waits_for_id ?? null;
     }
   }
@@ -212,9 +257,9 @@ taskRoutes.patch("/:id", requirePermission(...EDIT), async (c) => {
   const closing = d.status === "done" && t.status !== "done";
   if (closing) {
     const wait = (await pool.query("select 1 from tasks w where w.id = $1 and w.status <> 'done'", [d.waitsForId === undefined ? t.waits_for_id : d.waitsForId])).rowCount;
-    if (wait) return c.json({ error: "this task is waiting for another task that is not done" }, 409);
+    if (wait) return c.json({ error: "task_waiting" }, 409);
     const open = (await pool.query("select 1 from task_checklist where task_id = $1 and not done limit 1", [id])).rowCount;
-    if (open) return c.json({ error: "complete the checklist first" }, 409);
+    if (open) return c.json({ error: "checklist_incomplete" }, 409);
   }
 
   // Completing a task ends any timer still running on it, like Stop: the time becomes a draft timesheet entry (nothing is lost) and is billed below.
@@ -230,12 +275,24 @@ taskRoutes.patch("/:id", requirePermission(...EDIT), async (c) => {
   // Undo: done back to not done removes the time items still waiting for approval (same transaction).
   const reopening = d.status !== undefined && d.status !== "done" && t.status === "done";
   let unbilled = 0;
+  // Changing the client moves the task's time with it (same transaction), except what is already on an invoice.
+  const clientChanged = d.clientId !== undefined && d.clientId !== null && d.clientId !== t.client_id;
+  const names = clientChanged ? await pool.query("select id, name from clients where id = any($1::uuid[])", [[t.client_id, d.clientId].filter(Boolean)]) : null;
+  const nameOf = (x: string | null) => names?.rows.find((r) => r.id === x)?.name ?? "—";
+  let moved: { moved: number; notMoved: number; items: number; newClients: string[] } | null = null;
   const db = await pool.connect();
   try {
     await db.query("begin");
     if (sets.length) await db.query(`update tasks set ${sets.join(", ")}, updated_at = now() where id = $1`, [id, ...values]);
+    if (clientChanged) {
+      moved = await moveTaskClient(db, id, d.clientId!, auth(c).user.id, (d.status ?? t.status) === "done");
+      await db.query("insert into task_notes (task_id, user_id, body, audience) values ($1, $2, $3, 'internal')",
+        [id, auth(c).user.id, clientChangeNote(nameOf(t.client_id), nameOf(d.clientId!), auth(c).user.name ?? "—", moved.moved, moved.notMoved)]);
+    }
     if (closing) billed = await billTimeEntries(db, { taskId: id });
     if (reopening) unbilled = await unbillTaskTime(db, id);
+    // A new task rate re-prices this task's pending time items (approved and invoiced ones keep their price).
+    if (d.hourlyRate !== undefined) await repriceTaskItems(db, id);
     await db.query("commit");
   } catch (e) { await db.query("rollback").catch(() => undefined); throw e; } finally { db.release(); }
   if (people) {
@@ -247,6 +304,10 @@ taskRoutes.patch("/:id", requirePermission(...EDIT), async (c) => {
     for (const v of d.viewerIds) await pool.query("insert into task_viewers values ($1, $2) on conflict do nothing", [id, v]);
   }
 
+  if (moved) {
+    await audit("task.client_changed", { userId: auth(c).user.id, target: id, detail: { from: t.client_id, to: d.clientId, moved: moved.moved, notMoved: moved.notMoved, items: moved.items } });
+    if (moved.newClients.length) await autoApproveClients(moved.newClients);
+  }
   if (billed.length) {
     await autoApproveClients(billed);
     await audit("task.time_billed", { userId: auth(c).user.id, target: id, detail: { clients: billed.length } });
@@ -263,8 +324,8 @@ taskRoutes.patch("/:id", requirePermission(...EDIT), async (c) => {
     if (!rec.until || nextDue <= rec.until) {
       const nextStart = t.start_date ? addRecurrence(t.start_date, rec) : null;
       const n = await pool.query(
-        `insert into tasks (title, description, priority, assignee_id, created_by, client_id, start_date, due_date, estimate_minutes, visibility, parent_id, recurrence, tags)
-         select title, description, priority, assignee_id, created_by, client_id, $2, $3, estimate_minutes, visibility, parent_id, recurrence, tags from tasks where id = $1 returning id`,
+        `insert into tasks (title, description, priority, assignee_id, created_by, client_id, start_date, due_date, estimate_minutes, visibility, parent_id, recurrence, tags, task_type, hourly_rate)
+         select title, description, priority, assignee_id, created_by, client_id, $2, $3, estimate_minutes, visibility, parent_id, recurrence, tags, task_type, hourly_rate from tasks where id = $1 returning id`,
         [id, nextStart, nextDue],
       );
       next = n.rows[0].id as string;
@@ -272,13 +333,26 @@ taskRoutes.patch("/:id", requirePermission(...EDIT), async (c) => {
       await pool.query("insert into task_checklist (task_id, text, position) select $2, text, position from task_checklist where task_id = $1", [id, next]);
     }
   }
-  return c.json({ ok: true, nextId: next });
+  return c.json({ ok: true, nextId: next, ...(moved && moved.notMoved ? { warning: { code: "billed_time_not_moved", count: moved.notMoved } } : {}) });
+});
+
+/** Before saving a client change: how much of the task's time would follow, and how much is already on an invoice and stays. */
+taskRoutes.get("/:id/client-change-impact", requirePermission(...EDIT), async (c) => {
+  const id = c.req.param("id");
+  if (!isUuid(id)) return c.json({ error: "not_found" }, 404);
+  const t = await loadForEdit(c, id);
+  if (!t) return c.json({ error: "not_found" }, 404);
+  if (t === "forbidden") return c.json({ error: "forbidden" }, 403);
+  const to = c.req.query("to") ?? "";
+  if (!isUuid(to) || !(await clientExists(to))) return fail(c, 400, "client_required");
+  const impact = await clientChangeImpact(pool, id);
+  return c.json({ ...impact, from: t.client_id, to, changed: to !== t.client_id });
 });
 
 taskRoutes.delete("/:id", requirePermission(...EDIT), async (c) => {
   const id = c.req.param("id");
   const t = await loadForEdit(c, id);
-  if (!t) return c.json({ error: "not found" }, 404);
+  if (!t) return c.json({ error: "not_found" }, 404);
   if (t === "forbidden") return c.json({ error: "forbidden" }, 403);
   await pool.query("delete from tasks where id = $1", [id]);
   return c.json({ ok: true });
@@ -288,7 +362,7 @@ taskRoutes.delete("/:id", requirePermission(...EDIT), async (c) => {
 taskRoutes.post("/:id/checklist", requirePermission(...EDIT), async (c) => {
   const id = c.req.param("id");
   const t = await loadForEdit(c, id);
-  if (!t || t === "forbidden") return c.json({ error: t ? "forbidden" : "not found" }, t ? 403 : 404);
+  if (!t || t === "forbidden") return c.json({ error: t ? "forbidden" : "not_found" }, t ? 403 : 404);
   const { text } = await body(c, z.object({ text: z.string().min(1).max(300) }));
   const pos = (await pool.query("select coalesce(max(position), -1) + 1 as p from task_checklist where task_id = $1", [id])).rows[0].p;
   const r = await pool.query("insert into task_checklist (task_id, text, position) values ($1, $2, $3) returning id", [id, text, pos]);
@@ -297,7 +371,7 @@ taskRoutes.post("/:id/checklist", requirePermission(...EDIT), async (c) => {
 
 taskRoutes.patch("/checklist/:cid", requirePermission(...EDIT), async (c) => {
   const row = (await pool.query("select task_id from task_checklist where id = $1", [c.req.param("cid")])).rows[0];
-  if (!row) return c.json({ error: "not found" }, 404);
+  if (!row) return c.json({ error: "not_found" }, 404);
   const t = await loadForEdit(c, row.task_id);
   if (!t || t === "forbidden") return c.json({ error: "forbidden" }, 403);
   const d = await body(c, z.object({ done: z.boolean().optional(), text: z.string().min(1).max(300).optional() }));
@@ -317,9 +391,9 @@ taskRoutes.delete("/checklist/:cid", requirePermission(...EDIT), async (c) => {
 
 taskRoutes.post("/:id/notes", requirePermission(...VIEW), async (c) => {
   const id = c.req.param("id");
-  if (!isUuid(id)) return c.json({ error: "not found" }, 404);
+  if (!isUuid(id)) return c.json({ error: "not_found" }, 404);
   const visible = await pool.query("select 1 from tasks t where t.id = $2 and " + VISIBLE, [auth(c).user.id, id]);
-  if (!visible.rowCount) return c.json({ error: "not found" }, 404);
+  if (!visible.rowCount) return c.json({ error: "not_found" }, 404);
   const { body: text, audience } = await body(c, z.object({ body: z.string().min(1).max(5000), audience: z.enum(["internal", "client"]).default("internal") }));
   if (audience === "client" && !can(c, ...EDIT)) return c.json({ error: "forbidden" }, 403);
   await pool.query("insert into task_notes (task_id, user_id, body, audience) values ($1, $2, $3, $4)", [id, auth(c).user.id, text, audience]);
@@ -331,9 +405,9 @@ taskRoutes.post("/:id/notes", requirePermission(...VIEW), async (c) => {
 taskRoutes.post("/:id/from-mail", requirePermission("mytools.mail.use"), requirePermission(...EDIT), async (c) => {
   const id = c.req.param("id");
   const me = auth(c).user.id;
-  if (!isUuid(id)) return c.json({ error: "not found" }, 404);
+  if (!isUuid(id)) return c.json({ error: "not_found" }, 404);
   const t = (await pool.query(`select created_by, exists (select 1 from task_assignees ta where ta.task_id = tasks.id and ta.user_id = $1) as is_assignee from tasks where id = $2 and ${taskVisibleSql("$1", "tasks")}`, [me, id])).rows[0];
-  if (!t) return c.json({ error: "not found" }, 404);
+  if (!t) return c.json({ error: "not_found" }, 404);
   if (!(isManager(c) || t.created_by === me || t.is_assignee)) return c.json({ error: "forbidden" }, 403);
   const d = await body(c, z.object({ messageId: z.string().regex(MAIL_ID), mailbox: z.string().max(320).optional(), attachmentIds: z.array(z.string().regex(MAIL_ID)).max(20).optional() }));
   try {
