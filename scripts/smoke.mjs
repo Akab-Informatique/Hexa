@@ -1584,7 +1584,7 @@ ok("assignee filter accepts several people", (await call("GET", `/api/tasks?assi
   const made = (await post("/api/accounting/invoices/from-items", { clientId: bc, mode: "draft" })).body.created[0];
   const det = (await call("GET", `/api/accounting/invoices/${made}`)).body;
   const tl = det.lines.find((x) => String(x.description).startsWith("#"));
-  ok("lot B: grouped line « #N titre : desc; desc » with the summed hours", det.lines.length === 3 && tl?.description === `#${bnum} SMOKE Lot B tâche : SMOKE lotb a; SMOKE lotb b` && Number(tl.quantity) === 1.5 && Number(tl.amount) === r2(1.5 * rate), JSON.stringify(det.lines));
+  ok("lot B: grouped line « #N titre » (no entry descriptions) with the summed hours", det.lines.length === 3 && tl?.description === `#${bnum} SMOKE Lot B tâche` && Number(tl.quantity) === 1.5 && Number(tl.amount) === r2(1.5 * rate), JSON.stringify(det.lines));
   const feeLine = det.lines.find((x) => x.kind === "admin_fee");
   ok("lot B: fee line named with the percent, taxable, amount = 5 % of the others", feeLine?.description === "Frais d'administration (5 %)" && Number(feeLine.amount) === fee && feeLine.taxable === true && det.adminFeeApplies === true);
   ok("lot B: taxes cover the fee line", Number(det.subtotal) === r2(base + fee) && Number(det.gst) === r2(r2(1.5 * rate) * 0.05) + r2(50 * 0.05) + r2(fee * 0.05), JSON.stringify([det.subtotal, det.gst]));
@@ -1594,6 +1594,8 @@ ok("assignee filter accepts several people", (await call("GET", `/api/tasks?assi
   const det2 = (await call("GET", `/api/accounting/invoices/${made}`)).body;
   const base2 = r2(2 * rate + 10);
   ok("lot B: edit keeps the link, recomputes the fee, new line has none", upd.status === 200 && det2.lines.length === 3 && Number(det2.lines.find((x) => x.kind === "admin_fee").amount) === r2(base2 * 0.05) && Number(det2.lines[0].workedHours) === 1.5, JSON.stringify(det2.lines.map((x) => [x.description, x.amount])));
+  const noteUpd = await call("PUT", `/api/accounting/invoices/${made}`, { lines: det2.lines.filter((x) => x.kind !== "admin_fee").map((x, i) => ({ id: x.id, description: x.description, quantity: Number(x.quantity), unitPrice: Number(x.unitPrice), taxable: x.taxable, note: i === 0 ? "SMOKE note sous la ligne" : "" })) });
+  ok("lot B: a free note under a line is saved", noteUpd.status === 200 && (await call("GET", `/api/accounting/invoices/${made}`)).body.lines[0].note === "SMOKE note sous la ligne");
   ok("lot B: removing a line gives its work back to approved", (await call("GET", `/api/accounting/billing-items?status=approved&client=${bc}`)).body.some((x) => x.id === man) && !(await call("GET", `/api/accounting/billing-items?status=invoiced&client=${bc}`)).body.some((x) => x.id === man));
   const pdfRes = await fetch(BASE + "/api/accounting/invoices/preview-pdf", { method: "POST", headers: { "content-type": "application/json", cookie }, body: JSON.stringify({ clientId: bc, invoiceId: made, lines: [{ description: "SMOKE lotb non enregistrée", quantity: 3, unitPrice: 20, taxable: true }] }) });
   ok("lot B: PDF preview of unsaved lines", pdfRes.status === 200 && (pdfRes.headers.get("content-type") ?? "").includes("application/pdf"));
