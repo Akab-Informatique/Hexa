@@ -5,6 +5,7 @@ import { AuthProvider } from "./lib/auth";
 import { useBranding } from "./lib/theme";
 import { setLanguage } from "./i18n";
 import { NAV_ALL } from "./modules/registry";
+import { useDemoMode } from "./lib/license";
 import Login from "./pages/Login";
 import AppShell from "./layouts/AppShell";
 import AdminLayout from "./admin/AdminLayout";
@@ -61,7 +62,17 @@ function Wait({ children }: { children: ReactNode }) {
   return <Suspense fallback={<div role="status" aria-live="polite" className="glass p-8 text-center text-sm text-muted">…</div>}>{children}</Suspense>;
 }
 
+function DemoBanner() {
+  const demo = useDemoMode();
+  if (!demo) return null;
+  return <div role="note" className="demo-banner">Démo — données fictives</div>;
+}
+
 export default function App() {
+  return <><DemoBanner /><AppBody /></>;
+}
+
+function AppBody() {
   useBranding(); // applies the tenant's colors to the whole app, including the login screen
   const { pathname } = useLocation();
   const license = useLicense();

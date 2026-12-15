@@ -8,6 +8,7 @@ import { Chip, errCode, errMsg } from "../components/kit";
 import { QuickBooksParity, type QbParityStatus } from "./QuickBooksParity";
 
 const ERR: Record<string, [string, string]> = {
+  disabled_in_demo: ["Désactivé en mode démo.", "Disabled in demo mode."],
   mailjet_not_configured: ["Mailjet n'est pas configuré ou activé.", "Mailjet is not set up or not enabled."], mailjet_refused: ["Mailjet a refusé la clé d'API ou la clé secrète.", "Mailjet refused the API key or the secret key."],
   mail_failed: ["Mailjet n'a pas pu envoyer le message.", "Mailjet could not send the message."], invalid_address: ["Adresse invalide.", "Invalid address."],
   quickbooks_not_configured: ["QuickBooks n'est pas configuré ou activé.", "QuickBooks is not set up or not enabled."], quickbooks_not_connected: ["QuickBooks n'est pas connecté.", "QuickBooks is not connected."],

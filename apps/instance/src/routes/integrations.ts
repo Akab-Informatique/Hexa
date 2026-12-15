@@ -1,3 +1,4 @@
+import { config as appConfig } from "../config.ts";
 import { Hono } from "hono";
 import { z } from "zod";
 import { pool } from "../db.ts";
@@ -48,7 +49,7 @@ integrationRoutes.get("/", requirePermission("admin.integrations.view", "admin.i
     const row = byProvider.get(key);
     const secrets = open(row?.secret_enc);
     return {
-      provider: key, label: def.label, enabled: Boolean(row?.enabled), updatedAt: row?.updated_at ?? null,
+      provider: key, label: def.label, enabled: Boolean(row?.enabled), disabledInDemo: appConfig.demoMode, updatedAt: row?.updated_at ?? null,
       fields: def.fields.map((f) => ({
         ...f,
         // Plain fields come back with their value; secret fields only say whether something is stored.
@@ -61,6 +62,7 @@ integrationRoutes.get("/", requirePermission("admin.integrations.view", "admin.i
 });
 
 integrationRoutes.put("/:provider", requirePermission("admin.integrations.manage"), async (c) => {
+  if (appConfig.demoMode) return c.json({ error: "disabled_in_demo" }, 403);
   const def = PROVIDERS[c.req.param("provider")];
   if (!def) return c.json({ error: "unknown_provider" }, 404);
   const d = await body(c, z.object({ values: z.record(z.string().max(2000)).default({}), enabled: z.boolean().optional() }));
@@ -85,6 +87,7 @@ integrationRoutes.put("/:provider", requirePermission("admin.integrations.manage
 /** Sends a test message so the firm knows the Mailjet keys and the sender address work. */
 integrationRoutes.post("/mailjet/test", requirePermission("admin.integrations.manage"), async (c) => {
   const d = await body(c, z.object({ to: z.string().email().optional() }));
+  if (appConfig.demoMode) return c.json({ error: "disabled_in_demo" }, 403);
   const to = d.to ?? auth(c).user.email;
   if (!validEmail(to)) return c.json({ error: "invalid_address" }, 400);
   try {

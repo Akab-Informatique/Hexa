@@ -39,7 +39,7 @@ const ClientInput = z.object({
   appPort: z.number().int().min(1024).max(65535).default(3000),
   notes: z.string().default(""),
   /** Demo data the instance seeds on its first start (for demo tenants only). */
-  seedProfile: z.enum(["none", "accounting", "bookkeeping", "tax"]).default("none"),
+  seedProfile: z.enum(["none", "accounting", "bookkeeping", "tax", "demo"]).default("none"),
 });
 const ClientPatch = ClientInput.omit({ id: true }).partial().extend({ active: z.boolean().optional() });
 

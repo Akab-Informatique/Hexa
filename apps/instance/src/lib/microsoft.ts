@@ -23,6 +23,7 @@ export const signState = (userId: string, now?: number) => signOauthState("ms", 
 export const readState = (state: string, now?: number) => readOauthState("ms", state, now);
 
 export async function authorizeUrl(userId: string): Promise<string> {
+  if (config.demoMode) throw new ServiceError(403, "disabled_in_demo");
   const app = await msApp();
   if (!app) throw new ServiceError(409, "microsoft_not_configured");
   if (!config.publicUrl) throw new ServiceError(409, "public_url_missing");

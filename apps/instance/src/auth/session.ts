@@ -41,7 +41,8 @@ export const clientIp = (c: Context) =>
   c.req.header("x-real-ip")?.trim() || (c.req.header("x-forwarded-for") ?? "").split(",").at(-1)?.trim() || "local";
 
 /** A client who approves bills needs a second factor even when REQUIRE_MFA is off. */
-export const mustHaveMfa = (u: { kind: string; billRole?: string | null }) => config.requireMfa || (u.kind === "client" && u.billRole === "approver");
+// DEMO_MODE=1 (public demo instances with shared, documented logins): no second factor is asked, not even for approvers.
+export const mustHaveMfa = (u: { kind: string; billRole?: string | null }) => !config.demoMode && (config.requireMfa || (u.kind === "client" && u.billRole === "approver"));
 
 function stageOf(user: AuthUser, mfaVerified: boolean): Stage {
   if (user.totpEnabled && !mfaVerified) return "mfa";

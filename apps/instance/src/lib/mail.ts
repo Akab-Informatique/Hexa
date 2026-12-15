@@ -1,4 +1,5 @@
 import nodemailer from "nodemailer";
+import { config } from "../config.ts";
 import { http, loadIntegration, ServiceError, URLS } from "./services.ts";
 
 // Sending email through the firm's own Mailjet account (Send API v3.1). Nothing is ever sent unless the integration
@@ -11,12 +12,18 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export const validEmail = (s: string | null | undefined): s is string => Boolean(s && EMAIL.test(s.trim()));
 
 export async function mailReady(): Promise<boolean> {
+  if (config.demoMode) return true; // demo: sending is simulated, so every flow completes
   const m = await loadIntegration("mailjet");
   return m.enabled && Boolean(m.secrets.apiKey && m.secrets.secretKey && validEmail(m.config.senderEmail));
 }
 
 /** Sends one message to all its recipients (one email each: nobody sees the others' addresses). */
 export async function sendMail(mail: Mail): Promise<{ sent: number; failed: { email: string; error: string }[] }> {
+  if (config.demoMode) { // demo: never contact Mailjet or an SMTP server
+    const to = mail.to.filter((r) => validEmail(r.email));
+    for (const r of to) console.log(`[demo] courriel non envoyé : ${mail.subject} → ${r.email}`);
+    return { sent: to.length, failed: mail.to.filter((r) => !validEmail(r.email)).map((r) => ({ email: r.email, error: "invalid_address" })) };
+  }
   const m = await loadIntegration("mailjet");
   if (!m.enabled || !m.secrets.apiKey || !m.secrets.secretKey || !validEmail(m.config.senderEmail)) throw new ServiceError(409, "mailjet_not_configured");
   const to = mail.to.filter((r) => validEmail(r.email));

@@ -188,3 +188,6 @@ table.grid tr:hover td { background: rgb(255 255 255 / 0.03); }
   #print-area .grid th, #print-area .grid td { color: #111 !important; border-color: #ccc !important; }
   .canvas { display: none !important; }
 }
+
+/* Demo mode: slim strip in the normal flow at the very top (hides nothing, scrolls away). */
+.demo-banner { padding: 2px 12px; text-align: center; font-size: 11px; line-height: 18px; letter-spacing: .02em; color: var(--fg); background: color-mix(in oklab, var(--warn) 22%, var(--bg)); border-bottom: 1px solid color-mix(in oklab, var(--warn) 40%, transparent); }

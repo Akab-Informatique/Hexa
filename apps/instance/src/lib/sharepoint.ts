@@ -1,3 +1,4 @@
+import { config } from "../config.ts";
 import { pool } from "../db.ts";
 import { open } from "../auth/secrets.ts";
 import { URLS } from "./services.ts";
@@ -181,7 +182,7 @@ function mockProvider(): Provider {
 let mock: Provider | null = null;
 /** Null when SharePoint is not configured: the page then tells the admin what to set up. */
 export async function getProvider(): Promise<Provider | null> {
-  if (process.env.SHAREPOINT_MOCK === "1" && process.env.NODE_ENV !== "production") return (mock ??= mockProvider());
+  if (config.demoMode || (process.env.SHAREPOINT_MOCK === "1" && process.env.NODE_ENV !== "production")) return (mock ??= mockProvider());
   const c = await creds();
   return c ? graphProvider(c) : null;
 }

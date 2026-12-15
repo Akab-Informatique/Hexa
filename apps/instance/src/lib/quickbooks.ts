@@ -19,6 +19,7 @@ export async function qbConn(): Promise<QbConn | null> {
 }
 
 export async function authorizeUrl(userId: string): Promise<string> {
+  if (config.demoMode) throw new ServiceError(403, "disabled_in_demo");
   const c = await qbConn();
   if (!c) throw new ServiceError(409, "quickbooks_not_configured");
   if (!config.publicUrl) throw new ServiceError(409, "public_url_missing");

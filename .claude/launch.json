@@ -1,6 +1,7 @@
 {
   "version": "0.0.1",
   "configurations": [
-    { "name": "hexa-dev", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev"], "port": 8080 }
+    { "name": "hexa-dev", "runtimeExecutable": "npm", "runtimeArgs": ["run", "dev"], "port": 8080 },
+    { "name": "hexa-demo", "runtimeExecutable": "npm", "runtimeArgs": ["run", "demo"], "port": 5180 }
   ]
 }

@@ -32,6 +32,8 @@ export const config = {
   modulesDir: e.MODULES_DIR ?? "modules",
   migrationsDir: e.MIGRATIONS_DIR ?? "apps/instance/migrations",
   fallbackBranding: envBranding(),
+  /** Demo mode (DEMO_MODE=1): fictional data, nothing leaves the server (no email, QuickBooks, Microsoft or SharePoint call). Works in production too. */
+  demoMode: e.DEMO_MODE === "1" || e.DEMO_MODE === "true",
   isProd: e.NODE_ENV === "production",
   /** Encrypts TOTP secrets and integration credentials at rest. Required in production. */
   appSecret: e.APP_SECRET ?? (e.NODE_ENV === "production" ? "" : "dev-only-app-secret-change-me"),

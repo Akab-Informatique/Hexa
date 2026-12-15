@@ -50,6 +50,7 @@ export class ServiceError extends Error { constructor(public status: number, pub
 
 /** fetch with a timeout, so a slow outside service never hangs a request. */
 export async function http(url: string, init: RequestInit = {}, timeoutMs = 20_000): Promise<Response> {
+  if (config.demoMode) throw new ServiceError(403, "disabled_in_demo"); // demo: no outside service is ever contacted
   const ctl = new AbortController();
   const t = setTimeout(() => ctl.abort(), timeoutMs);
   try { return await fetch(url, { ...init, signal: ctl.signal }); }

@@ -8,6 +8,16 @@ export interface License {
   reason?: LicenseReason;
 }
 
+/** True when the instance runs in demo mode (DEMO_MODE=1): fictional data, nothing leaves the server. Same /api/config query. */
+export function useDemoMode(): boolean {
+  const q = useQuery({
+    queryKey: ["config"],
+    queryFn: () => api<{ branding: unknown; version: string; license?: License; demoMode?: boolean }>("/api/config"),
+    staleTime: 5 * 60_000,
+  });
+  return q.data?.demoMode === true;
+}
+
 /** Reads the license state from /api/config (same query as useBranding, so no extra request). */
 export function useLicense(): License {
   const q = useQuery({

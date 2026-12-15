@@ -17,6 +17,8 @@
     "dev:updater": "node --watch --import tsx apps/updater/src/index.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p apps/web/tsconfig.json --noEmit",
     "dev": "node scripts/dev.mjs",
+    "demo": "node scripts/demo.mjs",
+    "demo:reset": "node scripts/demo.mjs --reset",
     "test": "vitest run"
   },
   "dependencies": {

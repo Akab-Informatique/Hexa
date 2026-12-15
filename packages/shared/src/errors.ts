@@ -85,6 +85,7 @@ const T: Record<string, Pair> = {
   already_enabled: ["Déjà activé.", "Already enabled."],
   invalid_option: ["Valeur non permise pour ce réglage.", "This value is not allowed for this setting."],
   mailjet_not_configured: ["Mailjet n'est pas configuré ou activé.", "Mailjet is not set up or not enabled."],
+  disabled_in_demo: ["Désactivé en mode démo.", "Disabled in demo mode."],
   mailjet_refused: ["Mailjet a refusé la clé d'API ou la clé secrète.", "Mailjet refused the API key or the secret key."],
   mail_failed: ["Le courriel n'a pas pu être envoyé.", "The email could not be sent."],
   public_url_missing: ["L'adresse publique de l'application (PUBLIC_URL) n'est pas réglée sur le serveur.", "The app's public address (PUBLIC_URL) is not set on the server."],

@@ -72,6 +72,7 @@ export function buildBundle(client: BundleClient, opts: BundleOptions): Uint8Arr
     INITIAL_ADMIN_PASSWORD: client.initialAdminPassword,
     APP_SECRET: client.appSecret,
     SEED_PROFILE: client.seedProfile ?? "none",
+    DEMO_MODE: client.seedProfile === "demo" ? "1" : "0",
     GHCR_USER: opts.ghcrUser,
     GHCR_TOKEN: opts.ghcrToken,
     // Single quotes wrap this value in .env, so escape any inside the JSON.

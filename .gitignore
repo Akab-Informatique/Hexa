@@ -62,3 +62,7 @@ Planning/Client-Portal/**/import-data/
 
 # local dev databases
 .data/
+
+# demo stack data and log
+.data-demo/
+.data-demo.log

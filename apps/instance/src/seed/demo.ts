@@ -1,8 +1,10 @@
 import { pool } from "../db.ts";
 import { PROFILES } from "./profiles.ts";
+import { seedDemoFirm } from "./demoFirm.ts";
 
 /** Seeds one demo profile on a brand-new install. Does nothing for "none" or an unknown profile. */
 export async function seedDemo(profile: string, adminId: string): Promise<void> {
+  if (profile === "demo") return seedDemoFirm(adminId); // fully fictional firm, see demoFirm.ts
   const p = PROFILES[profile];
   if (!p) return;
   const ids: string[] = [];

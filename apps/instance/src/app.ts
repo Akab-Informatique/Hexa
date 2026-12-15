@@ -159,6 +159,7 @@ export function buildApp(): Hono<Env> {
     const a = c.get("auth");
     return c.json({
       version: config.version,
+      demoMode: config.demoMode, // the web shows a small "Demo" banner
       branding: lic.branding,
       license: license.publicLicense(), // top level: the suspended screen needs it before anyone signs in
       // Detail only for signed-in users; the login page needs branding and nothing else.
