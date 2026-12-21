@@ -134,7 +134,7 @@ export default function ApprovalsPage() {
                   <div key={key} className="ml-4 border-l border-white/10 pl-3">
                     {k.id && <button className="flex w-full items-center gap-2 py-1.5 text-left text-sm text-muted" onClick={() => toggle(key)}>{kopen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}{k.name}<span className="ml-auto text-xs">{k.items.length} · {money(k.items.reduce((a, i) => a + tot(i), 0), loc)}</span></button>}
                     {kopen && (
-                      <table className="grid"><thead><tr>{manage && f.tab !== "invoiced" && <th style={{ width: 32 }} />}<th>{l("Date", "Date")}</th><th>{l("Description", "Description")}</th><th>{l("Employé", "Employee")}</th><th>{l("Qté", "Qty")}</th><th>{l("Prix unitaire", "Unit price")}</th><th>{l("Montant", "Amount")}</th><th /></tr></thead>
+                      <div className="overflow-x-auto"><table className="grid"><thead><tr>{manage && f.tab !== "invoiced" && <th style={{ width: 32 }} />}<th>{l("Date", "Date")}</th><th>{l("Description", "Description")}</th><th>{l("Employé", "Employee")}</th><th>{l("Qté", "Qty")}</th><th>{l("Prix unitaire", "Unit price")}</th><th>{l("Montant", "Amount")}</th><th /></tr></thead>
                         <tbody>{k.items.map((i) => {
                           const editable = manage && f.tab !== "invoiced";
                           return (
@@ -150,7 +150,7 @@ export default function ApprovalsPage() {
                                 
                                 {f.tab !== "pending" && <button className="btn !p-1.5" onClick={() => void decide([i.id], "restore")} aria-label="restore"><RotateCcw size={14} /></button>}{" "}
                                 <button className="btn btn-danger !p-1.5" onClick={() => void remove([i.id])} aria-label={l("Supprimer", "Delete")} title={l("Supprimer", "Delete")}><Trash2 size={14} /></button></>}</td></tr>);
-                        })}</tbody></table>)}
+                        })}</tbody></table></div>)}
                   </div>);
               })}
             </section>);
