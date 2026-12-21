@@ -1158,6 +1158,15 @@ await post("/api/tasks/timer/start", { taskId: tmB });
 await backdate(tmB, 10);
 ok("completing a task ends its running timer and keeps the time as an entry", (await call("PATCH", `/api/tasks/${tmB}`, { status: "done" })).status === 200 && (await call("GET", "/api/tasks/timer")).body.running === null && (await weekOf()).some((e) => e.taskId === tmB));
 
+// Closing ends a PAUSED timer too, and a closed task refuses a new timer
+const tmPC = (await post("/api/tasks", { clientId: tmClient, title: "SMOKE timer paused close" })).body.id;
+await post("/api/tasks/timer/start", { taskId: tmPC });
+await backdate(tmPC, 12);
+await post("/api/tasks/timer/pause", {});
+ok("closing a task with a paused timer removes the timer and keeps the time", (await call("PATCH", `/api/tasks/${tmPC}`, { status: "done" })).status === 200 && (await call("GET", "/api/tasks/timer")).body.running === null && (await weekOf()).some((e) => e.taskId === tmPC));
+const tmClosedStart = await post("/api/tasks/timer/start", { taskId: tmPC });
+ok("a timer cannot be started on a closed task", tmClosedStart.status === 409 && tmClosedStart.body.error === "task_closed_no_timer" && (await call("GET", "/api/tasks/timer")).body.running === null, JSON.stringify(tmClosedStart.body));
+
 // A timer started by mistake leaves nothing.
 const tmD = (await post("/api/tasks", { clientId: cid, title: "SMOKE timer mistake D" })).body.id;
 await post("/api/tasks/timer/start", { taskId: tmD });

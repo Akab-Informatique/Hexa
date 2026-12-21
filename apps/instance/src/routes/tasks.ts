@@ -4,7 +4,7 @@ import { addRecurrence, todayISO, addDays, fridayOf, mondayOf } from "@hexa/shar
 import { pool } from "../db.ts";
 import { requirePermission, type Env } from "../auth/session.ts";
 import { autoApproveClients, billTimeEntries, unbillTaskTime } from "../lib/timeBilling.ts";
-import { stopTimer } from "./taskTimer.ts";
+import { stopTimersForTask, type TimerStopWarning } from "./taskTimer.ts";
 import { audit } from "../auth/access.ts";
 import { ASSIGNEES_JSON, MAX_ASSIGNEES, invalidAssignees, isAssigneeSql, normalizeAssignees, parseAssigneeFilter, setAssignees, taskVisibleSql } from "../lib/taskAssignees.ts";
 import { attachMail, copyAttachments, mailForTask, MAIL_ID } from "../lib/mailTask.ts";
@@ -266,9 +266,8 @@ taskRoutes.patch("/:id", requirePermission(...EDIT), async (c) => {
   }
 
   // Completing a task ends any timer still running on it, like Stop: the time becomes a draft timesheet entry (nothing is lost) and is billed below.
-  if (closing) {
-    for (const r of (await pool.query("select user_id from task_timers where task_id = $1", [id])).rows) await stopTimer(r.user_id as string);
-  }
+  let timerWarning: TimerStopWarning | null = null;
+  if (closing) timerWarning = await stopTimersForTask(id);
 
   const { sets, values } = buildUpdate({ ...d, assigneeId: undefined }, COLS, 2);
   if (d.recurrence !== undefined) { values.push(d.recurrence ? JSON.stringify(d.recurrence) : null); sets.push(`recurrence = $${values.length + 1}::jsonb`); }
@@ -336,7 +335,7 @@ taskRoutes.patch("/:id", requirePermission(...EDIT), async (c) => {
       await pool.query("insert into task_checklist (task_id, text, position) select $2, text, position from task_checklist where task_id = $1", [id, next]);
     }
   }
-  return c.json({ ok: true, nextId: next, ...(moved && moved.notMoved ? { warning: { code: "billed_time_not_moved", count: moved.notMoved } } : {}) });
+  return c.json({ ok: true, nextId: next, ...(moved && moved.notMoved ? { warning: { code: "billed_time_not_moved", count: moved.notMoved } } : timerWarning ? { warning: timerWarning } : {}) });
 });
 
 /** Merge tasks of the same client into this one (the target). Needs the right to edit every task involved (own tasks, or tasks.manage for anyone's). */
