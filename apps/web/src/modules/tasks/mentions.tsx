@@ -19,7 +19,7 @@ export function TagPicker({ taskId, assignee, disabled, onPick }: { taskId: stri
       {assignee.id && <span className="chip inline-flex items-center gap-1 text-xs">@{assignee.name}{!disabled && <button type="button" aria-label={l("Retirer le tag", "Remove tag")} onClick={() => onPick(null)}><X size={11} /></button>}</span>}
       {!disabled && <button type="button" className="p-1 text-muted hover:text-[var(--brand)]" aria-label={l("Taguer un collègue", "Tag a colleague")} aria-expanded={open} onClick={() => setOpen(!open)}><AtSign size={14} /></button>}
       {open && (
-        <ul role="listbox" className="glass absolute right-0 top-full z-30 mt-1 max-h-48 min-w-[180px] overflow-auto p-1 text-sm" onKeyDown={(e) => { if (e.key === "Escape") setOpen(false); }}>
+        <ul role="listbox" style={{ position: "absolute" }} className="glass absolute right-0 top-full z-30 mt-1 max-h-48 min-w-[180px] overflow-auto p-1 text-sm" onKeyDown={(e) => { if (e.key === "Escape") setOpen(false); }}>
           {!q.data?.length && <li className="px-2 py-1 text-muted">{l("Aucun collègue", "No colleague")}</li>}
           {q.data?.map((u) => <li key={u.id} role="option" aria-selected={u.id === assignee.id}><button type="button" className="w-full rounded px-2 py-1 text-left hover:bg-[var(--hover)]" onClick={() => { setOpen(false); onPick(u.id); }}>{u.name}</button></li>)}
         </ul>)}
@@ -51,7 +51,7 @@ export function MentionInput({ taskId, value, onChange, mentions, onMentions, pl
           else if (e.key === "Escape") { e.preventDefault(); onChange(value.replace(/@([^\s@]*)$/, "$1")); }
         }} />
       {list.length > 0 && (
-        <ul role="listbox" className="glass absolute left-0 top-full z-30 mt-1 min-w-[200px] p-1 text-sm">
+        <ul role="listbox" style={{ position: "absolute" }} className="glass absolute left-0 top-full z-30 mt-1 min-w-[200px] p-1 text-sm">
           {list.map((u, i) => <li key={u.id} role="option" aria-selected={i === idx}><button type="button" className="w-full rounded px-2 py-1 text-left" style={i === idx ? { background: "var(--hover)" } : undefined} onMouseDown={(e) => { e.preventDefault(); pick(u); }}>{u.name}</button></li>)}
         </ul>)}
     </span>
