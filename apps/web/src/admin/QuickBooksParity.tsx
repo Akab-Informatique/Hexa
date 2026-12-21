@@ -5,7 +5,7 @@ import { api } from "../lib/api";
 import { useL } from "../lib/l";
 
 export interface QbParityStatus {
-  taxCodeId: string | null; defaultItemId: string | null; adminFeeItemId?: string | null; exemptTaxCodeId: string | null; taxAuto: boolean; pushAt: "send" | "creation";
+  taxCodeId: string | null; defaultItemId: string | null; adminFeeItemId?: string | null; timeItemId?: string | null; taxT1ItemId?: string | null; taxT2ItemId?: string | null; exemptTaxCodeId: string | null; taxAuto: boolean; pushAt: "send" | "creation";
   sync: { customers: boolean; invoices: boolean; creditMemos: boolean; payments: boolean }; items: number; itemsSyncedAt: string | null;
 }
 interface ItemsRes { items: { id: string; name: string; type: string; sku: string }[]; services: { id: string; name: string; kind: string; active: boolean; itemId: string | null }[] }
@@ -53,6 +53,12 @@ export function QuickBooksParity({ s, run }: { s: QbParityStatus; run: (fn: () =
               <Pick value={s.defaultItemId ?? ""} empty={l("« Services » (créé automatiquement)", "\"Services\" (made automatically)")} onChange={(v) => void save({ defaultItemId: v })} /></label>
             <label className="text-xs">{l("Article des frais d'administration", "Administration fee item")}
               <Pick value={s.adminFeeItemId ?? ""} empty={l("Article par défaut", "Default item")} onChange={(v) => void save({ adminFeeItemId: v })} /></label>
+            <label className="text-xs">{l("Article pour le temps facturé", "Item for billed time")}
+              <Pick value={s.timeItemId ?? ""} empty={l("Article par défaut", "Default item")} onChange={(v) => void save({ timeItemId: v })} /></label>
+            <label className="text-xs">{l("Article pour l'impôt personnel (T1)", "Item for personal tax (T1)")}
+              <Pick value={s.taxT1ItemId ?? ""} empty={l("Article pour le temps facturé", "Item for billed time")} onChange={(v) => void save({ taxT1ItemId: v })} /></label>
+            <label className="text-xs">{l("Article pour l'impôt de compagnie (T2)", "Item for corporate tax (T2)")}
+              <Pick value={s.taxT2ItemId ?? ""} empty={l("Article pour le temps facturé", "Item for billed time")} onChange={(v) => void save({ taxT2ItemId: v })} /></label>
             <label className="text-xs">{l("Code de taxe TPS/TVQ", "GST/QST tax code")}
               <select className="input !py-1 text-xs" value={s.taxCodeId ?? ""} onChange={(e) => void save({ taxCodeId: e.target.value })}>
                 <option value="">{l("Aucun : taxes en lignes séparées", "None: taxes as their own lines")}</option>

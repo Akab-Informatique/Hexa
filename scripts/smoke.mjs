@@ -91,7 +91,7 @@ ok("an invoiced line cannot be deleted (409)", (await call("DELETE", "/api/accou
 ok("invoice totals (2 x 100.50 = 201.00; GST 10.05; QST 20.05; total 231.10)", invoice.subtotal === 201 && invoice.gst === 10.05 && invoice.qst === 20.05 && invoice.total === 231.1, JSON.stringify([invoice.subtotal, invoice.gst, invoice.qst, invoice.total]));
 ok("send invoice", (await call("POST", `/api/accounting/invoices/${invoice.id}/action`, { action: "send" })).status === 200);
 ok("sent invoice cannot be edited", (await call("PUT", `/api/accounting/invoices/${invoice.id}`, { lines: [{ description: "x", quantity: 1, unitPrice: 1 }] })).status === 409);
-ok("void releases work to bill", (await call("POST", `/api/accounting/invoices/${invoice.id}/action`, { action: "void" })).status === 200 && (await call("GET", "/api/accounting/billing-items?status=approved")).body.some((x) => x.id === item.body.id));
+ok("void sends the work back to approval", (await call("POST", `/api/accounting/invoices/${invoice.id}/action`, { action: "void" })).status === 200 && (await call("GET", "/api/accounting/billing-items?status=pending")).body.some((x) => x.id === item.body.id));
 // ---- Delete lines of work to bill ----
 const delItem = await call("POST", "/api/accounting/billing-items", { clientId: cid, description: "SMOKE à supprimer", quantity: 1, unitPrice: 10 });
 ok("delete a manual unbilled line", (await call("DELETE", "/api/accounting/billing-items", { ids: [delItem.body.id] })).body.deleted === 1);
@@ -981,6 +981,41 @@ ok("a credit note for a client with no billing contact is issued but not emailed
   await mockPost("/_mock/qbo/tax", { pct: 14.975 });
   const pFix = (await post(`${qbp}/invoices/${pInv}`, {})).body;
   ok("pushed again with the right tax: the flag clears", pFix.warning === null && (await call("GET", `/api/accounting/invoices/${pInv}`)).body.quickbooksTaxMismatch === false);
+  // ---- time lines: the item chosen for billed time (Tenue de livres) replaces the default item; a service mapping still wins
+  const itemTime = await (await mockPost("/_mock/qbo/seed-item", { Name: "SMOKE Tenue de livres" })).json();
+  await post(`${qbp}/items/sync`, {});
+  ok("time item: refused when not an id, saved and shown in the status", (await put(`${qbp}/settings`, { timeItemId: "1' or Id > '0" })).status === 400 && (await put(`${qbp}/settings`, { timeItemId: itemTime.Id })).status === 200 && (await call("GET", `${qbp}/status`)).body.timeItemId === itemTime.Id);
+  const tc = (await post("/api/clients", { name: "SMOKE QBP Time Client", email: "qbt@client.example" })).body.id;
+  const ttk = (await post("/api/tasks", { title: "SMOKE QBP time task", clientId: tc })).body.id;
+  await post("/api/time/entries", { workDate: "2026-09-04", typeKey: "work", minutes: 60, clientId: tc, taskId: ttk, description: "SMOKE QBP time", billable: true });
+  await call("PATCH", `/api/tasks/${ttk}`, { status: "done" });
+  const tItems = (await call("GET", `/api/accounting/billing-items?status=pending&client=${tc}`)).body;
+  await post("/api/accounting/billing-items/decision", { ids: tItems.map((x) => x.id), decision: "approve" });
+  const tInv = (await post("/api/accounting/invoices/from-items", { clientId: tc })).body.created[0];
+  await post(`/api/accounting/invoices/${tInv}/action`, { action: "send" });
+  const tDet = (await call("GET", `/api/accounting/invoices/${tInv}`)).body;
+  const tQb = (await qbInvoices()).find((i) => i.Id === tDet.quickbooksId);
+  ok("time item: a time line goes to the chosen item", tItems.length >= 1 && Boolean(tQb) && tQb.Line.filter((l) => l.SalesItemLineDetail).every((l) => l.SalesItemLineDetail.ItemRef.value === itemTime.Id), JSON.stringify(tQb?.Line));
+  // T1 / T2: an "impôt" task bills on the personal-tax item for an individual, on the corporate-tax item for a business; no setting falls back to the time item
+  const itemT1 = await (await mockPost("/_mock/qbo/seed-item", { Name: "SMOKE Impot T1" })).json();
+  const itemT2 = await (await mockPost("/_mock/qbo/seed-item", { Name: "SMOKE Impot T2" })).json();
+  await post(`${qbp}/items/sync`, {});
+  ok("tax items saved", (await put(`${qbp}/settings`, { taxT1ItemId: itemT1.Id, taxT2ItemId: itemT2.Id })).status === 200 && (await call("GET", `${qbp}/status`)).body.taxT2ItemId === itemT2.Id);
+  for (const [type, want, label] of [["individual", itemT1.Id, "T1"], ["business", itemT2.Id, "T2"]]) {
+    const xc = (await post("/api/clients", { name: `SMOKE QBP ${label} Client`, email: `qb${label}@client.example`, clientType: type })).body.id;
+    const xt = (await post("/api/tasks", { title: `SMOKE QBP ${label} task`, clientId: xc, taskType: "impot" })).body.id;
+    await post("/api/time/entries", { workDate: "2026-09-05", typeKey: "work", minutes: 60, clientId: xc, taskId: xt, description: `SMOKE QBP ${label}`, billable: true });
+    await call("PATCH", `/api/tasks/${xt}`, { status: "done" });
+    const xi = (await call("GET", `/api/accounting/billing-items?status=pending&client=${xc}`)).body;
+    await post("/api/accounting/billing-items/decision", { ids: xi.map((x) => x.id), decision: "approve" });
+    const xInv = (await post("/api/accounting/invoices/from-items", { clientId: xc })).body.created[0];
+    await post(`/api/accounting/invoices/${xInv}/action`, { action: "send" });
+    const xqQid = (await call("GET", `/api/accounting/invoices/${xInv}`)).body.quickbooksId; const xq = (await qbInvoices()).find((i) => i.Id === xqQid);
+    ok(`${label}: an impôt task of a ${type} client goes to the ${label} item`, xi.length >= 1 && Boolean(xq) && xq.Line.filter((l) => l.SalesItemLineDetail).every((l) => l.SalesItemLineDetail.ItemRef.value === want), JSON.stringify(xq?.Line));
+  }
+  await put(`${qbp}/settings`, { taxT1ItemId: "", taxT2ItemId: "" });
+  await put(`${qbp}/settings`, { timeItemId: "" });
+  ok("time item: the setting resets to the default item", (await call("GET", `${qbp}/status`)).body.timeItemId === null);
 
   // ---- customer detail: sent with the customer, updated only when the client changed, never when the switch is off
   const qbCust = async () => (await mockQb()).customers.find((c) => c.DisplayName === "SMOKE QBP Client");
