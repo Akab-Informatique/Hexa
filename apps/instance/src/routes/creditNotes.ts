@@ -8,6 +8,7 @@ import { billingRecipient } from "../lib/billingContact.ts";
 import { creditNotePdf, pdfHeaders } from "../lib/documentPdf.ts";
 import { emailCreditNote } from "../lib/invoiceDelivery.ts";
 import { allocateNumber } from "../lib/numberingDb.ts";
+import { skipNumbersTakenInQb } from "../lib/qbNumber.ts";
 import { autoSyncCreditNote, voidCreditNoteInQb } from "../lib/qbSync.ts";
 import { ServiceError } from "../lib/services.ts";
 import { CreditBuildError, exceedsBalance, fullCreditLines, partialCreditLines, type CreditLineOut } from "../lib/creditFromInvoice.ts";
@@ -92,6 +93,7 @@ creditNoteRoutes.post("/credit-notes", EDIT, async (c) => {
   const d = await body(c, Input);
   const s = await settings();
   await checkInvoice(d.clientId, d.invoiceId, computeInvoice(d.lines, s).total);
+  await skipNumbersTakenInQb("credit", s.creditPrefix, s.invoiceDigits); // same number as QuickBooks; never blocks when it is off
   const db = await pool.connect();
   let created = { id: "", number: "" };
   try {
@@ -131,6 +133,7 @@ creditNoteRoutes.post("/credit-notes/from-invoice/:invoiceId", EDIT, async (c) =
   try { lines = d.mode === "full" ? fullCreditLines(il) : partialCreditLines(il, d.lines); } catch (e) { if (e instanceof CreditBuildError) throw new ServiceError(409, e.code); throw e; }
   const s = await settings();
   await checkBalance(pool, invoiceId, inv.total, computeInvoice(lines, s).total);
+  await skipNumbersTakenInQb("credit", s.creditPrefix, s.invoiceDigits); // same number as QuickBooks; never blocks when it is off
   const db = await pool.connect();
   let created = { id: "", number: "" };
   try {

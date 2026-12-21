@@ -14,6 +14,18 @@ export async function qbConnected(): Promise<boolean> {
   return Boolean(c?.connected && !c.needsReauth);
 }
 
+/**
+ * Connected but asking to sign in again (an earlier call, such as the number check at creation, saw the token refused): the
+ * document is not lost silently. The error is stored on it, so "Retry" and the periodic tick send it after the reconnection.
+ */
+export async function storeReauthError(table: "invoices" | "credit_notes", id: string): Promise<boolean> {
+  const c = await qbConn();
+  if (!c?.connected || !c.needsReauth) return false;
+  if (!(await qbSettings()).sync[table === "invoices" ? "invoices" : "creditMemos"]) return false; // that sync is switched off: nothing to retry
+  await pool.query(`update ${table} set quickbooks_error = 'qb_reauth' where id = $1 and quickbooks_id is null`, [id]);
+  return true;
+}
+
 interface ClientRow { client_id: string; client_name: string; customer_id: string | null; billing_email: string; client_email: string; address: string; city: string; province: string; postal_code: string; phone: string; qb_sync_hash: string }
 const detailsOf = (c: ClientRow) => ({ email: c.billing_email || c.client_email, address: c.address, city: c.city, province: c.province, postalCode: c.postal_code, phone: c.phone });
 async function customerOf(inv: ClientRow, s: QbSettings): Promise<string> {
@@ -80,7 +92,7 @@ function mismatchText(totalBad: boolean, taxBad: boolean, r: { total: number; ta
 
 /** Pushes the invoice when QuickBooks is connected and invoice sync is on; never throws. "off" = not connected or switched off, "error" = stored for a retry. */
 export async function autoSyncInvoice(id: string, userId: string | null): Promise<"synced" | "off" | "error"> {
-  try { if (!(await qbConnected()) || !(await qbSettings()).sync.invoices) return "off"; await syncInvoice(id, userId); return "synced"; }
+  try { if (await storeReauthError("invoices", id)) return "error"; if (!(await qbConnected()) || !(await qbSettings()).sync.invoices) return "off"; await syncInvoice(id, userId); return "synced"; }
   catch (e) { console.error("[quickbooks] auto invoice", id, why(e)); return "error"; }
 }
 
@@ -138,7 +150,7 @@ export async function syncCreditNote(id: string, userId: string | null) {
 }
 
 export async function autoSyncCreditNote(id: string, userId: string | null): Promise<"synced" | "off" | "error"> {
-  try { if (!(await qbConnected()) || !(await qbSettings()).sync.creditMemos) return "off"; await syncCreditNote(id, userId); return "synced"; }
+  try { if (await storeReauthError("credit_notes", id)) return "error"; if (!(await qbConnected()) || !(await qbSettings()).sync.creditMemos) return "off"; await syncCreditNote(id, userId); return "synced"; }
   catch (e) { console.error("[quickbooks] auto credit note", id, why(e)); return "error"; }
 }
 

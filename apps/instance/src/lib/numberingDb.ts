@@ -40,3 +40,34 @@ export async function setNextNumber(kind: NumberKind, next: number): Promise<{ n
     return { next };
   } catch (e) { await db.query("rollback").catch(() => {}); throw e; } finally { db.release(); }
 }
+
+type Conn = Db & { release(): void };
+export const MAX_NUMBER_TRIES = 50;
+
+/**
+ * Moves the sequence forward past numbers that `isTaken` (the accounting system) already uses, so the portal number and the
+ * QuickBooks number stay the same. Never goes back, never reuses a number. Run BEFORE the transaction that takes the number,
+ * so no outside call happens while locks are held. Each step is one short transaction behind the numbering advisory lock and
+ * only moves the sequence if nobody else moved it past that number meanwhile. After MAX_NUMBER_TRIES taken numbers: 409.
+ * Returns the numbers that were skipped.
+ */
+export async function advancePastTaken(kind: NumberKind, prefix: string, digits: number, isTaken: (number: string) => Promise<boolean>, pg: { connect(): Promise<Conn> } = pool as never): Promise<string[]> {
+  const skipped: string[] = [];
+  for (let i = 0; i < MAX_NUMBER_TRIES; i++) {
+    const c = await pg.connect();
+    let n: number;
+    try { n = nextOf((await c.query(`select last_value, is_called from ${SEQ[kind]}`)).rows[0]); } finally { c.release(); }
+    const number = formatNumber(prefix, n, digits);
+    if (!(await isTaken(number))) return skipped;
+    skipped.push(number);
+    const w = await pg.connect();
+    try {
+      await w.query("begin");
+      await w.query("select pg_advisory_xact_lock(hashtext($1))", [`numbering:${kind}`]);
+      const s = (await w.query(`select last_value, is_called from ${SEQ[kind]}`)).rows[0];
+      if (nextOf(s) <= n) await w.query(`select setval('${SEQ[kind]}', $1, true)`, [n]); // next = n + 1
+      await w.query("commit");
+    } catch (e) { await w.query("rollback").catch(() => {}); throw e; } finally { w.release(); }
+  }
+  throw new ServiceError(409, "number_all_taken_in_qb", String(MAX_NUMBER_TRIES));
+}

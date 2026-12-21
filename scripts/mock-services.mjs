@@ -41,6 +41,8 @@ const server = http.createServer(async (req, res) => {
   if (p === "/_mock/qbo/seed-item") { const b = json(); const it = { Id: String(state.nextId++), SyncToken: "0", Name: b.Name, Type: b.Type ?? "Service", Active: b.Active !== false, Sku: b.Sku ?? "", IncomeAccountRef: { value: "1" } }; state.items.push(it); return send(res, 200, it); }
   if (p === "/_mock/qbo/tax") { const b = json(); state.taxPct = Number(b.pct); return send(res, 200, { ok: true }); }
   // An invoice that exists in QuickBooks already, under a number of the portal (for another customer): the number collision test.
+  // Pre-fills numbers already taken in QuickBooks: { "type": "Invoice" | "CreditMemo" | "SalesReceipt", "docNumbers": ["1726", ...], "customerId": "1" }.
+  if (p === "/_mock/qbo/seed") { const b = json(); const t = b.type ?? "Invoice"; const list = t === "CreditMemo" ? state.creditMemos : t === "SalesReceipt" ? (state.salesReceipts ??= []) : state.invoices; for (const dn of b.docNumbers ?? []) list.push({ Id: String(state.nextId++), SyncToken: "0", DocNumber: String(dn), CustomerRef: { value: b.customerId ?? "0" }, TotalAmt: 10, Balance: 10, Line: [] }); return send(res, 200, { ok: true, count: list.length }); }
   if (p === "/_mock/qbo/seed-invoice") { const b = json(); const inv = { Id: String(state.nextId++), SyncToken: "0", DocNumber: b.DocNumber, CustomerRef: { value: b.CustomerId }, TotalAmt: 10, Balance: 10, Line: [] }; state.invoices.push(inv); return send(res, 200, inv); }
   if (p === "/_mock/qbo/state") return send(res, 200, { customers: state.customers, invoices: state.invoices, items: state.items, creditMemos: state.creditMemos, payments: state.payments });
 
@@ -155,8 +157,13 @@ const server = http.createServer(async (req, res) => {
         return send(res, 200, { QueryResponse: { Customer: name ? state.customers.filter((c) => c.DisplayName === name) : state.customers } });
       }
       if (/from Item/i.test(sql)) { const nm = /Name = '((?:[^'\\]|\\.)*)'/i.exec(sql)?.[1]?.replace(/\\'/g, "'"); return send(res, 200, { QueryResponse: { Item: state.items.filter((i) => (nm ? i.Name === nm : true)).map((i) => ({ Id: i.Id, Name: i.Name, Type: i.Type ?? "Service", Active: i.Active !== false, Sku: i.Sku ?? "" })) } }); }
-      if (/from Invoice/i.test(sql)) { const dn = /DocNumber = '((?:[^'\\]|\\.)*)'/i.exec(sql)?.[1]?.replace(/\\'/g, "'"); return send(res, 200, { QueryResponse: { Invoice: state.invoices.filter((i) => i.DocNumber === dn) } }); }
-      if (/from CreditMemo/i.test(sql)) { const dn = /DocNumber = '((?:[^'\\]|\\.)*)'/i.exec(sql)?.[1]?.replace(/\\'/g, "'"); return send(res, 200, { QueryResponse: { CreditMemo: state.creditMemos.filter((i) => i.DocNumber === dn) } }); }
+      // Document numbers: "where DocNumber = 'x'" answers the matches; without it, the list of numbers (newest first), as the portal's "align" reads it.
+      const docs = /from (Invoice|CreditMemo|SalesReceipt)\b/i.exec(sql)?.[1];
+      if (docs) {
+        const list = docs === "Invoice" ? state.invoices : docs === "CreditMemo" ? state.creditMemos : (state.salesReceipts ??= []);
+        const dn = /DocNumber = '((?:[^'\\]|\\.)*)'/i.exec(sql)?.[1]?.replace(/\\'/g, "'");
+        return send(res, 200, { QueryResponse: { [docs]: dn !== undefined ? list.filter((i) => i.DocNumber === dn) : [...list].reverse() } });
+      }
       if (/from TaxCode/i.test(sql)) return send(res, 200, { QueryResponse: { TaxCode: [{ Id: "5", Name: "GST/QST QC - 9.975", Active: true, Taxable: true }, { Id: "6", Name: "Exempt", Active: true, Taxable: false }, { Id: "7", Name: "TPS-TVQ Repas 50%", Active: true, Taxable: true }] } });
       if (/from Account/i.test(sql)) return send(res, 200, { QueryResponse: { Account: [{ Id: "1", Name: "Services", AccountType: "Income" }] } });
       return send(res, 200, { QueryResponse: {} });

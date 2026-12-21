@@ -22,7 +22,7 @@ interface Detail {
   id: string; number: string; clientId: string; clientName: string; status: "draft" | "sent" | "paid" | "void"; view: string; issueDate: string; dueDate: string; sentAt: string | null; total: number; subtotal: number; gst: number; qst: number;
   notes: string; poNumber: string; emailedAt: string | null; paid: number; balance: number; lines: Line[]; payments: Pay[]; rates: { gst: number; qst: number; adminFee?: { enabled: boolean; percent: number } };
   address: string; city: string; province: string; postalCode: string; billingEmail: string; clientEmail: string;
-  adminFeeApplies?: boolean; quickbooksId: string | null; quickbooksError: string; quickbooksTaxTotal?: string | null; quickbooksTaxMismatch?: boolean; firmPayTaskId: string | null; recipient: { name: string; email: string | null; contactName: string | null };
+  adminFeeApplies?: boolean; adminFeeMode?: "line" | "included"; quickbooksId: string | null; quickbooksError: string; quickbooksTaxTotal?: string | null; quickbooksTaxMismatch?: boolean; firmPayTaskId: string | null; recipient: { name: string; email: string | null; contactName: string | null };
 }
 
 export const viewTone = (v: string) => (v === "paid" ? "ok" : v === "overdue" ? "danger" : v === "partial" || v === "open" ? "warn" : "off") as "ok" | "warn" | "danger" | "off";
@@ -75,7 +75,9 @@ export function InvoiceDialog({ id, onClose, onChanged, onStatement }: { id: str
   // The administration fee line is worked out by the server (percent of the other lines); shown here read-only, with this toggle.
   const feePercent = d?.rates.adminFee?.percent ?? 5;
   const feeOn = feeToggle ?? Boolean(d?.adminFeeApplies);
-  const calc = computeWithAdminFee(rows.map((r) => ({ quantity: Number(r.quantity) || 0, unitPrice: Number(r.unitPrice) || 0, taxable: r.taxable })), rates, d && feeOn ? feePercent : null);
+  // Fee included in the rates: the prices on the lines are final, there is no fee line and no toggle.
+  const feeIncluded = d?.adminFeeMode === "included";
+  const calc = computeWithAdminFee(rows.map((r) => ({ quantity: Number(r.quantity) || 0, unitPrice: Number(r.unitPrice) || 0, taxable: r.taxable })), rates, d && feeOn && !feeIncluded ? feePercent : null);
   const feeLine = d ? d.lines.find((r) => r.kind === "admin_fee") : undefined;
   const feeDesc = feeLine?.description ?? `Frais d'administration (${new Intl.NumberFormat("fr-CA", { maximumFractionDigits: 3 }).format(feePercent)} %)`;
   const setRow = (i: number, patch: Partial<Line>) => setLines(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
@@ -185,9 +187,9 @@ export function InvoiceDialog({ id, onClose, onChanged, onStatement }: { id: str
               </tr>
               <tr className="border-b border-white/10"><td colSpan={6}><input className="input !py-1 text-xs" maxLength={1000} placeholder={l("Note sous la ligne (facultatif, imprimée sur la facture)", "Note under the line (optional, printed on the invoice)")} value={r.note ?? ""} onChange={(e) => setRow(i, { note: e.target.value })} /></td></tr>
               </Fragment>))}
-              {d && feeOn && <tr className="opacity-80"><td><input className="input" disabled value={feeDesc} readOnly /></td><td /><td /><td className="text-center text-xs text-muted">✓</td><td className="text-right">{money(calc.feeLine ? calc.fee : 0, loc)}</td><td /></tr>}</tbody></table></div>
+              {d && feeOn && !feeIncluded && <tr className="opacity-80"><td><input className="input" disabled value={feeDesc} readOnly /></td><td /><td /><td className="text-center text-xs text-muted">✓</td><td className="text-right">{money(calc.feeLine ? calc.fee : 0, loc)}</td><td /></tr>}</tbody></table></div>
           {fe.errors.lines && <p role="alert" className="mt-1 text-xs text-danger">{fe.errors.lines}</p>}
-          {d && (d.rates.adminFee?.enabled || d.adminFeeApplies) && <label className="mt-2 flex items-center gap-2 text-xs"><input type="checkbox" className="h-4 w-4 accent-[var(--brand)]" checked={feeOn} onChange={(e) => setFeeToggle(e.target.checked)} />{l(`Frais d'administration (${feePercent} %) sur cette facture`, `Administration fee (${feePercent}%) on this invoice`)}</label>}
+          {d && !feeIncluded && (d.rates.adminFee?.enabled || d.adminFeeApplies) && <label className="mt-2 flex items-center gap-2 text-xs"><input type="checkbox" className="h-4 w-4 accent-[var(--brand)]" checked={feeOn} onChange={(e) => setFeeToggle(e.target.checked)} />{l(`Frais d'administration (${feePercent} %) sur cette facture`, `Administration fee (${feePercent}%) on this invoice`)}</label>}
           <button className="btn mt-2" onClick={() => setLines([...rows, { description: "", quantity: 1, unitPrice: 0, taxable: true }])}><Plus size={14} />{l("Ligne", "Line")}</button>
           <div className="ml-auto mt-4 w-full max-w-xs space-y-1 text-sm">
             <div className="flex justify-between"><span className="text-muted">{l("Sous-total", "Subtotal")}</span><span>{money(calc.subtotal, loc)}</span></div>

@@ -317,6 +317,12 @@ async function docNumber(entity: "Invoice" | "CreditMemo", doc: string, customer
   return docNumberState(await qboQuery<{ Id: string; CustomerRef?: { value?: string } }>(`select Id, CustomerRef from ${entity} where DocNumber = '${q(doc)}'`), customerId);
 }
 
+/** QuickBooks shares one number line across sales documents: the same number on another type of document also blocks. */
+async function usedByOtherType(entity: "Invoice" | "CreditMemo", doc: string): Promise<boolean> {
+  for (const e of ["Invoice", "CreditMemo", "SalesReceipt"]) if (e !== entity && (await qboQuery(`select Id from ${e} where DocNumber = '${q(doc)}'`)).length) return true;
+  return false;
+}
+
 export interface PushResult { id: string; total: number; taxTotal: number | null; taxMismatch: boolean }
 export interface PushInvoice extends DocTotals { number: string; customerId: string; issueDate: string; dueDate: string; note: string; memo?: string; email: string; lines: DocLine[]; existing?: { id: string } }
 
@@ -335,6 +341,7 @@ export async function pushInvoice(i: PushInvoice): Promise<PushResult> {
     const n = await docNumber("Invoice", String(body.DocNumber), i.customerId);
     if (n.state === "taken") throw new ServiceError(409, "qb_docnumber_taken", `Invoice number ${body.DocNumber} already exists in QuickBooks for another customer`);
     if (n.state === "ours") existingId = n.id; // lost answer on an earlier send: adopt it, do not create another
+    else if (await usedByOtherType("Invoice", String(body.DocNumber))) throw new ServiceError(409, "qb_docnumber_taken", `Number ${body.DocNumber} is already used by another document in QuickBooks`);
   }
   type Saved = { Id: string; TotalAmt: number; TxnTaxDetail?: { TotalTax?: number } };
   let r: { Invoice: Saved };
@@ -382,6 +389,7 @@ export async function pushCreditMemo(i: PushCredit): Promise<PushResult> {
     const n = await docNumber("CreditMemo", String(body.DocNumber), i.customerId);
     if (n.state === "taken") throw new ServiceError(409, "qb_docnumber_taken", `Credit memo number ${body.DocNumber} already exists in QuickBooks for another customer`);
     if (n.state === "ours") existingId = n.id;
+    else if (await usedByOtherType("CreditMemo", String(body.DocNumber))) throw new ServiceError(409, "qb_docnumber_taken", `Number ${body.DocNumber} is already used by another document in QuickBooks`);
   }
   type Saved = { Id: string; TotalAmt: number; TxnTaxDetail?: { TotalTax?: number } };
   let r: { CreditMemo: Saved };

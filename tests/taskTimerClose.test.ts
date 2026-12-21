@@ -3,13 +3,13 @@ import { PGlite } from "@electric-sql/pglite";
 
 // Closing a task stops every timer on it like "Stop" (entry created), whoever owns it, running or paused.
 const U1 = "00000000-0000-0000-0000-0000000000e1", U2 = "00000000-0000-0000-0000-0000000000e2", C1 = "00000000-0000-0000-0000-0000000000a1";
-const h = vi.hoisted(() => ({ p: null as unknown as import("@electric-sql/pglite").PGlite }));
+const h = vi.hoisted(() => ({ p: null as unknown as import("@electric-sql/pglite").PGlite, audit: [] as { action: string; o: any }[] }));
 
 vi.mock("../apps/instance/src/db.ts", () => {
   const q = async (sql: string, params?: unknown[]) => { const r = await h.p.query(sql, params as never[]); return { rows: r.rows as any[], rowCount: r.affectedRows ?? r.rows.length }; };
   return { pool: { query: q, connect: async () => ({ query: q, release: () => undefined }) } };
 });
-vi.mock("../apps/instance/src/auth/access.ts", () => ({ audit: async () => undefined }));
+vi.mock("../apps/instance/src/auth/access.ts", () => ({ audit: async (action: string, o: unknown) => { h.audit.push({ action, o }); } }));
 vi.mock("../apps/instance/src/auth/session.ts", () => ({ requirePermission: () => async (_c: unknown, n: () => Promise<void>) => n() }));
 vi.mock("../apps/instance/src/lib/timeBilling.ts", () => ({ entryBillingLock: async () => null, resyncEntryBilling: async () => undefined }));
 vi.mock("../apps/instance/src/lib/taskAssignees.ts", () => ({ isAssigneeSql: () => "true" }));
@@ -36,7 +36,7 @@ async function setup() {
 }
 
 describe("closing a task stops its timers", () => {
-  beforeEach(() => { vi.resetModules(); });
+  beforeEach(() => { vi.resetModules(); h.audit.length = 0; });
 
   it("a running timer is stopped and its time becomes an entry", async () => {
     const { task } = await setup();
@@ -88,5 +88,42 @@ describe("closing a task stops its timers", () => {
     expect(r.status).toBe(409);
     expect(await r.json()).toEqual({ error: "task_closed_no_timer" });
     expect((await h.p.query("select count(*)::int as n from task_timers")).rows[0]).toEqual({ n: 0 });
+  });
+
+  it("myTimerMinutesOn: minutes of my timer (pause excluded), null when none or under 5 min", async () => {
+    const { task } = await setup();
+    const t = (await task()).id;
+    const { myTimerMinutesOn } = await import("../apps/instance/src/routes/taskTimer.ts");
+    expect(await myTimerMinutesOn(U1, t)).toBeNull();
+    await h.p.query("insert into task_timers (user_id, task_id, started_at, paused_at) values ($1, $2, now() - interval '30 minutes', now() - interval '20 minutes')", [U1, t]);
+    expect(await myTimerMinutesOn(U1, t)).toBe(10);
+    await h.p.query("insert into task_timers (user_id, task_id, started_at) values ($1, $2, now() - interval '1 minute')", [U2, t]);
+    expect(await myTimerMinutesOn(U2, t)).toBeNull();
+  });
+
+  it("discardFor: my timer is thrown away (no entry, audited with the minutes), another user's is saved without a question", async () => {
+    const { task } = await setup();
+    const t = (await task()).id;
+    await h.p.query("insert into task_timers (user_id, task_id, started_at) values ($1, $2, now() - interval '12 minutes')", [U1, t]);
+    await h.p.query("insert into task_timers (user_id, task_id, started_at) values ($1, $2, now() - interval '20 minutes')", [U2, t]);
+    const { stopTimersForTask } = await import("../apps/instance/src/routes/taskTimer.ts");
+    expect(await stopTimersForTask(t, { discardFor: U1 })).toBeNull();
+    expect((await h.p.query("select count(*)::int as n from task_timers")).rows[0]).toEqual({ n: 0 });
+    const e = (await h.p.query("select user_id, minutes from timesheet_entries where task_id = $1", [t])).rows as any[];
+    expect(e).toHaveLength(1);
+    expect(e[0].user_id).toBe(U2);
+    const a = h.audit.find((x) => x.action === "task.timer_discarded_on_close")!;
+    expect(a.o).toMatchObject({ userId: U1, target: t });
+    expect(a.o.detail.minutes).toBeGreaterThanOrEqual(12);
+  });
+
+  it("default (save): my own timer is saved as an entry", async () => {
+    const { task } = await setup();
+    const t = (await task()).id;
+    await h.p.query("insert into task_timers (user_id, task_id, started_at) values ($1, $2, now() - interval '12 minutes')", [U1, t]);
+    const { stopTimersForTask } = await import("../apps/instance/src/routes/taskTimer.ts");
+    await stopTimersForTask(t);
+    expect((await h.p.query("select count(*)::int as n from timesheet_entries where user_id = $1", [U1])).rows[0]).toEqual({ n: 1 });
+    expect(h.audit.some((x) => x.action === "task.timer_discarded_on_close")).toBe(false);
   });
 });

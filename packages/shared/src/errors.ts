@@ -132,6 +132,7 @@ const T: Record<string, Pair> = {
   qb_link_failed: ["Le lien avec QuickBooks a échoué.", "The QuickBooks link failed."],
   qb_no_income_account: ["Aucun compte de revenus dans QuickBooks.", "No income account in QuickBooks."],
   qb_docnumber_taken: ["Ce numéro de document existe déjà dans QuickBooks pour un autre client.", "This document number already exists in QuickBooks for another customer."],
+  number_all_taken_in_qb: ["Trop de numéros consécutifs sont déjà utilisés dans QuickBooks. Utilisez « Aligner sur QuickBooks » dans les paramètres de facturation.", "Too many consecutive numbers are already used in QuickBooks. Use \"Align with QuickBooks\" in billing settings."],
   qb_customer_not_linked: ["Ce client n'est pas lié à QuickBooks (synchronisation des clients désactivée).", "This client is not linked to QuickBooks (customer sync is off)."],
   intuit_refused: ["Intuit a refusé la connexion (vérifiez l'ID et le secret).", "Intuit refused the connection (check the ID and secret)."],
   item_not_found: ["Article introuvable : synchronisez les articles d'abord.", "Item not found: sync the items first."],
@@ -236,6 +237,7 @@ const T: Record<string, Pair> = {
   // ---- Timer ----
   task_closed_no_timer: ["Cette tâche est fermée : on ne peut pas y démarrer un chrono. Rouvrez-la d'abord.", "This task is closed: a timer cannot be started on it. Reopen it first."],
   timer_stopped_not_saved: ["Le chrono a été arrêté, mais le temps n'a pas pu être enregistré.", "The timer was stopped, but the time could not be saved."],
+  timer_running_confirm: ["Un chrono est en cours sur cette tâche : choisissez d'enregistrer ou non ce temps avant de fermer.", "A timer is running on this task: choose whether to save its time before closing."],
   timer_running: ["Un chronomètre est déjà en marche : arrêtez-le d'abord.", "A timer is already running: stop it first."],
   no_timer: ["Aucun chronomètre en marche.", "No timer is running."],
   // ---- Expenses ----
