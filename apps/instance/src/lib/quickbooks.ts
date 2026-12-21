@@ -170,6 +170,18 @@ export async function allCustomers(): Promise<QbCustomer[]> {
   return out;
 }
 
+export interface QbCustomerEmail { Id: string; DisplayName: string; PrimaryEmailAddr?: { Address?: string } }
+/** Every QuickBooks customer (active or not) with its email, read in pages: one request per 1000 customers, not one per client. */
+export async function allCustomerEmails(): Promise<QbCustomerEmail[]> {
+  const out: QbCustomerEmail[] = [];
+  for (let start = 1; start < 20000; start += 1000) {
+    const page = await qboQuery<QbCustomerEmail>(`select Id, DisplayName, PrimaryEmailAddr from Customer where Active in (true, false) startposition ${start} maxresults 1000`);
+    out.push(...page);
+    if (page.length < 1000) break;
+  }
+  return out;
+}
+
 export async function createCustomer(c: { name: string; email?: string; address?: string; city?: string; province?: string; postalCode?: string; phone?: string }): Promise<QbCustomer> {
   const name = cleanName(c.name);
   const body = { DisplayName: name, ...customerFields(c) };

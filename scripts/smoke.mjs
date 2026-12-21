@@ -807,6 +807,16 @@ const dupont = plan.find((r) => r.name.startsWith("Boulangerie Dupont"));
 ok("clients are matched to customers by name (ignoring inc/accents) and the rest would be created", dupont?.action === "link" && dupont.customer.DisplayName === "Boulangerie Dupont" && plan.find((r) => r.clientId === bid)?.action === "create");
 const sy = (await post("/api/accounting/quickbooks/customers/sync", { clientIds: [dupont.clientId, bid] })).body;
 ok("applying the review links one and creates one", sy.linked === 1 && sy.created === 1 && sy.errors.length === 0 && (await mockQb()).customers.some((c) => c.DisplayName.startsWith("SMOKE Billing")));
+// Billing emails come from QuickBooks: only the clients chosen are changed.
+const dupBefore = (await call("GET", `/api/clients/${dupont.clientId}`)).body;
+await mockPost("/_mock/qbo/seed-customer-email", { customerId: dupont.customer.Id, email: "facturation@dupont-smoke.test" });
+const bePlan = (await call("GET", "/api/accounting/quickbooks/billing-emails")).body.rows;
+const beRow = bePlan.find((r) => r.clientId === dupont.clientId);
+ok("billing emails: QuickBooks' address for a linked client shows as new (or different)", beRow?.qbEmail === "facturation@dupont-smoke.test" && ["new", "different"].includes(beRow.status));
+const beApply = (await post("/api/accounting/quickbooks/billing-emails/apply", { clientIds: [dupont.clientId] })).body;
+const dupAfter = (await call("GET", `/api/clients/${dupont.clientId}`)).body;
+ok("billing emails: applying copies it to the chosen client only", beApply.applied === 1 && dupAfter.billingEmail === "facturation@dupont-smoke.test");
+void dupBefore;
 const qbInv = (await post("/api/accounting/invoices", { clientId: bid, lines: [{ description: "SMOKE QB service", quantity: 2, unitPrice: 100 }], poNumber: "PO-QB" })).body.id;
 ok("a draft invoice is not sent to QuickBooks", (await post(`/api/accounting/quickbooks/invoices/${qbInv}`, {})).body?.error === "invoice_not_sent");
 await post(`/api/accounting/invoices/${qbInv}/action`, { action: "send" });

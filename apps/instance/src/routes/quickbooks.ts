@@ -9,6 +9,7 @@ import { highestInQb } from "../lib/qbNumber.ts";
 import { settings } from "./accounting.ts";
 import { allCustomers, authorizeUrl, completeConnect, createCustomer, createItem, customerHash, detectedCodes, disconnect, invoiceBalance, listItems, normName, QB_CALLBACK, qbConn, qbSettings, qbState, taxCodes } from "../lib/quickbooks.ts";
 import { loadIntegration, patchIntegration, redirectUri, ServiceError } from "../lib/services.ts";
+import { applyBillingEmails, billingEmailPlan } from "../lib/qbBillingEmails.ts";
 import { pushPendingPayments, retryPendingSyncs, syncCreditNote, syncInvoice } from "../lib/qbSync.ts";
 import { auth, body, isUuid } from "./util.ts";
 
@@ -175,6 +176,13 @@ quickbooksRoutes.post("/customers/sync", ADMIN, async (c) => {
   await audit("quickbooks.customers", { userId: auth(c).user.id, detail: { linked, created, errors: errors.length } });
   await patchIntegration("quickbooks", { config: { lastCustomerSync: new Date().toISOString() } });
   return c.json({ linked, created, errors });
+});
+
+// Billing emails: read from QuickBooks, reviewed in the portal, then copied only for the clients chosen.
+quickbooksRoutes.get("/billing-emails", ADMIN, async (c) => c.json(await billingEmailPlan()));
+quickbooksRoutes.post("/billing-emails/apply", ADMIN, async (c) => {
+  const d = await body(c, z.object({ clientIds: z.array(z.string().uuid()).min(1).max(500) }));
+  return c.json(await applyBillingEmails(d.clientIds, auth(c).user.id));
 });
 
 // ------------------------------------------------------------------ Invoices out, payments back

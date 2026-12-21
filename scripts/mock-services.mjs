@@ -39,6 +39,7 @@ const server = http.createServer(async (req, res) => {
   if (p === "/_mock/revoke") { state.msRefresh.clear(); state.msAccess.clear(); state.qbRefresh.clear(); state.qbAccess.clear(); return send(res, 200, { ok: true }); }
   if (p === "/_mock/qbo/pay") { const b = json(); const inv = state.invoices.find((i) => i.Id === b.invoiceId); if (inv) inv.Balance = Math.max(0, Math.round((inv.Balance - Number(b.amount)) * 100) / 100); return send(res, 200, { ok: Boolean(inv), balance: inv?.Balance }); }
   if (p === "/_mock/qbo/seed-item") { const b = json(); const it = { Id: String(state.nextId++), SyncToken: "0", Name: b.Name, Type: b.Type ?? "Service", Active: b.Active !== false, Sku: b.Sku ?? "", IncomeAccountRef: { value: "1" } }; state.items.push(it); return send(res, 200, it); }
+  if (p === "/_mock/qbo/seed-customer-email") { const b = json(); const cu = state.customers.find((c) => c.Id === b.customerId); if (!cu) return send(res, 404, { ok: false }); if (b.email) cu.PrimaryEmailAddr = { Address: String(b.email) }; else delete cu.PrimaryEmailAddr; return send(res, 200, { ok: true }); }
   if (p === "/_mock/qbo/tax") { const b = json(); state.taxPct = Number(b.pct); return send(res, 200, { ok: true }); }
   // An invoice that exists in QuickBooks already, under a number of the portal (for another customer): the number collision test.
   // Pre-fills numbers already taken in QuickBooks: { "type": "Invoice" | "CreditMemo" | "SalesReceipt", "docNumbers": ["1726", ...], "customerId": "1" }.
