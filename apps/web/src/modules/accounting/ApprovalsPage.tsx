@@ -8,11 +8,23 @@ import { useAuth } from "../../lib/auth";
 import { addDays, fmtDate, money, mondayOf, todayISO, useL, useLocale } from "../../lib/l";
 import { Chip, Empty, errMsg, FormDialog, Tabs, type FieldDef } from "../../components/kit";
 import { Modal, PageHeader } from "../../components/ui";
+import { viewLabel } from "./InvoiceDialog";
 import { ToInvoice } from "./ToInvoice";
 import { DraftInvoices } from "./DraftInvoices";
+import { QbBadge, QbSyncButton, useQbSync } from "./QbSync";
 import TaskDialog from "../tasks/TaskDialog";
 
-interface Item { id: string; clientId: string; clientName: string; contractId: string | null; contractName: string | null; source: string; description: string; quantity: number; unitPrice: number; status: string; excludedReason: string; workDate: string | null; createdByName: string | null; taskId?: string | null; taskTitle?: string | null }
+interface Item { id: string; clientId: string; clientName: string; contractId: string | null; contractName: string | null; source: string; description: string; quantity: number; unitPrice: number; status: string; excludedReason: string; workDate: string | null; createdByName: string | null; taskId?: string | null; taskTitle?: string | null; invoiceId?: string | null; invoiceNumber?: string | null; invoiceQbId?: string | null; invoiceQbError?: string | null; invoiceStatus?: string | null; invoiceTotal?: number | string | null; invoiceDueDate?: string | null; invoicePaidCents?: number | string | null }
+interface PayInfo { view: "draft" | "open" | "overdue" | "partial" | "paid"; balance: number }
+/** Payment status of the invoice behind a line (same rules as the invoice list). */
+function payInfo(i: Item): PayInfo {
+  const total = Number(i.invoiceTotal ?? 0), paid = Number(i.invoicePaidCents ?? 0) / 100;
+  const balance = Math.max(0, Math.round((total - paid) * 100) / 100);
+  if (i.invoiceStatus === "draft") return { view: "draft", balance };
+  if (paid > 0 && balance === 0) return { view: "paid", balance };
+  if (paid > 0) return { view: "partial", balance };
+  return { view: i.invoiceDueDate && String(i.invoiceDueDate).slice(0, 10) < todayISO() ? "overdue" : "open", balance };
+}
 type Summary = Record<"pending" | "approved" | "excluded" | "invoiced", { count: number; total: number }>;
 type Period = "day" | "week" | "month" | "custom";
 const OPEN_KEY = "hexa.approvals.opened";
@@ -45,6 +57,7 @@ export default function ApprovalsPage() {
   const [adding, setAdding] = useState(false);
   const [invoicing, setInvoicing] = useState<null | { mode: "send" | "draft"; itemIds?: string[] }>(null);
   const [task, setTask] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState<string[] | null>(null);
   const [msg, setMsg] = useState("");
   const [error, setError] = useState("");
   const [taskType, setTaskType] = useState<"" | "standard" | "impot">(""); // work of ordinary tasks or of tax-return (impôt) tasks
@@ -52,17 +65,15 @@ export default function ApprovalsPage() {
   const q = useQuery({ queryKey: ["billing-items", f.tab, from, to, taskType], queryFn: () => api<Item[]>(`/api/accounting/billing-items?status=${f.tab}&from=${from}&to=${to}${taskType ? `&taskType=${taskType}` : ""}`) });
   const sum = useQuery({ queryKey: ["billing-summary", from, to, taskType], queryFn: () => api<Summary>(`/api/accounting/billing-items/summary?from=${from}&to=${to}${taskType ? `&taskType=${taskType}` : ""}`) });
   const manage = can("accounting.approvals.manage");
+  const qbSync = useQbSync();
+  /** The invoices behind the listed (invoiced) lines: one entry per invoice, never per line. */
+  const invoicesOf = (items: Item[]) => { const m = new Map<string, { id: string; number: string; quickbooksId: string | null; quickbooksError: string; pay: PayInfo }>(); for (const i of items) if (i.invoiceId && !m.has(i.invoiceId)) m.set(i.invoiceId, { id: i.invoiceId, number: i.invoiceNumber ?? "", quickbooksId: i.invoiceQbId ?? null, quickbooksError: i.invoiceQbError ?? "", pay: payInfo(i) }); return [...m.values()]; };
   const rows = q.data ?? [];
   const refresh = async () => { await qc.invalidateQueries({ queryKey: ["billing-items"] }); await qc.invalidateQueries({ queryKey: ["billing-summary"] }); setSel([]); };
   const run = async (fn: () => Promise<unknown>) => { try { setError(""); await fn(); await refresh(); } catch (e) { setError(errMsg(e)); } };
   const decide = (ids: string[], decision: "approve" | "exclude" | "restore", reason?: "billed" | "aside") => run(() => api("/api/accounting/billing-items/decision", { body: { ids, decision, reason } }));
-  /** Deletes unbilled lines after a confirmation (the time itself stays in the timesheet). Invoiced lines are refused by the server. */
-  const remove = async (ids: string[]) => {
-    if (!ids.length) return;
-    const hasTime = rows.some((r) => ids.includes(r.id) && r.source === "time");
-    if (!window.confirm(l(`Supprimer ${ids.length} ligne(s) à facturer ? Elles ne réapparaîtront pas.${hasTime ? " Le temps saisi n'est pas supprimé : il reste dans la feuille de temps et les rapports." : ""}`, `Delete ${ids.length} line(s) to bill? They will not come back.${hasTime ? " The logged time is not deleted: it stays in the timesheet and in the reports." : ""}`))) return;
-    setMsg(""); await run(async () => { const r = await api<{ deleted: number }>("/api/accounting/billing-items", { method: "DELETE", body: { ids } }); setMsg(l(`${r.deleted} ligne(s) supprimée(s).`, `${r.deleted} line(s) deleted.`)); });
-  };
+  /** Asks to type the number of lines, then deletes the unbilled ones (the time itself stays in the timesheet). Invoiced lines are refused by the server and reported. */
+  const remove = async (ids: string[]) => { if (ids.length) { setMsg(""); setDeleting(ids); } };
   const patch = (id: string, body: object) => run(() => api(`/api/accounting/billing-items/${id}`, { method: "PATCH", body }));
   const tot = (x: Item) => x.quantity * x.unitPrice;
 
@@ -105,6 +116,7 @@ export default function ApprovalsPage() {
       </>) : (<>
       <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
         <span className="text-muted">{l("Total de l'onglet", "Tab total")}: <b className="text-white">{money(sum.data?.[f.tab].total, loc)}</b></span><div className="flex-1" />
+        {f.tab === "invoiced" && <QbSyncButton sync={qbSync} ids={invoicesOf(rows).map((x) => x.id)} />}
         <button className="btn" onClick={() => save(opened.length ? [] : clients.flatMap((c) => [c.id, ...c.contracts.map((k) => `${c.id}:${k.id}`)]))}>{opened.length ? l("Tout réduire", "Collapse all") : l("Tout ouvrir", "Expand all")}</button>
         <button className="btn" onClick={() => pick(rows.map((r) => r.id), sel.length !== rows.length)}>{sel.length === rows.length && rows.length ? l("Tout désélectionner", "Select none") : l("Tout sélectionner", "Select all")}</button>
       </div>
@@ -114,7 +126,7 @@ export default function ApprovalsPage() {
         <div className="glass mb-3 flex flex-wrap items-center gap-2 p-3 text-sm"><span>{sel.length} {l("sélectionné(s)", "selected")} · {money(selTotal, loc)}</span>
           {<button className="btn" onClick={() => void decide(sel, "approve")}><Check size={14} color="var(--ok)" />{l("Approuver", "Approve")}</button>}
           {f.tab !== "pending" && <button className="btn" onClick={() => void decide(sel, "restore")}><RotateCcw size={14} />{l("Remettre à approuver", "Back to approve")}</button>}
-          <button className="btn btn-danger" onClick={() => void remove(sel)}><Trash2 size={14} />{l("Supprimer", "Delete")}</button></div>)}
+          <button className="btn btn-danger" onClick={() => void remove(sel)}><Trash2 size={14} />{l("Supprimer", "Delete")} ({sel.length})</button></div>)}
 
       {!clients.length ? <div className="glass"><Empty>{l("Rien dans cette période.", "Nothing in this period.")}</Empty></div> : (
         <div className="space-y-3">{clients.map((c) => {
@@ -125,6 +137,7 @@ export default function ApprovalsPage() {
               <div className="flex items-center gap-2 px-2 py-2">
                 {manage && f.tab !== "invoiced" && <input type="checkbox" className="h-4 w-4 accent-[var(--brand)]" checked={ids.every((i) => sel.includes(i))} onChange={(e) => pick(ids, e.target.checked)} aria-label="select client" />}
                 <button className="flex flex-1 items-center gap-2 text-left" onClick={() => toggle(c.id)} aria-expanded={open}>{open ? <ChevronDown size={16} /> : <ChevronRight size={16} />}<span className="font-medium">{c.name}</span></button>
+                {f.tab === "invoiced" && <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">{invoicesOf(c.items).map((v) => <span key={v.id} className="inline-flex flex-wrap items-center gap-1"><Link className="text-muted hover:underline" to={`/accounting/invoices?open=${v.id}`}>#{v.number}</Link><Chip tone={v.pay.view === "paid" ? "ok" : v.pay.view === "overdue" ? "danger" : v.pay.view === "partial" ? "warn" : "off"}>{v.pay.view === "open" ? l("Impayée", "Unpaid") : viewLabel(v.pay.view, l)}</Chip>{v.pay.view !== "paid" && v.pay.view !== "draft" && <span className="text-muted">{money(v.pay.balance, loc)}</span>}<QbBadge row={v} sync={qbSync} compact /></span>)}<Link className="text-[var(--brand)] hover:underline" to="/accounting/invoices">{l("Voir les factures", "View invoices")}</Link></span>}
                 <span className="text-xs text-muted">{c.items.length} {l("ligne(s)", "line(s)")}</span><span className="text-sm font-medium">{money(c.items.reduce((a, i) => a + tot(i), 0), loc)}</span>
               </div>
               {open && c.contracts.map((k) => {
@@ -158,9 +171,42 @@ export default function ApprovalsPage() {
       </>)}
 
       {adding && <FormDialog title={l("Ligne à facturer", "Line to bill")} fields={fields} initial={{ quantity: 1, unitPrice: 0, workDate: from <= todayISO() && todayISO() <= to ? todayISO() : from }} onSubmit={async (v) => { await api("/api/accounting/billing-items", { body: { clientId: v.clientId, description: v.description, quantity: Number(v.quantity), unitPrice: Number(v.unitPrice), workDate: v.workDate || null } }); await refresh(); }} onClose={() => setAdding(false)} />}
+      {deleting && <DeleteLinesDialog ids={deleting} hasTime={rows.some((r) => deleting.includes(r.id) && r.source === "time")} onClose={() => setDeleting(null)} onDone={async (m) => { setMsg(m); setDeleting(null); await refresh(); }} />}
       {task && <TaskDialog taskId={task} onClose={() => { setTask(null); void refresh(); }} />}
       {invoicing && <ItemsToInvoice mode={invoicing.mode} itemIds={invoicing.itemIds} from={from} to={to} onClose={() => setInvoicing(null)} onDone={refresh} />}
     </>
+  );
+}
+
+/** « Vous allez supprimer N lignes. Tapez N pour confirmer »: the button stays off until the typed number is exactly the number of ticked lines. */
+function DeleteLinesDialog({ ids, hasTime, onClose, onDone }: { ids: string[]; hasTime: boolean; onClose: () => void; onDone: (msg: string) => Promise<unknown> }) {
+  const l = useL();
+  const n = ids.length;
+  const [typed, setTyped] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const ok = typed.trim() === String(n);
+  const go = async () => {
+    if (!ok || busy) return;
+    setBusy(true); setError("");
+    try {
+      const r = await api<{ deleted: number; refused?: { id: string; reason: string }[] }>("/api/accounting/billing-items", { method: "DELETE", body: { ids, partial: true } });
+      const refused = r.refused ?? [];
+      const why = (x: string) => x === "billing_item_invoiced" ? l("déjà facturées ou liées à une facture", "already invoiced or linked to an invoice") : x === "not_found" ? l("introuvables ou déjà supprimées", "not found or already deleted") : x;
+      const reasons = [...new Set(refused.map((x) => x.reason))].map(why).join(", ");
+      await onDone(l(`${r.deleted} ligne(s) supprimée(s)${refused.length ? `, ${refused.length} refusée(s) : ${reasons}` : ""}.`, `${r.deleted} line(s) deleted${refused.length ? `, ${refused.length} refused: ${reasons}` : ""}.`));
+    } catch (e) { setError(errMsg(e)); setBusy(false); }
+  };
+  return (
+    <Modal title={l("Supprimer des lignes", "Delete lines")} onClose={onClose}>
+      <form onSubmit={(e) => { e.preventDefault(); void go(); }} className="space-y-3 text-sm">
+        <p>{l(`Vous allez supprimer ${n} ligne(s). Tapez ${n} pour confirmer.`, `You are about to delete ${n} line(s). Type ${n} to confirm.`)}</p>
+        <p className="text-xs text-muted">{l("Elles ne réapparaîtront pas.", "They will not come back.")}{hasTime && ` ${l("Le temps saisi n'est pas supprimé : il reste dans la feuille de temps et les rapports.", "The logged time is not deleted: it stays in the timesheet and in the reports.")}`} {l("Les lignes déjà facturées sont refusées.", "Lines already invoiced are refused.")}</p>
+        <input className="input" inputMode="numeric" autoFocus value={typed} onChange={(e) => setTyped(e.target.value)} placeholder={String(n)} aria-label={l("Nombre de lignes", "Number of lines")} />
+        {error && <p role="alert" className="text-danger">{error}</p>}
+        <div className="flex justify-end gap-2"><button type="button" className="btn" onClick={onClose}>{l("Annuler", "Cancel")}</button><button type="submit" className="btn btn-danger" disabled={!ok || busy}><Trash2 size={14} />{l("Supprimer", "Delete")} ({n})</button></div>
+      </form>
+    </Modal>
   );
 }
 

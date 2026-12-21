@@ -14,6 +14,18 @@ export async function qbConnected(): Promise<boolean> {
   return Boolean(c?.connected && !c.needsReauth);
 }
 
+/**
+ * Connected but asking to sign in again (an earlier call, such as the number check at creation, saw the token refused): the
+ * document is not lost silently. The error is stored on it, so "Retry" and the periodic tick send it after the reconnection.
+ */
+export async function storeReauthError(table: "invoices" | "credit_notes", id: string): Promise<boolean> {
+  const c = await qbConn();
+  if (!c?.connected || !c.needsReauth) return false;
+  if (!(await qbSettings()).sync[table === "invoices" ? "invoices" : "creditMemos"]) return false; // that sync is switched off: nothing to retry
+  await pool.query(`update ${table} set quickbooks_error = 'qb_reauth' where id = $1 and quickbooks_id is null`, [id]);
+  return true;
+}
+
 interface ClientRow { client_id: string; client_name: string; customer_id: string | null; billing_email: string; client_email: string; address: string; city: string; province: string; postal_code: string; phone: string; qb_sync_hash: string }
 const detailsOf = (c: ClientRow) => ({ email: c.billing_email || c.client_email, address: c.address, city: c.city, province: c.province, postalCode: c.postal_code, phone: c.phone });
 async function customerOf(inv: ClientRow, s: QbSettings): Promise<string> {
@@ -38,7 +50,8 @@ async function customerOf(inv: ClientRow, s: QbSettings): Promise<string> {
 
 const CL = "cl.name as client_name, cl.quickbooks_id as customer_id, cl.billing_email, cl.email as client_email, cl.address, cl.city, cl.province, cl.postal_code, cl.phone, cl.qb_sync_hash";
 
-export async function syncInvoice(id: string, userId: string | null) {
+/** `fresh`: the QuickBooks document was deleted there; create it again with a new requestid (QuickBooks would replay the old answer for the same one). */
+export async function syncInvoice(id: string, userId: string | null, opts: { fresh?: boolean } = {}) {
   const inv = (await pool.query(`select i.*, ${CL} from invoices i join clients cl on cl.id = i.client_id where i.id = $1`, [id])).rows[0];
   if (!inv) throw new ServiceError(404, "not_found");
   const s = await qbSettings();
@@ -54,6 +67,7 @@ export async function syncInvoice(id: string, userId: string | null) {
   try {
     const customerId = await customerOf(inv, s);
     const r = await pushInvoice({
+      fresh: opts.fresh,
       number: inv.number, customerId, issueDate: String(inv.issue_date).slice(0, 10), dueDate: String(inv.due_date).slice(0, 10), note: inv.po_number ? `PO: ${inv.po_number}` : "", memo: String(inv.notes ?? ""),
       email: inv.billing_email || inv.client_email || "", lines: lines.map((l) => ({ description: l.description, quantity: Number(l.quantity), unitPrice: Number(l.unit_price), taxable: l.taxable !== false, itemId: l.kind === "admin_fee" ? (s.adminFeeItemId || null) : (l.qb_item_id || null) })),
       gst: Number(inv.gst), qst: Number(inv.qst), gstRate: rates.gst, qstRate: rates.qst, existing: inv.quickbooks_id ? { id: inv.quickbooks_id } : undefined,
@@ -80,7 +94,7 @@ function mismatchText(totalBad: boolean, taxBad: boolean, r: { total: number; ta
 
 /** Pushes the invoice when QuickBooks is connected and invoice sync is on; never throws. "off" = not connected or switched off, "error" = stored for a retry. */
 export async function autoSyncInvoice(id: string, userId: string | null): Promise<"synced" | "off" | "error"> {
-  try { if (!(await qbConnected()) || !(await qbSettings()).sync.invoices) return "off"; await syncInvoice(id, userId); return "synced"; }
+  try { if (await storeReauthError("invoices", id)) return "error"; if (!(await qbConnected()) || !(await qbSettings()).sync.invoices) return "off"; await syncInvoice(id, userId); return "synced"; }
   catch (e) { console.error("[quickbooks] auto invoice", id, why(e)); return "error"; }
 }
 
@@ -90,7 +104,7 @@ export async function autoPushDraft(id: string, userId: string | null): Promise<
   catch { return "error"; }
 }
 
-export async function syncCreditNote(id: string, userId: string | null) {
+export async function syncCreditNote(id: string, userId: string | null, opts: { fresh?: boolean } = {}) {
   const cn = (await pool.query(`select n.*, ${CL}, inv.quickbooks_id as invoice_qb_id, inv.status as invoice_status from credit_notes n join clients cl on cl.id = n.client_id left join invoices inv on inv.id = n.invoice_id where n.id = $1`, [id])).rows[0];
   if (!cn) throw new ServiceError(404, "not_found");
   if (cn.status !== "issued") throw new ServiceError(409, "credit_note_not_issued");
@@ -110,6 +124,7 @@ export async function syncCreditNote(id: string, userId: string | null) {
   try {
     const customerId = await customerOf(cn, s);
     const r = await pushCreditMemo({
+      fresh: opts.fresh,
       number: cn.number, customerId, issueDate: String(cn.issue_date).slice(0, 10), note: String(cn.notes ?? ""), memo: String(cn.reason ?? ""), email: cn.billing_email || cn.client_email || "",
       lines: lines.map((l) => ({ description: l.description, quantity: Number(l.quantity), unitPrice: Number(l.unit_price), taxable: l.taxable !== false, itemId: itemByDesc.get(l.description) ?? null })), gst: Number(cn.gst), qst: Number(cn.qst), gstRate: rates.gst, qstRate: rates.qst,
       existing: cn.quickbooks_id ? { id: cn.quickbooks_id } : undefined,
@@ -138,7 +153,7 @@ export async function syncCreditNote(id: string, userId: string | null) {
 }
 
 export async function autoSyncCreditNote(id: string, userId: string | null): Promise<"synced" | "off" | "error"> {
-  try { if (!(await qbConnected()) || !(await qbSettings()).sync.creditMemos) return "off"; await syncCreditNote(id, userId); return "synced"; }
+  try { if (await storeReauthError("credit_notes", id)) return "error"; if (!(await qbConnected()) || !(await qbSettings()).sync.creditMemos) return "off"; await syncCreditNote(id, userId); return "synced"; }
   catch (e) { console.error("[quickbooks] auto credit note", id, why(e)); return "error"; }
 }
 
@@ -238,12 +253,12 @@ export async function retryPendingSyncs(): Promise<{ invoices: number; creditNot
   if (s.sync.invoices) {
     const inv = (await pool.query(
       `select id from invoices where ((status in ('sent','paid') and sent_at >= $1::timestamptz) or (status = 'draft' and $2 and created_at >= $1::timestamptz))
-          and (quickbooks_id is null or (quickbooks_error <> '' and quickbooks_error not like 'total_mismatch%' and quickbooks_error not like 'tax_mismatch%')) order by created_at limit 50`, [since, s.pushAt === "creation"])).rows;
+          and quickbooks_error not like 'qb_missing%' and (quickbooks_id is null or (quickbooks_error <> '' and quickbooks_error not like 'total_mismatch%' and quickbooks_error not like 'tax_mismatch%')) order by created_at limit 50`, [since, s.pushAt === "creation"])).rows;
     for (const r of inv) if ((await autoSyncInvoice(r.id, null)) === "synced") invoices++;
   }
   if (s.sync.creditMemos) {
     const cns = (await pool.query(
-      `select id, status from credit_notes where (status = 'issued' and issued_at >= $1::timestamptz and (quickbooks_id is null or (quickbooks_error <> '' and quickbooks_error not like 'total_mismatch%' and quickbooks_error not like 'tax_mismatch%') or (invoice_id is not null and quickbooks_link_id is null)))
+      `select id, status from credit_notes where (status = 'issued' and quickbooks_error not like 'qb_missing%' and issued_at >= $1::timestamptz and (quickbooks_id is null or (quickbooks_error <> '' and quickbooks_error not like 'total_mismatch%' and quickbooks_error not like 'tax_mismatch%') or (invoice_id is not null and quickbooks_link_id is null)))
           or (status = 'void' and quickbooks_error like 'void_pending%') order by created_at limit 50`, [since])).rows;
     for (const r of cns) if ((r.status === "void" ? await voidCreditNoteInQb(r.id, null) : await autoSyncCreditNote(r.id, null)) !== "error") creditNotes++;
   }

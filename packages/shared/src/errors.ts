@@ -131,6 +131,7 @@ const T: Record<string, Pair> = {
   qb_link_failed: ["Le lien avec QuickBooks a échoué.", "The QuickBooks link failed."],
   qb_no_income_account: ["Aucun compte de revenus dans QuickBooks.", "No income account in QuickBooks."],
   qb_docnumber_taken: ["Ce numéro de document existe déjà dans QuickBooks pour un autre client.", "This document number already exists in QuickBooks for another customer."],
+  number_all_taken_in_qb: ["Trop de numéros consécutifs sont déjà utilisés dans QuickBooks. Utilisez « Aligner sur QuickBooks » dans les paramètres de facturation.", "Too many consecutive numbers are already used in QuickBooks. Use \"Align with QuickBooks\" in billing settings."],
   qb_customer_not_linked: ["Ce client n'est pas lié à QuickBooks (synchronisation des clients désactivée).", "This client is not linked to QuickBooks (customer sync is off)."],
   intuit_refused: ["Intuit a refusé la connexion (vérifiez l'ID et le secret).", "Intuit refused the connection (check the ID and secret)."],
   item_not_found: ["Article introuvable : synchronisez les articles d'abord.", "Item not found: sync the items first."],
@@ -233,6 +234,9 @@ const T: Record<string, Pair> = {
   reason_required: ["Indiquez un motif.", "Enter a reason."],
   snooze_in_the_past: ["La date de report est dans le passé.", "The snooze date is in the past."],
   // ---- Timer ----
+  task_closed_no_timer: ["Cette tâche est fermée : on ne peut pas y démarrer un chrono. Rouvrez-la d'abord.", "This task is closed: a timer cannot be started on it. Reopen it first."],
+  timer_stopped_not_saved: ["Le chrono a été arrêté, mais le temps n'a pas pu être enregistré.", "The timer was stopped, but the time could not be saved."],
+  timer_running_confirm: ["Un chrono est en cours sur cette tâche : choisissez d'enregistrer ou non ce temps avant de fermer.", "A timer is running on this task: choose whether to save its time before closing."],
   timer_running: ["Un chronomètre est déjà en marche : arrêtez-le d'abord.", "A timer is already running: stop it first."],
   no_timer: ["Aucun chronomètre en marche.", "No timer is running."],
   // ---- Expenses ----
@@ -293,6 +297,8 @@ const T: Record<string, Pair> = {
   merge_into_subtask: ["Une tâche ne peut pas être fusionnée dans une de ses propres sous-tâches.", "A task cannot be merged into one of its own sub-tasks."],
   task_merged: ["Cette tâche a été fusionnée dans une autre : elle est en lecture seule.", "This task was merged into another one: it is read-only."],
   task_waiting: ["Cette tâche attend une autre tâche qui n'est pas terminée.", "This task is waiting for another task that is not done."],
+  checklist_order_mismatch: ["La liste a changé : rechargez la tâche puis réessayez.", "The list changed: reload the task and try again."],
+  invalid_tag: ["Ce collègue ne peut pas être tagué sur cette tâche.", "This colleague cannot be tagged on this task."],
   checklist_incomplete: ["Terminez d'abord la liste de vérification.", "Complete the checklist first."],
   dashboard_locked: ["Ce tableau de bord est verrouillé.", "This dashboard is locked."],
   rule_disabled: ["Cette règle est désactivée.", "This rule is turned off."],

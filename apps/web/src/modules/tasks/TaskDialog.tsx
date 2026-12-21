@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { Clock, Download, Merge, Eye, FileText, Mail, Pause, Pencil, Play, Plus, Square, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Clock, Download, GripVertical, Merge, Eye, FileText, Mail, Pause, Pencil, Play, Plus, Square, Trash2 } from "lucide-react";
 import { MIN_TIMER_SECONDS } from "@hexa/shared";
 import { api } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
@@ -10,13 +10,14 @@ import { Chip, errMsg, FormFields, useClients, useFieldErrors, useUsers, validat
 import { Modal } from "../../components/ui";
 import FilePreview from "../../components/FilePreview";
 import MergeTasksDialog from "./MergeTasksDialog";
+import { MentionInput, NoteBody, TagPicker, type Colleague } from "./mentions";
 import { TaskTypeBadge, type TaskRow } from "./TasksPage";
-import { AddTimeDialog, autoStartPref, clock, EditTimeDialog, LogTimeDialog, minLabel, setAutoStartPref, useElapsed, useTimerActions, useTimerState, SHORT_NOTICE, type Stopped, type TaskTimeEntry } from "./timer";
+import { AddTimeDialog, autoStartPref, clock, EditTimeDialog, LogTimeDialog, minLabel, setAutoStartPref, useElapsed, useTimerActions, useTimerState, useTaskPatch, SHORT_NOTICE, type Stopped, type TaskTimeEntry } from "./timer";
 
 interface Full extends TaskRow {
   description: string; startDate: string | null; estimateMinutes: number | null; visibility: string; waitsForId: string | null; waitsForTitle: string | null;
   recurrence: { every: number; unit: string; until?: string | null } | null; tags: string[]; createdBy: string | null; isWaiting: boolean;
-  checklist: { id: string; text: string; done: boolean }[]; notes: { id: string; body: string; userName: string | null; createdAt: string; audience: "internal" | "client" }[];
+  checklist: { id: string; text: string; done: boolean; assigneeUserId?: string | null; assigneeName?: string | null }[]; notes: { id: string; body: string; userName: string | null; createdAt: string; audience: "internal" | "client"; mentions?: Colleague[] }[];
   timeEntries: TaskTimeEntry[];
   subtasks: { id: string; title: string; status: string }[]; viewers: { id: string; name: string }[];
   kind: "normal" | "continuous" | "daily"; startTime: string | null; dueTime: string | null; remindEveryDays: number | null; lastCheckedOn: string | null;
@@ -44,6 +45,8 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
   const [newItem, setNewItem] = useState("");
   const [draftItems, setDraftItems] = useState<string[]>([]); // bullet points of a task not saved yet
   const [newNote, setNewNote] = useState("");
+  const [noteMentions, setNoteMentions] = useState<Colleague[]>([]);
+  const [dragId, setDragId] = useState<string | null>(null);
   const [audience, setAudience] = useState<"internal" | "client">("internal");
   const [viewerIds, setViewerIds] = useState<string[] | null>(null);
   const [assigneeIds, setAssigneeIds] = useState<string[] | null>(null);
@@ -59,6 +62,7 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
   const [pickEntry, setPickEntry] = useState<TaskTimeEntry | null>(null); // administrator: one entry picked, to edit or delete
   const isTimeAdmin = can("mytools.timesheet.adminedit");
   const [addTime, setAddTime] = useState(false);
+  const { patchTask, dialog: closeDialog } = useTaskPatch();
   const [closing, setClosing] = useState(false);
   const [short, setShort] = useState(false); // last stop was under 5 min: nothing recorded
   const closeOk = useRef(false);
@@ -96,7 +100,7 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
   const defaultsGive = Boolean(defaults && ("assigneeIds" in defaults || "assigneeId" in defaults));
   const resourceId = !defaultsGive && assigneeIds === null && newClientId ? resourceQ.data?.resource?.id ?? null : null;
   const selAssignees = assigneeIds ?? (t ? (t.assignees ?? []).map((a) => a.id) : resourceId ? [resourceId] : defaultAssignees(defaults, me.user?.id));
-  const refresh = async () => { await qc.invalidateQueries({ queryKey: ["task", taskId] }); await qc.invalidateQueries({ queryKey: ["tasks"] }); await qc.invalidateQueries({ queryKey: ["tasks-counts"] }); await qc.invalidateQueries({ queryKey: ["pipeline"] }); await qc.invalidateQueries({ queryKey: ["tasks-open-list"] }); };
+  const refresh = async () => { await qc.invalidateQueries({ queryKey: ["task", taskId] }); await qc.invalidateQueries({ queryKey: ["tasks"] }); await qc.invalidateQueries({ queryKey: ["tasks-counts"] }); await qc.invalidateQueries({ queryKey: ["pipeline"] }); await qc.invalidateQueries({ queryKey: ["tasks-open-list"] }); await qc.invalidateQueries({ queryKey: ["task-timer"] }); await qc.invalidateQueries({ queryKey: ["task-segments"] }); };
 
   const fields: FieldDef[] = [
     { name: "title", label: ["Titre", "Title"], required: true, span: 2 },
@@ -131,7 +135,7 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
   const save = async () => {
     const v = form as Record<string, unknown>;
     // Completing a task with time not yet entered: ask what to do with it.
-    if (taskId && t && v.status === "done" && t.status !== "done" && timer.enabled && ((runHere && elapsed >= MIN_TIMER_SECONDS) || pendingHere.length > 0) && !closeOk.current) { setClosing(true); return; }
+    if (taskId && t && v.status === "done" && t.status !== "done" && timer.enabled && pendingHere.length > 0 && !closeOk.current) { setClosing(true); return; }
     // Changing the client moves the task's time with it: say how much, and what is already invoiced and stays.
     if (taskId && t && v.clientId && v.clientId !== t.clientId && !clientOk.current) {
       try { const im = await api<{ total: number; movable: number; billed: number }>(`/api/tasks/${taskId}/client-change-impact?to=${String(v.clientId)}`); if (im.total > 0) { setImpact(im); return; } }
@@ -156,8 +160,9 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
     };
     try {
       if (taskId) {
-        const res = await api<{ warning?: { code: string; count: number } }>(`/api/tasks/${taskId}`, { method: "PATCH", body });
-        if (res?.warning?.code === "billed_time_not_moved") window.alert(l(`${res.warning.count} entrée(s) de temps déjà facturée(s) sont restées sur l'ancien client.`, `${res.warning.count} time entr${res.warning.count > 1 ? "ies" : "y"} already invoiced stayed with the previous client.`));
+        const res = await patchTask(taskId, body); // asks first when my timer runs here and the task is being closed
+        if (!res) return; // cancelled: the task stays open, the timer keeps running
+        if (res.warning?.code === "billed_time_not_moved") window.alert(l(`${(res.warning.count ?? 0)} entrée(s) de temps déjà facturée(s) sont restées sur l'ancien client.`, `${(res.warning.count ?? 0)} time entr${(res.warning.count ?? 0) > 1 ? "ies" : "y"} already invoiced stayed with the previous client.`));
       } else {
         const made = await api<{ id: string }>("/api/tasks", { body });
         if (mail) {
@@ -169,6 +174,11 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
     } catch (e) { const m = errMsg(e); setError(m); fe.from(e); } finally { setBusy(false); }
   };
 
+  const moveItem = (from: number, to: number) => {
+    if (!t || !taskId || to < 0 || to >= t.checklist.length || from === to) return;
+    const ids = t.checklist.map((c) => c.id); const [x] = ids.splice(from, 1); ids.splice(to, 0, x!);
+    void act(() => api(`/api/tasks/${taskId}/checklist/order`, { method: "PUT", body: { ids } }));
+  };
   const act = async (fn: () => Promise<unknown>) => { try { await fn(); await refresh(); } catch (e) { setError(errMsg(e)); } };
 
   return (
@@ -224,11 +234,18 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
         <div className="mb-5">
           <h3 className="mb-2 text-sm font-semibold">{l("Points à faire", "Bullet points")}{t ? ` (${t.checklist.filter((c) => c.done).length}/${t.checklist.length})` : draftItems.length ? ` (${draftItems.length})` : ""}</h3>
           <ul className="mb-2 space-y-1.5">
-            {t ? t.checklist.map((c) => (
-              <li key={c.id} className="flex items-center gap-2 text-sm">
+            {t ? t.checklist.map((c, ci) => (
+              <li key={c.id} className="flex items-center gap-2 text-sm" draggable={editable} onDragStart={() => setDragId(c.id)} onDragOver={(e) => { if (dragId) e.preventDefault(); }}
+                onDrop={() => { if (dragId) moveItem(t.checklist.findIndex((x) => x.id === dragId), ci); setDragId(null); }} onDragEnd={() => setDragId(null)}>
+                {editable && <span className="cursor-grab text-muted" aria-hidden="true"><GripVertical size={14} /></span>}
                 <input type="checkbox" className="h-4 w-4 accent-[var(--brand)]" checked={c.done} disabled={!editable} onChange={(e) => void act(() => api(`/api/tasks/checklist/${c.id}`, { method: "PATCH", body: { done: e.target.checked } }))} />
                 <span className={c.done ? "text-muted line-through" : ""}>{c.text}</span>
-                {editable && <button type="button" className="ml-auto text-muted hover:text-danger" onClick={() => void act(() => api(`/api/tasks/checklist/${c.id}`, { method: "DELETE" }))} aria-label="delete"><Trash2 size={13} /></button>}
+                <span className="ml-auto inline-flex items-center gap-0.5">
+                  {taskId && <TagPicker taskId={taskId} assignee={{ id: c.assigneeUserId ?? null, name: c.assigneeName ?? null }} disabled={!editable} onPick={(userId) => void act(() => api(`/api/tasks/checklist/${c.id}/assignee`, { method: "PUT", body: { userId } }))} />}
+                  {editable && <><button type="button" className="p-1 text-muted hover:text-[var(--brand)] disabled:opacity-30" disabled={ci === 0} onClick={() => moveItem(ci, ci - 1)} aria-label={l("Monter ce point", "Move point up")}><ArrowUp size={14} /></button>
+                  <button type="button" className="p-1 text-muted hover:text-[var(--brand)] disabled:opacity-30" disabled={ci === t.checklist.length - 1} onClick={() => moveItem(ci, ci + 1)} aria-label={l("Descendre ce point", "Move point down")}><ArrowDown size={14} /></button></>}
+                </span>
+                {editable && <button type="button" className="text-muted hover:text-danger" onClick={() => void act(() => api(`/api/tasks/checklist/${c.id}`, { method: "DELETE" }))} aria-label="delete"><Trash2 size={13} /></button>}
               </li>
             )) : draftItems.map((text, i) => (
               <li key={i} className="flex items-center gap-2 text-sm"><span className="text-muted">•</span><span>{text}</span>
@@ -273,10 +290,10 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
           {t.subtasks.length > 0 && <><h3 className="mb-2 text-sm font-semibold">{l("Sous-tâches", "Sub-tasks")}</h3><ul className="mb-4 space-y-1 text-sm">{t.subtasks.map((s) => <li key={s.id}><Chip tone={s.status === "done" ? "ok" : "off"}>{s.status}</Chip> {s.title}</li>)}</ul></>}
 
           <h3 className="mb-2 mt-6 text-sm font-semibold">{l("Notes", "Notes")}</h3>
-          <ul className="mb-3 space-y-2.5">{t.notes.map((n) => <li key={n.id} className="glass-flat p-3 text-sm leading-relaxed" style={n.audience === "client" ? { borderLeft: "3px solid var(--brand-2)" } : undefined}><div className="mb-0.5 flex items-center gap-2 text-xs text-muted">{n.userName} · {fmtDate(n.createdAt, loc)}<Chip tone={n.audience === "client" ? "warn" : "off"}>{n.audience === "client" ? l("Visible par le client", "Visible to client") : l("Interne", "Internal")}</Chip></div><div className="whitespace-pre-wrap">{n.body}</div></li>)}</ul>
-          <form className="mb-4 flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); if (newNote.trim()) void act(async () => { await api(`/api/tasks/${taskId}/notes`, { body: { body: newNote.trim(), audience } }); setNewNote(""); }); }}>
+          <ul className="mb-3 space-y-2.5">{t.notes.map((n) => <li key={n.id} className="glass-flat p-3 text-sm leading-relaxed" style={n.audience === "client" ? { borderLeft: "3px solid var(--brand-2)" } : undefined}><div className="mb-0.5 flex items-center gap-2 text-xs text-muted">{n.userName} · {fmtDate(n.createdAt, loc)}<Chip tone={n.audience === "client" ? "warn" : "off"}>{n.audience === "client" ? l("Visible par le client", "Visible to client") : l("Interne", "Internal")}</Chip></div><div className="whitespace-pre-wrap">{n.audience === "internal" ? <NoteBody body={n.body} mentions={n.mentions ?? []} /> : n.body}</div></li>)}</ul>
+          <form className="mb-4 flex flex-wrap gap-2" onSubmit={(e) => { e.preventDefault(); if (newNote.trim()) void act(async () => { await api(`/api/tasks/${taskId}/notes`, { body: { body: newNote.trim(), audience, mentions: audience === "internal" ? noteMentions.filter((m) => newNote.includes(`@${m.name}`)).map((m) => m.id) : [] } }); setNewNote(""); setNoteMentions([]); }); }}>
             <select className="input !w-auto" value={audience} onChange={(e) => setAudience(e.target.value as "internal" | "client")} aria-label={l("Destinataire du commentaire", "Comment audience")}><option value="internal">{l("Commentaire interne", "Internal comment")}</option><option value="client">{l("Commentaire au client", "Comment to the client")}</option></select>
-            <input className="input min-w-[200px] flex-1" placeholder={audience === "client" ? l("Écrire au client…", "Write to the client…") : l("Ajouter une note interne…", "Add an internal note…")} value={newNote} onChange={(e) => setNewNote(e.target.value)} /><button className="btn"><Plus size={15} /></button></form>
+            <MentionInput taskId={taskId!} enabled={audience === "internal"} value={newNote} onChange={setNewNote} mentions={noteMentions} onMentions={setNoteMentions} placeholder={audience === "client" ? l("Écrire au client…", "Write to the client…") : l("Note interne… (@ pour mentionner un collègue)", "Internal note… (@ to mention a colleague)")} /><button className="btn"><Plus size={15} /></button></form>
 
           {t.kind === "continuous" && (
             <div className="glass-flat mb-4 flex flex-wrap items-center justify-between gap-2 p-3 text-sm">
@@ -323,6 +340,7 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
       {changeClient && taskId && t && <ChangeClientDialog taskId={taskId} fromId={t.clientId} fromName={t.clientName} onClose={() => setChangeClient(false)} onDone={async () => { setChangeClient(false); await refresh(); }} />}
       {pickEntry && <AdminEntryDialog entry={pickEntry} onClose={() => setPickEntry(null)} onEdit={() => { setEditEntry(pickEntry); setPickEntry(null); }} onDeleted={async () => { setPickEntry(null); await refresh(); }} />}
       {editEntry && <EditTimeDialog entry={editEntry} onClose={() => { setEditEntry(null); void detail.refetch(); }} />}
+      {closeDialog}
       {closing && (
         <Modal title={l("Du temps n'est pas saisi", "Some time is not logged")} onClose={() => setClosing(false)}>
           <p className="mb-4 text-sm text-muted">{runHere ? l("Le chrono tourne encore sur cette tâche. ", "The timer is still running on this task. ") : ""}{pendingHere.length > 0 ? l(`Il reste ${minLabel(pendingHere.reduce((a, x) => a + x.minutes, 0))} à saisir.`, `${minLabel(pendingHere.reduce((a, x) => a + x.minutes, 0))} left to log.`) : ""}</p>

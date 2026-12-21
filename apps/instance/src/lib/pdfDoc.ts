@@ -222,27 +222,6 @@ function draw(doc: PDFKit.PDFDocument, d: PdfDoc) {
   }
   y = Math.max(lyy, ty) + 22;
 
-  // ---- Sales tax summary
-  if (d.gst !== 0 || d.qst !== 0) {
-    const sumH = 22 + 2 * 22 + 30;
-    if (y + sumH > BOTTOM) { doc.addPage(); y = TOP; }
-    f(true, 8, INK).text(t.taxSummary, L, y, { characterSpacing: 0.7, lineBreak: false });
-    y += 16;
-    doc.save().rect(L, y, W, 22).fill(band).restore();
-    f(true, 7, color).text(t.taxRate, L + 12, y + 7.5, { characterSpacing: 0.7, lineBreak: false });
-    f(true, 7, color).text(t.taxTax, 330, y + 7.5, { width: 100, align: "right", characterSpacing: 0.7, lineBreak: false });
-    f(true, 7, color).text(t.taxNet, 440, y + 7.5, { width: R - 440 - 12, align: "right", characterSpacing: 0.7, lineBreak: false });
-    y += 22;
-    const net = (tax: number, rt: number) => (rt > 0 && Math.abs(tax - d.subtotal * rt / 100) > 0.02 ? Math.round((tax / (rt / 100)) * 100) / 100 : d.subtotal);
-    for (const [k, tax, rt] of [[t.gst, d.gst, d.rates.gst], [t.qst, d.qst, d.rates.qst]] as [string, number, number][]) {
-      f(false, 9, INK).text(`${k} @ ${rateL(rt, lang)} %`, L + 12, y + 7, { lineBreak: false });
-      f(false, 9, INK).text(fmt(tax), 330, y + 7, { width: 100, align: "right", lineBreak: false });
-      f(false, 9, INK).text(fmt(net(tax, rt)), 440, y + 7, { width: R - 440 - 12, align: "right", lineBreak: false });
-      y += 22; hline(y);
-    }
-    y += 16;
-  }
-
   // ---- The firm's own conditions
   const foot = clean(d.firm.footer, 600).trim();
   if (foot) {

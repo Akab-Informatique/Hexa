@@ -26,8 +26,10 @@ if (login.body?.stage === "password") {
 ok("login", login.status === 200 && login.body.stage === "ready", JSON.stringify(login.body));
 
 // Lot B: the administration fee (on by default for new invoices) is switched off for the older sections, whose totals assume no fee; the "Lot B facturation" section turns it on.
-const setAdminFee = async (enabled) => { const s0 = (await call("GET", "/api/accounting/settings")).body; return call("PUT", "/api/accounting/settings", { gst: s0.gst, qst: s0.qst, paymentTermsDays: s0.paymentTermsDays, invoicePrefix: s0.invoicePrefix, adminFee: { enabled, percent: 5 } }); };
+const setAdminFee = async (enabled, mode = "line") => { const s0 = (await call("GET", "/api/accounting/settings")).body; return call("PUT", "/api/accounting/settings", { gst: s0.gst, qst: s0.qst, paymentTermsDays: s0.paymentTermsDays, invoicePrefix: s0.invoicePrefix, adminFee: { enabled, percent: 5, mode } }); };
 await setAdminFee(false);
+const setTimeLines = async (timeLines) => { const s0 = (await call("GET", "/api/accounting/settings")).body; return call("PUT", "/api/accounting/settings", { gst: s0.gst, qst: s0.qst, paymentTermsDays: s0.paymentTermsDays, invoicePrefix: s0.invoicePrefix, timeLines }); };
+await setTimeLines("detailed"); // the cases below assume one line per task; the grouped default has its own case (« lignes de temps regroupées »)
 
 // ---- Clients ----
 const client = await call("POST", "/api/clients", { name: "SMOKE Client Inc." });
@@ -96,6 +98,18 @@ ok("delete a manual unbilled line", (await call("DELETE", "/api/accounting/billi
 ok("deleted line is no longer listed", !(await call("GET", "/api/accounting/billing-items?status=all")).body.some((x) => x.id === delItem.body.id) && !(await call("GET", "/api/accounting/billing-items?status=pending")).body.some((x) => x.id === delItem.body.id));
 ok("deleted line cannot be approved back", (await call("POST", "/api/accounting/billing-items/decision", { ids: [delItem.body.id], decision: "approve" })).body.updated === 0);
 ok("deleting an unknown line is 404", (await call("DELETE", "/api/accounting/billing-items", { ids: [delItem.body.id] })).status === 404);
+// ---- Multiple delete: 1 invoiced + 2 free lines = 2 deleted, 1 refused ----
+const mkMulti = async (d) => (await call("POST", "/api/accounting/billing-items", { clientId: cid, description: d, quantity: 1, unitPrice: 5 })).body.id;
+const [mBilled, mFree1, mFree2] = [await mkMulti("SMOKE multi facturée"), await mkMulti("SMOKE multi libre 1"), await mkMulti("SMOKE multi libre 2")];
+await call("POST", "/api/accounting/billing-items/decision", { ids: [mBilled], decision: "approve" });
+const mInv = await call("POST", "/api/accounting/invoices/from-items", { clientId: cid, itemIds: [mBilled] });
+const mDel = await call("DELETE", "/api/accounting/billing-items", { ids: [mBilled, mFree1, mFree2], partial: true });
+ok("multiple delete: 2 deleted, 1 refused (invoiced)", mInv.status === 200 && mDel.status === 200 && mDel.body.deleted === 2 && mDel.body.refused.length === 1 && mDel.body.refused[0].id === mBilled && mDel.body.refused[0].reason === "billing_item_invoiced", JSON.stringify(mDel.body));
+ok("multiple delete: the free lines are gone, the invoiced one stays", !(await call("GET", "/api/accounting/billing-items?status=all")).body.some((x) => x.id === mFree1 || x.id === mFree2) && (await call("GET", "/api/accounting/billing-items?status=invoiced")).body.some((x) => x.id === mBilled));
+// ---- Invoice list summary (cards over the whole filter) ----
+const sumRes = await call("GET", `/api/accounting/invoices?page=1&size=10&status=&client=${cid}`);
+const smryL = sumRes.body.summary;
+ok("invoice list has a summary over the filter", sumRes.status === 200 && smryL && smryL.count === sumRes.body.total && typeof smryL.collected === "number" && typeof smryL.receivable === "number" && typeof smryL.overdueCount === "number" && smryL.amount >= 0, JSON.stringify(smryL));
 ok("client with history cannot be deleted", (await call("DELETE", `/api/clients/${cid}`)).status === 409);
 
 // ---- Vendors ----
@@ -805,6 +819,16 @@ const dupont = plan.find((r) => r.name.startsWith("Boulangerie Dupont"));
 ok("clients are matched to customers by name (ignoring inc/accents) and the rest would be created", dupont?.action === "link" && dupont.customer.DisplayName === "Boulangerie Dupont" && plan.find((r) => r.clientId === bid)?.action === "create");
 const sy = (await post("/api/accounting/quickbooks/customers/sync", { clientIds: [dupont.clientId, bid] })).body;
 ok("applying the review links one and creates one", sy.linked === 1 && sy.created === 1 && sy.errors.length === 0 && (await mockQb()).customers.some((c) => c.DisplayName.startsWith("SMOKE Billing")));
+// Billing emails come from QuickBooks: only the clients chosen are changed.
+const dupBefore = (await call("GET", `/api/clients/${dupont.clientId}`)).body;
+await mockPost("/_mock/qbo/seed-customer-email", { customerId: dupont.customer.Id, email: "facturation@dupont-smoke.test" });
+const bePlan = (await call("GET", "/api/accounting/quickbooks/billing-emails")).body.rows;
+const beRow = bePlan.find((r) => r.clientId === dupont.clientId);
+ok("billing emails: QuickBooks' address for a linked client shows as new (or different)", beRow?.qbEmail === "facturation@dupont-smoke.test" && ["new", "different"].includes(beRow.status));
+const beApply = (await post("/api/accounting/quickbooks/billing-emails/apply", { clientIds: [dupont.clientId] })).body;
+const dupAfter = (await call("GET", `/api/clients/${dupont.clientId}`)).body;
+ok("billing emails: applying copies it to the chosen client only", beApply.applied === 1 && dupAfter.billingEmail === "facturation@dupont-smoke.test");
+void dupBefore;
 const qbInv = (await post("/api/accounting/invoices", { clientId: bid, lines: [{ description: "SMOKE QB service", quantity: 2, unitPrice: 100 }], poNumber: "PO-QB" })).body.id;
 ok("a draft invoice is not sent to QuickBooks", (await post(`/api/accounting/quickbooks/invoices/${qbInv}`, {})).body?.error === "invoice_not_sent");
 await post(`/api/accounting/invoices/${qbInv}/action`, { action: "send" });
@@ -828,6 +852,21 @@ await mockPost("/_mock/revoke");
 ok("a refused QuickBooks token asks to connect again", (await post(`/api/accounting/quickbooks/invoices/${qbInv}`, {})).body?.error === "qb_reauth" && (await call("GET", "/api/accounting/quickbooks/status")).body.needsReauth === true);
 await dance("/api/accounting/quickbooks/connect");
 ok("connecting again fixes it", (await call("GET", "/api/accounting/quickbooks/status")).body.needsReauth === false);
+// Sync button: QuickBooks is checked (read only) per invoice; a missing or failed one shows the error and "Retry" sends it again.
+const syncOk = (await post("/api/accounting/quickbooks/sync-invoices", { invoiceIds: [qbInv] })).body;
+ok("sync shows the invoice as received by QuickBooks, with its number", syncOk.results?.[0]?.status === "synced" && syncOk.results[0].quickbooksNumber === qbDetail.number && syncOk.results[0].quickbooksId === qbPush.quickbooksId && syncOk.summary.synced === 1);
+await mockPost("/_mock/qbo/tamper", { type: "Invoice", id: qbPush.quickbooksId, remove: true });
+const syncMissing = (await post("/api/accounting/quickbooks/sync-invoices", { invoiceIds: [qbInv] })).body;
+ok("sync shows an invoice that QuickBooks lost as an error", syncMissing.results?.[0]?.status === "error" && syncMissing.results[0].code === "qb_missing" && Boolean(syncMissing.results[0].message?.fr));
+const syncRetry = (await post("/api/accounting/quickbooks/sync-invoices", { invoiceIds: [qbInv], resend: true })).body;
+ok("Retry sends it again and it is received", syncRetry.results?.[0]?.status === "synced" && (await mockQb()).invoices.filter((i) => i.DocNumber === qbDetail.number).length === 1);
+
+// A number already taken in QuickBooks (here as a SalesReceipt: the types share one numbering) is skipped when the invoice is created.
+const takenNo = (await call("GET", "/api/accounting/settings")).body.nextInvoiceNumber;
+await mockPost("/_mock/qbo/seed", { type: "SalesReceipt", docNumbers: [takenNo] });
+const skipInv = (await post("/api/accounting/invoices", { clientId: bid, lines: [{ description: "SMOKE QB number skip", quantity: 1, unitPrice: 10 }] })).body.id;
+const skipNo = (await call("GET", `/api/accounting/invoices/${skipInv}`)).body.number;
+ok("a number already taken in QuickBooks is skipped at creation", skipNo !== takenNo && /\d+$/.test(skipNo) && /\d+$/.test(takenNo) && Number(skipNo.match(/\d+$/)[0]) > Number(takenNo.match(/\d+$/)[0]));
 const roundTo = (n) => Math.round(n * 100) / 100;
 
 // ---- Credit notes (notes de crédit), mirrored to QuickBooks (connected here) ----
@@ -1156,7 +1195,23 @@ ok("PATCH /time/entries with 0 minutes deletes a draft entry", (await call("PATC
 // Completing a task ends its timer and keeps the time
 await post("/api/tasks/timer/start", { taskId: tmB });
 await backdate(tmB, 10);
-ok("completing a task ends its running timer and keeps the time as an entry", (await call("PATCH", `/api/tasks/${tmB}`, { status: "done" })).status === 200 && (await call("GET", "/api/tasks/timer")).body.running === null && (await weekOf()).some((e) => e.taskId === tmB));
+const tmBAsk = await call("PATCH", `/api/tasks/${tmB}`, { status: "done" });
+ok("closing a task while my timer runs asks first (409 timer_running_confirm), nothing changes", tmBAsk.status === 409 && tmBAsk.body.error === "timer_running_confirm" && tmBAsk.body.minutes >= 10 && (await call("GET", `/api/tasks/${tmB}`)).body.status !== "done" && (await call("GET", "/api/tasks/timer")).body.running?.taskId === tmB, JSON.stringify(tmBAsk.body));
+ok("completing a task with timerAction save ends its running timer and keeps the time as an entry", (await call("PATCH", `/api/tasks/${tmB}`, { status: "done", timerAction: "save" })).status === 200 && (await call("GET", "/api/tasks/timer")).body.running === null && (await weekOf()).some((e) => e.taskId === tmB));
+
+// Closing ends a PAUSED timer too, and a closed task refuses a new timer
+const tmPC = (await post("/api/tasks", { clientId: tmClient, title: "SMOKE timer paused close" })).body.id;
+await post("/api/tasks/timer/start", { taskId: tmPC });
+await backdate(tmPC, 12);
+await post("/api/tasks/timer/pause", {});
+ok("closing a task with a paused timer (save) removes the timer and keeps the time", (await call("PATCH", `/api/tasks/${tmPC}`, { status: "done", timerAction: "save" })).status === 200 && (await call("GET", "/api/tasks/timer")).body.running === null && (await weekOf()).some((e) => e.taskId === tmPC));
+// "Close without saving": timer removed, no entry.
+const tmDX = (await post("/api/tasks", { clientId: tmClient, title: "SMOKE timer discard close" })).body.id;
+await post("/api/tasks/timer/start", { taskId: tmDX });
+await backdate(tmDX, 15);
+ok("closing with timerAction discard removes the timer and records no time", (await call("PATCH", `/api/tasks/${tmDX}`, { status: "done", timerAction: "discard" })).status === 200 && (await call("GET", "/api/tasks/timer")).body.running === null && !(await weekOf()).some((e) => e.taskId === tmDX) && (await call("GET", `/api/tasks/${tmDX}`)).body.status === "done");
+const tmClosedStart = await post("/api/tasks/timer/start", { taskId: tmPC });
+ok("a timer cannot be started on a closed task", tmClosedStart.status === 409 && tmClosedStart.body.error === "task_closed_no_timer" && (await call("GET", "/api/tasks/timer")).body.running === null, JSON.stringify(tmClosedStart.body));
 
 // A timer started by mistake leaves nothing.
 const tmD = (await post("/api/tasks", { clientId: cid, title: "SMOKE timer mistake D" })).body.id;
@@ -1570,6 +1625,34 @@ ok("assignee filter accepts several people", (await call("GET", `/api/tasks?assi
   ok("lot D: an admin still gets the team dashboard", adDash.some((d) => d.builtin));
 }
 
+// ---- Lignes de temps regroupées (défaut) : une ligne, total des heures, titres des tâches ----
+{
+  ok("grouped: setting saved", (await setTimeLines("grouped")).status === 200 && (await call("GET", "/api/accounting/settings")).body.timeLines === "grouped");
+  const gc = (await post("/api/clients", { name: "SMOKE Grouped Client" })).body.id;
+  const gTitles = ["SMOKE grp Tenue de livres", "SMOKE grp TPS/TVQ", "SMOKE grp Paie"];
+  const gIds = [];
+  for (const [i, m] of [90, 165, 120].entries()) {
+    const gt = (await post("/api/tasks", { title: gTitles[i], clientId: gc })).body.id;
+    await post("/api/time/entries", { workDate: `2026-09-0${i + 1}`, typeKey: "work", minutes: m, clientId: gc, taskId: gt, description: "SMOKE grp détail", billable: true });
+    await call("PATCH", `/api/tasks/${gt}`, { status: "done" });
+  }
+  const gItems = (await call("GET", `/api/accounting/billing-items?status=pending&client=${gc}`)).body;
+  gIds.push(...gItems.map((x) => x.id));
+  await post("/api/accounting/billing-items/decision", { ids: gIds, decision: "approve" });
+  const gpv = (await post("/api/accounting/invoices/from-items", { clientId: gc, preview: true })).body.clients[0];
+  ok("grouped: 3 tasks of one rate preview as one line", gIds.length === 3 && gpv.lines === 1, JSON.stringify(gpv));
+  const gMade = (await post("/api/accounting/invoices/from-items", { clientId: gc, mode: "draft" })).body.created[0];
+  const gDet = (await call("GET", `/api/accounting/invoices/${gMade}`)).body;
+  const gl = gDet.lines.find((x) => x.kind !== "admin_fee");
+  ok("grouped: one line, total hours 6.25, the 3 task titles, no entry detail", gDet.lines.filter((x) => x.kind !== "admin_fee").length === 1 && Number(gl.quantity) === 6.25 && gTitles.every((t) => gl.description.includes(t)) && !gl.description.includes("détail"), JSON.stringify(gDet.lines));
+  ok("grouped: the line covers all 3 billing items (all invoiced to this draft)", (await call("GET", `/api/accounting/billing-items?status=invoiced&client=${gc}`)).body.filter((x) => gIds.includes(x.id) && x.invoiceId === gMade).length === 3);
+  ok("grouped: deleting the draft releases all 3 items", (await call("DELETE", `/api/accounting/invoices/${gMade}`)).status === 200 && (await call("GET", `/api/accounting/billing-items?status=approved&client=${gc}`)).body.filter((x) => gIds.includes(x.id) && !x.invoiceId).length === 3);
+  await setTimeLines("detailed");
+  const dMade = (await post("/api/accounting/invoices/from-items", { clientId: gc, mode: "draft" })).body.created[0];
+  ok("grouped: detailed mode gives one line per task", (await call("GET", `/api/accounting/invoices/${dMade}`)).body.lines.filter((x) => x.kind !== "admin_fee").length === 3);
+  await call("DELETE", `/api/accounting/invoices/${dMade}`);
+}
+
 // ---- Lot B facturation: admin fee, one line per task, edit/delete drafts, worked hours, task type filter ----
 {
   const r2 = (n) => Math.round(n * 100 + 1e-9) / 100;
@@ -1621,6 +1704,18 @@ ok("assignee filter accepts several people", (await call("GET", `/api/tasks?assi
   ok("lot B: client flag adminFeeEnabled", (await call("PATCH", `/api/clients/${noFee}`, { adminFeeEnabled: false })).status === 200);
   const nf = (await post("/api/accounting/invoices", { clientId: noFee, lines: [{ description: "SMOKE lotb sans frais", quantity: 1, unitPrice: 100, taxable: true }] })).body.id;
   ok("lot B: no fee line for a client that opted out", !(await call("GET", `/api/accounting/invoices/${nf}`)).body.lines.some((x) => x.kind === "admin_fee"));
+  // Fee included in the rates (the default mode): unit price x 1.05, no fee line, taxes on the raised prices, an edit never marks up twice.
+  ok("frais inclus: mode saved", (await setAdminFee(true, "included")).status === 200 && (await call("GET", "/api/accounting/settings")).body.adminFee?.mode === "included");
+  const inc = (await post("/api/accounting/invoices", { clientId: bc, lines: [{ description: "SMOKE inclus", quantity: 2, unitPrice: 100, taxable: true }] })).body.id;
+  const di = (await call("GET", `/api/accounting/invoices/${inc}`)).body;
+  ok("frais inclus: prix majoré (100 -> 105), aucune ligne de frais, taxes sur 105", di.adminFeeMode === "included" && di.lines.length === 1 && Number(di.lines[0].unitPrice) === 105 && Number(di.lines[0].amount) === 210 && Number(di.subtotal) === 210 && Number(di.gst) === 10.5 && !di.lines.some((x) => x.kind === "admin_fee"), JSON.stringify([di.lines, di.subtotal, di.gst]));
+  await call("PUT", `/api/accounting/invoices/${inc}`, { lines: di.lines.map((x) => ({ id: x.id, description: x.description, quantity: Number(x.quantity), unitPrice: Number(x.unitPrice), taxable: x.taxable })) });
+  const di2 = (await call("GET", `/api/accounting/invoices/${inc}`)).body;
+  ok("frais inclus: modifier un brouillon ne majore pas deux fois", Number(di2.lines[0].unitPrice) === 105 && Number(di2.subtotal) === 210 && di2.lines.length === 1, JSON.stringify(di2.lines));
+  const incPdf = await fetch(BASE + "/api/accounting/invoices/preview-pdf", { method: "POST", headers: { "content-type": "application/json", cookie }, body: JSON.stringify({ clientId: bc, invoiceId: inc, lines: di2.lines.map((x) => ({ description: x.description, quantity: Number(x.quantity), unitPrice: Number(x.unitPrice), taxable: x.taxable })) }) });
+  ok("frais inclus: aperçu PDF d'un brouillon", incPdf.status === 200);
+  const nfi = (await post("/api/accounting/invoices", { clientId: noFee, lines: [{ description: "SMOKE inclus exempté", quantity: 1, unitPrice: 100, taxable: true }] })).body.id;
+  ok("frais inclus: client exempté garde son prix", Number((await call("GET", `/api/accounting/invoices/${nfi}`)).body.lines[0].unitPrice) === 100);
   await setAdminFee(false);
 }
 
