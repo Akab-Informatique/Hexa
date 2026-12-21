@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Clock, Pause, Play, Square } from "lucide-react";
@@ -115,13 +115,75 @@ export const clock = (sec: number) => {
   const s = Math.max(0, Math.floor(sec));
   return `${String(Math.floor(s / 3600)).padStart(2, "0")}:${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 };
+/** Message when closing a task stopped a timer whose time could not be saved (the task closes anyway). */
+export const timerLostMsg = (minutes: number, l: (fr: string, en: string) => string) =>
+  l(`Le chrono a été arrêté ; ${minutes} min n'ont pas pu être enregistrées (semaine envoyée).`, `The timer was stopped; ${minutes} min could not be saved (week already sent).`);
+/** After a task PATCH: the bottom bar must drop a stopped timer at once, and a lost-time warning is shown. */
+export async function afterTaskPatch(qc: { invalidateQueries: (o: { queryKey: unknown[] }) => Promise<unknown> }, res: { warning?: { code: string; minutes?: number } } | null | undefined, l: (fr: string, en: string) => string) {
+  await qc.invalidateQueries({ queryKey: ["task-timer"] });
+  if (res?.warning?.code === "timer_stopped_not_saved") window.alert(timerLostMsg(res.warning.minutes ?? 0, l));
+}
+export type TimerAction = "save" | "discard";
+
+/**
+ * PATCH a task; when it closes a task on which MY timer runs, first ask whether to save that time ("Enregistrer et fermer" /
+ * "Fermer sans enregistrer" / "Annuler"). Asked before the request when the timer query already shows my timer here, and again on the
+ * server's 409 timer_running_confirm (safety net). Resolves to the answer, or null when the person cancelled (nothing was changed).
+ * Render `dialog` once in the screen. Refreshes the bottom bar and shows the lost-time warning like afterTaskPatch.
+ */
+export function useTaskPatch() {
+  const l = useL();
+  const qc = useQueryClient();
+  const [ask, setAsk] = useState<{ minutes: number } | null>(null);
+  const resolver = useRef<((a: TimerAction | null) => void) | null>(null);
+  const confirmClose = useCallback((minutes: number) => new Promise<TimerAction | null>((resolve) => { resolver.current?.(null); resolver.current = resolve; setAsk({ minutes }); }), []);
+  const answer = (a: TimerAction | null) => { const r = resolver.current; resolver.current = null; setAsk(null); r?.(a); };
+  const patchTask = useCallback(async <R extends { warning?: { code: string; count?: number; minutes?: number } }>(taskId: string, body: Record<string, unknown>): Promise<R | null> => {
+    let action: TimerAction | undefined;
+    if (body.status === "done") {
+      const st = qc.getQueryData<TimerState>(["task-timer"]);
+      const run = st?.running;
+      if (run && run.taskId === taskId) {
+        const end = run.pausedAt ? Date.parse(run.pausedAt) : Date.now() + (Date.parse(st.now) - Date.now());
+        const sec = (end - Date.parse(run.startedAt)) / 1000;
+        if (sec >= MIN_TIMER_SECONDS) { const a = await confirmClose(Math.max(1, Math.ceil(sec / 60))); if (!a) return null; action = a; }
+      }
+    }
+    for (;;) {
+      try {
+        const res = await api<R>(`/api/tasks/${taskId}`, { method: "PATCH", body: action ? { ...body, timerAction: action } : body });
+        await afterTaskPatch(qc, res, l);
+        return res;
+      } catch (e) {
+        if (e instanceof ApiError && e.code === "timer_running_confirm" && !action) {
+          const m = (e.body as { minutes?: number } | null)?.minutes ?? 0;
+          const a = await confirmClose(m);
+          if (!a) { await qc.invalidateQueries({ queryKey: ["task-timer"] }); return null; }
+          action = a; continue;
+        }
+        throw e;
+      }
+    }
+  }, [qc, l, confirmClose]);
+  const dialog: ReactNode = ask && (
+    <Modal title={l("Un chrono est en cours", "A timer is running")} onClose={() => answer(null)}>
+      <p className="mb-4 text-sm text-muted">{l(`${ask.minutes} min sont en cours sur cette tâche. Voulez-vous enregistrer ce temps avant de fermer ?`, `${ask.minutes} min are running on this task. Do you want to save this time before closing?`)}</p>
+      <div className="flex flex-col gap-2">
+        <button className="btn btn-primary justify-center" onClick={() => answer("save")}>{l("Enregistrer et fermer", "Save and close")}</button>
+        <button className="btn btn-danger justify-center" onClick={() => answer("discard")}>{l("Fermer sans enregistrer", "Close without saving")}</button>
+        <button className="btn justify-center" onClick={() => answer(null)}>{l("Annuler", "Cancel")}</button>
+      </div>
+    </Modal>
+  );
+  return { patchTask, dialog };
+}
 export const minLabel = (m: number) => (m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")}` : `${m} min`);
 
 /** The server owns the timer (it survives closing a task or leaving the page); this reads it and keeps a ticking clock. */
 export function useTimerState() {
   const { can } = useAuth();
   const enabled = can("mytools.timesheet.use", "mytools.timesheet.manage") && can("tasks.view", "command.pipeline.view");
-  const q = useQuery({ queryKey: ["task-timer"], queryFn: () => api<TimerState>("/api/tasks/timer"), enabled, refetchInterval: 60_000, staleTime: 15_000 });
+  const q = useQuery({ queryKey: ["task-timer"], queryFn: () => api<TimerState>("/api/tasks/timer"), enabled, refetchInterval: 30_000, refetchOnWindowFocus: "always", staleTime: 5_000 }); // catches a task closed by someone else / in another tab
   const skew = useMemo(() => (q.data ? Date.parse(q.data.now) - Date.now() : 0), [q.data, q.dataUpdatedAt]); // eslint-disable-line react-hooks/exhaustive-deps
   return { enabled, state: q.data, loaded: q.isSuccess, skew };
 }

@@ -4,7 +4,7 @@ import { addRecurrence, todayISO, addDays, fridayOf, mondayOf } from "@hexa/shar
 import { pool } from "../db.ts";
 import { requirePermission, type Env } from "../auth/session.ts";
 import { autoApproveClients, billTimeEntries, unbillTaskTime } from "../lib/timeBilling.ts";
-import { stopTimer } from "./taskTimer.ts";
+import { myTimerMinutesOn, stopTimersForTask, type TimerStopWarning } from "./taskTimer.ts";
 import { audit } from "../auth/access.ts";
 import { ASSIGNEES_JSON, MAX_ASSIGNEES, invalidAssignees, isAssigneeSql, normalizeAssignees, parseAssigneeFilter, setAssignees, taskVisibleSql } from "../lib/taskAssignees.ts";
 import { attachMail, copyAttachments, mailForTask, MAIL_ID } from "../lib/mailTask.ts";
@@ -157,7 +157,7 @@ async function clientExists(id: string | null | undefined): Promise<boolean> {
   return !!id && (await pool.query("select 1 from clients where id = $1", [id])).rowCount! > 0;
 }
 /** PATCH fields that stay allowed on a legacy task with no client (completing, reopening). Everything else needs a client. */
-const NO_CLIENT_EXEMPT = new Set(["status"]);
+const NO_CLIENT_EXEMPT = new Set(["status", "timerAction"]);
 
 taskRoutes.post("/", requirePermission(...EDIT), async (c) => {
   const d = await body(c, TaskInput);
@@ -235,7 +235,7 @@ taskRoutes.patch("/:id", requirePermission(...EDIT), async (c) => {
   if (!t) return c.json({ error: "not_found" }, 404);
   if (t === "forbidden") return c.json({ error: "forbidden" }, 403);
   if (t.merged_into_id) return fail(c, 409, "task_merged");
-  const d = await body(c, TaskInput.partial());
+  const d = await body(c, TaskInput.partial().extend({ timerAction: z.enum(["save", "discard"]).optional() }));
   // Mandatory client: it cannot be removed; a task without one (legacy) only accepts the exempt fields until one is chosen.
   if (d.clientId !== undefined && !(await clientExists(d.clientId))) return c.json({ error: "client_required" }, 400);
   if (d.clientId === undefined && !t.client_id && Object.entries(d).some(([k, v]) => v !== undefined && !NO_CLIENT_EXEMPT.has(k))) return c.json({ error: "client_required" }, 400);
@@ -263,12 +263,14 @@ taskRoutes.patch("/:id", requirePermission(...EDIT), async (c) => {
     if (wait) return c.json({ error: "task_waiting" }, 409);
     const open = (await pool.query("select 1 from task_checklist where task_id = $1 and not done limit 1", [id])).rowCount;
     if (open) return c.json({ error: "checklist_incomplete" }, 409);
+    // My own timer on this task: ask whether to save its time before closing (nothing is closed or stopped until answered).
+    const mine = await myTimerMinutesOn(auth(c).user.id, id);
+    if (mine != null && !d.timerAction) return fail(c, 409, "timer_running_confirm", { minutes: mine });
   }
 
   // Completing a task ends any timer still running on it, like Stop: the time becomes a draft timesheet entry (nothing is lost) and is billed below.
-  if (closing) {
-    for (const r of (await pool.query("select user_id from task_timers where task_id = $1", [id])).rows) await stopTimer(r.user_id as string);
-  }
+  let timerWarning: TimerStopWarning | null = null;
+  if (closing) timerWarning = await stopTimersForTask(id, d.timerAction === "discard" ? { discardFor: auth(c).user.id } : {});
 
   const { sets, values } = buildUpdate({ ...d, assigneeId: undefined }, COLS, 2);
   if (d.recurrence !== undefined) { values.push(d.recurrence ? JSON.stringify(d.recurrence) : null); sets.push(`recurrence = $${values.length + 1}::jsonb`); }
@@ -336,7 +338,7 @@ taskRoutes.patch("/:id", requirePermission(...EDIT), async (c) => {
       await pool.query("insert into task_checklist (task_id, text, position) select $2, text, position from task_checklist where task_id = $1", [id, next]);
     }
   }
-  return c.json({ ok: true, nextId: next, ...(moved && moved.notMoved ? { warning: { code: "billed_time_not_moved", count: moved.notMoved } } : {}) });
+  return c.json({ ok: true, nextId: next, ...(moved && moved.notMoved ? { warning: { code: "billed_time_not_moved", count: moved.notMoved } } : timerWarning ? { warning: timerWarning } : {}) });
 });
 
 /** Merge tasks of the same client into this one (the target). Needs the right to edit every task involved (own tasks, or tasks.manage for anyone's). */

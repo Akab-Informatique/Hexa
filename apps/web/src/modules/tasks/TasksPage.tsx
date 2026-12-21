@@ -11,7 +11,7 @@ import { Modal, PageHeader } from "../../components/ui";
 import TaskDialog from "./TaskDialog";
 import AutoTaskRules from "./AutoTaskRules";
 import MergeTasksDialog from "./MergeTasksDialog";
-import { minLabel } from "./timer";
+import { minLabel, useTaskPatch } from "./timer";
 
 export interface TaskRow {
   id: string; title: string; status: "todo" | "taken" | "doing" | "blocked" | "done"; priority: "low" | "normal" | "high" | "urgent"; assigneeId: string | null; assigneeName: string | null;
@@ -107,13 +107,15 @@ export default function TasksPage() {
   const list = useQuery({ queryKey: ["tasks", qs], queryFn: () => api<TaskRow[]>(`/api/tasks?${qs}`) });
   const counts = useQuery({ queryKey: ["tasks-counts"], queryFn: () => api<Record<"standard" | "impot", { open: number; overdue: number; dueWeek: number }>>("/api/tasks/counts") });
   const today = todayISO();
+  const { patchTask, dialog: closeDialog } = useTaskPatch();
   const toggle = async (t: TaskRow) => {
-    try { await api(`/api/tasks/${t.id}`, { method: "PATCH", body: { status: t.status === "done" ? "todo" : "done" } }); await qc.invalidateQueries({ queryKey: ["tasks"] }); await qc.invalidateQueries({ queryKey: ["tasks-counts"] }); }
+    try { await patchTask(t.id, { status: t.status === "done" ? "todo" : "done" }); await qc.invalidateQueries({ queryKey: ["tasks"] }); await qc.invalidateQueries({ queryKey: ["tasks-counts"] }); }
     catch (e) { alert(errMsg(e)); }
   };
 
   return (
     <>
+      {closeDialog}
       <PageHeader title={l("Tâches", "Tasks")} subtitle={l("Toutes les tâches de l'équipe", "All the team's tasks")}
         actions={<>{can("tasks.automation.manage") && <button className="btn" onClick={() => setRules(true)}><Zap size={16} />{l("Automatisation", "Automation")}</button>}{can("tasks.edit", "tasks.manage", "command.pipeline.edit") && <button className="btn btn-primary" onClick={() => setDialog({ id: null })}><Plus size={16} />{l("Nouvelle tâche", "New task")}</button>}</>} />
       <div className="mb-3 flex flex-wrap gap-2" role="tablist" aria-label={l("Type de tâches", "Task type")}>
