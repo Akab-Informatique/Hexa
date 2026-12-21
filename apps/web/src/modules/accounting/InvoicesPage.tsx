@@ -94,7 +94,7 @@ function InvoicesList() {
     setErr("");
     void api(`/api/accounting/invoices/${i.id}/action`, { body: { action: "void" } }).then(async () => { await refresh(); await qc.invalidateQueries({ queryKey: ["billing-items"] }); await qc.invalidateQueries({ queryKey: ["billing-summary"] }); }).catch((e) => setErr(errMsg(e)));
   };
-  const card = (label: string, value: string, tone?: Tone, sub?: string) => <div className="glass min-w-0 p-4"><div className="text-xs text-muted">{label}</div><div className="mt-1 truncate whitespace-nowrap text-xl font-semibold 2xl:text-2xl" style={{ ...mono, fontFamily: "ui-monospace, monospace", color: tone ? TONE[tone] : undefined }}>{value}</div>{sub && <div className="mt-0.5 text-xs text-muted">{sub}</div>}</div>;
+  const card = (label: string, value: string, tone?: Tone, sub?: string) => <div className="glass min-w-0 p-4"><div className="text-xs text-muted">{label}</div><div className="mt-1 truncate whitespace-nowrap text-base font-semibold sm:text-xl 2xl:text-2xl" style={{ ...mono, fontFamily: "ui-monospace, monospace", color: tone ? TONE[tone] : undefined }}>{value}</div>{sub && <div className="mt-0.5 text-xs text-muted">{sub}</div>}</div>;
 
   return (
     <>
