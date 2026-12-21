@@ -11,6 +11,7 @@ import { allCustomers, authorizeUrl, completeConnect, createCustomer, createItem
 import { loadIntegration, patchIntegration, redirectUri, ServiceError } from "../lib/services.ts";
 import { applyBillingEmails, billingEmailPlan } from "../lib/qbBillingEmails.ts";
 import { pushPendingPayments, retryPendingSyncs, syncCreditNote, syncInvoice } from "../lib/qbSync.ts";
+import { SYNC_MAX, syncBatch } from "../lib/qbVerify.ts";
 import { auth, body, isUuid } from "./util.ts";
 
 // QuickBooks Online: connect with the firm's Intuit app, match clients with customers (reviewed first), send invoices
@@ -193,6 +194,25 @@ quickbooksRoutes.post("/invoices/:id", BILL, async (c) => {
   if (sending.has(id)) throw new ServiceError(409, "already_sending"); // a double click never races itself
   sending.add(id);
   try { return c.json(await syncInvoice(id, auth(c).user.id)); } finally { sending.delete(id); }
+});
+
+/**
+ * The "Sync" button: per invoice (or credit note) shows whether QuickBooks has it (read-only check of id, number, total) and sends
+ * again what is missing or in error. Statuses: synced | error | pending | off. At most 200 documents per call.
+ */
+const SyncBody = z.object({ kind: z.enum(["invoice", "credit_note"]).default("invoice"), invoiceIds: z.array(z.string().uuid()).max(SYNC_MAX).optional(), resend: z.boolean().optional() });
+let syncing = false;
+quickbooksRoutes.post("/sync-invoices", BILL, async (c) => {
+  const b = await body(c, SyncBody);
+  if (syncing) throw new ServiceError(409, "already_sending");
+  syncing = true;
+  try {
+    const r = await syncBatch(b.kind, b.invoiceIds, auth(c).user.id, b.resend === true);
+    const count = (s: string) => r.results.filter((x) => x.status === s).length;
+    const summary = { synced: count("synced"), error: count("error"), pending: count("pending"), off: count("off") };
+    await audit("quickbooks.sync_batch", { userId: auth(c).user.id, detail: { kind: b.kind, ...summary } });
+    return c.json({ ...r, summary });
+  } finally { syncing = false; }
 });
 
 /** A payment entered in QuickBooks becomes a payment here (the difference between the two balances). */

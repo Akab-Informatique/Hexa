@@ -61,8 +61,10 @@ invoicingRoutes.get("/billing-items", requirePermission("accounting.approvals.vi
   const status = c.req.query("status") ?? "pending";
   const client = c.req.query("client");
   const r = await pool.query(
-    `select b.*, cl.name as client_name, u.name as created_by_name, k.name as contract_name, t.id as task_id, t.title as task_title, tt.task_type
-       from billing_items b join clients cl on cl.id = b.client_id left join users u on u.id = b.created_by left join client_contracts k on k.id = b.contract_id
+    `select b.*, cl.name as client_name, u.name as created_by_name, k.name as contract_name, t.id as task_id, t.title as task_title, tt.task_type,
+            inv.id as invoice_id, inv.number as invoice_number, inv.status as invoice_status, inv.quickbooks_id as invoice_qb_id, inv.quickbooks_error as invoice_qb_error
+       from billing_items b left join lateral (select i.id, i.number, i.status, i.quickbooks_id, i.quickbooks_error from invoice_line_items li join invoice_lines l on l.id = li.line_id join invoices i on i.id = l.invoice_id
+                                                where li.billing_item_id = b.id and b.status = 'invoiced' and i.status <> 'void' order by i.created_at desc limit 1) inv on true join clients cl on cl.id = b.client_id left join users u on u.id = b.created_by left join client_contracts k on k.id = b.contract_id
        ${TASK_JOIN("$5")}
        left join tasks tt on tt.id = te.task_id
       where ($1 = 'all' and b.status <> 'deleted' or b.status = $1) and ($2::uuid is null or b.client_id = $2) and ${FRAME}

@@ -10,9 +10,10 @@ import { Chip, Empty, errMsg, FormDialog, Tabs, type FieldDef } from "../../comp
 import { Modal, PageHeader } from "../../components/ui";
 import { ToInvoice } from "./ToInvoice";
 import { DraftInvoices } from "./DraftInvoices";
+import { QbBadge, QbSyncButton, useQbSync } from "./QbSync";
 import TaskDialog from "../tasks/TaskDialog";
 
-interface Item { id: string; clientId: string; clientName: string; contractId: string | null; contractName: string | null; source: string; description: string; quantity: number; unitPrice: number; status: string; excludedReason: string; workDate: string | null; createdByName: string | null; taskId?: string | null; taskTitle?: string | null }
+interface Item { id: string; clientId: string; clientName: string; contractId: string | null; contractName: string | null; source: string; description: string; quantity: number; unitPrice: number; status: string; excludedReason: string; workDate: string | null; createdByName: string | null; taskId?: string | null; taskTitle?: string | null; invoiceId?: string | null; invoiceNumber?: string | null; invoiceQbId?: string | null; invoiceQbError?: string | null }
 type Summary = Record<"pending" | "approved" | "excluded" | "invoiced", { count: number; total: number }>;
 type Period = "day" | "week" | "month" | "custom";
 const OPEN_KEY = "hexa.approvals.opened";
@@ -52,6 +53,9 @@ export default function ApprovalsPage() {
   const q = useQuery({ queryKey: ["billing-items", f.tab, from, to, taskType], queryFn: () => api<Item[]>(`/api/accounting/billing-items?status=${f.tab}&from=${from}&to=${to}${taskType ? `&taskType=${taskType}` : ""}`) });
   const sum = useQuery({ queryKey: ["billing-summary", from, to, taskType], queryFn: () => api<Summary>(`/api/accounting/billing-items/summary?from=${from}&to=${to}${taskType ? `&taskType=${taskType}` : ""}`) });
   const manage = can("accounting.approvals.manage");
+  const qbSync = useQbSync();
+  /** The invoices behind the listed (invoiced) lines: one entry per invoice, never per line. */
+  const invoicesOf = (items: Item[]) => { const m = new Map<string, { id: string; number: string; quickbooksId: string | null; quickbooksError: string }>(); for (const i of items) if (i.invoiceId && !m.has(i.invoiceId)) m.set(i.invoiceId, { id: i.invoiceId, number: i.invoiceNumber ?? "", quickbooksId: i.invoiceQbId ?? null, quickbooksError: i.invoiceQbError ?? "" }); return [...m.values()]; };
   const rows = q.data ?? [];
   const refresh = async () => { await qc.invalidateQueries({ queryKey: ["billing-items"] }); await qc.invalidateQueries({ queryKey: ["billing-summary"] }); setSel([]); };
   const run = async (fn: () => Promise<unknown>) => { try { setError(""); await fn(); await refresh(); } catch (e) { setError(errMsg(e)); } };
@@ -105,6 +109,7 @@ export default function ApprovalsPage() {
       </>) : (<>
       <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
         <span className="text-muted">{l("Total de l'onglet", "Tab total")}: <b className="text-white">{money(sum.data?.[f.tab].total, loc)}</b></span><div className="flex-1" />
+        {f.tab === "invoiced" && <QbSyncButton sync={qbSync} ids={invoicesOf(rows).map((x) => x.id)} />}
         <button className="btn" onClick={() => save(opened.length ? [] : clients.flatMap((c) => [c.id, ...c.contracts.map((k) => `${c.id}:${k.id}`)]))}>{opened.length ? l("Tout réduire", "Collapse all") : l("Tout ouvrir", "Expand all")}</button>
         <button className="btn" onClick={() => pick(rows.map((r) => r.id), sel.length !== rows.length)}>{sel.length === rows.length && rows.length ? l("Tout désélectionner", "Select none") : l("Tout sélectionner", "Select all")}</button>
       </div>
@@ -125,6 +130,7 @@ export default function ApprovalsPage() {
               <div className="flex items-center gap-2 px-2 py-2">
                 {manage && f.tab !== "invoiced" && <input type="checkbox" className="h-4 w-4 accent-[var(--brand)]" checked={ids.every((i) => sel.includes(i))} onChange={(e) => pick(ids, e.target.checked)} aria-label="select client" />}
                 <button className="flex flex-1 items-center gap-2 text-left" onClick={() => toggle(c.id)} aria-expanded={open}>{open ? <ChevronDown size={16} /> : <ChevronRight size={16} />}<span className="font-medium">{c.name}</span></button>
+                {f.tab === "invoiced" && <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">{invoicesOf(c.items).map((v) => <span key={v.id} className="inline-flex flex-wrap items-center gap-1"><span className="text-muted">#{v.number}</span><QbBadge row={v} sync={qbSync} compact /></span>)}</span>}
                 <span className="text-xs text-muted">{c.items.length} {l("ligne(s)", "line(s)")}</span><span className="text-sm font-medium">{money(c.items.reduce((a, i) => a + tot(i), 0), loc)}</span>
               </div>
               {open && c.contracts.map((k) => {

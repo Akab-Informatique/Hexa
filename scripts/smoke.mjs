@@ -840,6 +840,15 @@ await mockPost("/_mock/revoke");
 ok("a refused QuickBooks token asks to connect again", (await post(`/api/accounting/quickbooks/invoices/${qbInv}`, {})).body?.error === "qb_reauth" && (await call("GET", "/api/accounting/quickbooks/status")).body.needsReauth === true);
 await dance("/api/accounting/quickbooks/connect");
 ok("connecting again fixes it", (await call("GET", "/api/accounting/quickbooks/status")).body.needsReauth === false);
+// Sync button: QuickBooks is checked (read only) per invoice; a missing or failed one shows the error and "Retry" sends it again.
+const syncOk = (await post("/api/accounting/quickbooks/sync-invoices", { invoiceIds: [qbInv] })).body;
+ok("sync shows the invoice as received by QuickBooks, with its number", syncOk.results?.[0]?.status === "synced" && syncOk.results[0].quickbooksNumber === qbDetail.number && syncOk.results[0].quickbooksId === qbPush.quickbooksId && syncOk.summary.synced === 1);
+await mockPost("/_mock/qbo/tamper", { type: "Invoice", id: qbPush.quickbooksId, remove: true });
+const syncMissing = (await post("/api/accounting/quickbooks/sync-invoices", { invoiceIds: [qbInv] })).body;
+ok("sync shows an invoice that QuickBooks lost as an error", syncMissing.results?.[0]?.status === "error" && syncMissing.results[0].code === "qb_missing" && Boolean(syncMissing.results[0].message?.fr));
+const syncRetry = (await post("/api/accounting/quickbooks/sync-invoices", { invoiceIds: [qbInv], resend: true })).body;
+ok("Retry sends it again and it is received", syncRetry.results?.[0]?.status === "synced" && (await mockQb()).invoices.filter((i) => i.DocNumber === qbDetail.number).length === 1);
+
 // A number already taken in QuickBooks (here as a SalesReceipt: the types share one numbering) is skipped when the invoice is created.
 const takenNo = (await call("GET", "/api/accounting/settings")).body.nextInvoiceNumber;
 await mockPost("/_mock/qbo/seed", { type: "SalesReceipt", docNumbers: [takenNo] });
