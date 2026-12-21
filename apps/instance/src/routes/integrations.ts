@@ -68,7 +68,7 @@ integrationRoutes.put("/:provider", requirePermission("admin.integrations.manage
   const config: Record<string, string> = { ...(existing?.config ?? {}) };
   const secrets = open(existing?.secret_enc);
   for (const f of def.fields) {
-    const v = d.values[f.key];
+    const raw = d.values[f.key]; const v = f.secret && typeof raw === "string" ? raw.trim() : raw;
     if (v === undefined) continue;
     // An empty secret field means "keep the stored one"; plain fields can be cleared.
     if (f.secret) { if (v !== "") secrets[f.key] = v; } else if (f.options && v && !f.options.includes(v)) return c.json({ error: "invalid_option", field: f.key }, 400); else config[f.key] = v;

@@ -303,13 +303,14 @@ export function buildLines(lines: DocLine[], t: DocTotals, o: { defaultItem: str
 }
 
 /** Item and tax settings turned into what the lines need (the default item is only made when a line needs it). */
-async function prepare(i: DocTotals & { lines: DocLine[] }) {
+async function prepare(i: DocTotals & { lines: DocLine[] }, forceCode = false) {
   const s = await qbSettings();
   let taxCode = s.taxCodeId, exemptCode = s.exemptTaxCodeId;
   const needExempt = i.lines.some((l) => l.taxable === false);
-  if ((!taxCode && s.taxAuto) || (taxCode && !exemptCode && needExempt)) {
+  const autoCode = !taxCode && (s.taxAuto || forceCode);
+  if (autoCode || (taxCode && !exemptCode && needExempt)) {
     const d = await detectedCodes();
-    if (!taxCode && s.taxAuto) taxCode = d.taxable ?? "";
+    if (autoCode) taxCode = d.taxable ?? "";
     if (taxCode && !exemptCode) exemptCode = d.exempt ?? "";
   }
   const needDefault = i.lines.some((l) => !l.itemId) || (!taxCode && Boolean(i.gst || i.qst));
@@ -345,7 +346,25 @@ export interface PushInvoice extends DocTotals { number: string; customerId: str
  * out is compared with the portal's. Without one, taxes go as their own lines so the total still equals the portal's.
  */
 export async function pushInvoice(i: PushInvoice): Promise<PushResult> {
-  const { taxCode, lines } = await prepare(i);
+  return withTaxCodeRetry(i, (force) => pushInvoiceOnce(i, force));
+}
+
+/**
+ * Taxes sent as their own lines (no code chosen, auto off) are refused by a QuickBooks company with sales tax on
+ * ("every transaction needs a GST/HST rate"): on that refusal the push is tried once more with the detected GST/QST code.
+ */
+async function withTaxCodeRetry<T>(i: DocTotals & { lines: DocLine[] }, push: (forceCode: boolean) => Promise<T>): Promise<T> {
+  try { return await push(false); }
+  catch (e) {
+    if (!(e instanceof ServiceError && e.code === "qb_validation") || !(i.gst || i.qst)) throw e;
+    const { taxCode } = await prepare(i);
+    if (taxCode || !(await detectedCodes(true)).taxable) throw e;
+    return push(true);
+  }
+}
+
+async function pushInvoiceOnce(i: PushInvoice, forceCode: boolean): Promise<PushResult> {
+  const { taxCode, lines } = await prepare(i, forceCode);
   const body: Record<string, unknown> = { CustomerRef: { value: i.customerId }, TxnDate: i.issueDate, DueDate: i.dueDate, DocNumber: i.number.slice(0, 21), PrivateNote: i.note.slice(0, 4000), ...(i.memo?.trim() ? { CustomerMemo: { value: i.memo.trim().slice(0, 1000) } } : {}), Line: lines, ...(taxCode ? { GlobalTaxCalculation: "TaxExcluded" } : {}), ...(i.email ? { BillEmail: { Address: i.email } } : {}) };
   let existingId = i.existing?.id;
   if (!existingId) {
@@ -393,7 +412,11 @@ export interface PushCredit extends DocTotals { number: string; customerId: stri
  * Items and taxes follow the invoice rules (default item, tax code and exempt code, or GST/QST as their own lines).
  */
 export async function pushCreditMemo(i: PushCredit): Promise<PushResult> {
-  const { taxCode, lines } = await prepare(i);
+  return withTaxCodeRetry(i, (force) => pushCreditOnce(i, force));
+}
+
+async function pushCreditOnce(i: PushCredit, forceCode: boolean): Promise<PushResult> {
+  const { taxCode, lines } = await prepare(i, forceCode);
   const body: Record<string, unknown> = { CustomerRef: { value: i.customerId }, TxnDate: i.issueDate, DocNumber: i.number.slice(0, 21), PrivateNote: i.note.slice(0, 4000), ...(i.memo?.trim() ? { CustomerMemo: { value: i.memo.trim().slice(0, 1000) } } : {}), Line: lines, ...(taxCode ? { GlobalTaxCalculation: "TaxExcluded" } : {}), ...(i.email ? { BillEmail: { Address: i.email } } : {}) };
   let existingId = i.existing?.id;
   if (!existingId) {

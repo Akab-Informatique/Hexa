@@ -836,6 +836,14 @@ const qbPush = (await post(`/api/accounting/quickbooks/invoices/${qbInv}`, {})).
 const qbDetail = (await call("GET", `/api/accounting/invoices/${qbInv}`)).body;
 const qbRemote = (await mockQb()).invoices.find((i) => i.Id === qbPush.quickbooksId);
 ok("the invoice reaches QuickBooks with the same total (taxes as their own lines)", qbPush.ok === true && qbPush.warning === null && qbRemote.TotalAmt === Number(qbDetail.total) && qbRemote.DocNumber === qbDetail.number && qbRemote.Line.length === 3 && qbRemote.Line.some((l) => /TPS/.test(l.Description)) && qbRemote.PrivateNote.includes("PO-QB"));
+// A QuickBooks company with sales tax refuses taxes as plain lines: the push is retried with the detected GST/QST code.
+await mockPost("/_mock/qbo/require-tax-code", { on: true });
+const txInv = (await post("/api/accounting/invoices", { clientId: bid, lines: [{ description: "SMOKE QB taxe requise", quantity: 1, unitPrice: 50 }] })).body.id;
+await post(`/api/accounting/invoices/${txInv}/action`, { action: "send" });
+const txPush = (await post(`/api/accounting/quickbooks/invoices/${txInv}`, {})).body;
+const txRemote = (await mockQb()).invoices.find((i) => i.Id === txPush.quickbooksId);
+await mockPost("/_mock/qbo/require-tax-code", { on: false });
+ok("a QuickBooks refusal of taxes as lines is retried with the detected tax code", txPush.ok === true && Boolean(txRemote) && txRemote.Line.every((l) => l.SalesItemLineDetail?.TaxCodeRef) && txRemote.GlobalTaxCalculation === "TaxExcluded", txPush);
 const qbAgain = (await post(`/api/accounting/quickbooks/invoices/${qbInv}`, {})).body;
 ok("sending it again updates it and never doubles it", qbAgain.updated === true && qbAgain.quickbooksId === qbPush.quickbooksId && (await mockQb()).invoices.filter((i) => i.DocNumber === qbDetail.number).length === 1);
 await mockPost("/_mock/expire");
