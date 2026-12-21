@@ -58,11 +58,17 @@ const FRAME = "($3::date is null or b.work_date is null or b.work_date >= $3) an
 /** The task type filter of the work to bill: '' (all), 'standard' or 'impot'. Items with no task count as standard. */
 const taskTypeOf = (v: string | undefined) => (v === "standard" || v === "impot" ? v : "");
 
+/** The client type filter ('' = all, 'individual' = personal, 'business' = commercial) and the free-text search (client, task title/number, description; case and accent insensitive). */
+const clientTypeOf = (v: string | undefined) => (v === "individual" || v === "business" ? v : "");
+const searchOf = (v: string | undefined) => (v ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim().slice(0, 100);
+const FOLD = (x: string) => `translate(lower(${x}), '\u00e0\u00e1\u00e2\u00e3\u00e4\u00e5\u00e7\u00e8\u00e9\u00ea\u00eb\u00ec\u00ed\u00ee\u00ef\u00f1\u00f2\u00f3\u00f4\u00f5\u00f6\u00f9\u00fa\u00fb\u00fc\u00fd\u00ff', 'aaaaaaceeeeiiiinooooouuuuyy')`;
+const SEARCH = (p: string, cl: string, tt: string) => `($${p} = '' or position($${p} in ${FOLD(`concat_ws(' ', ${cl}.name, ${tt}.title, ${tt}.number::text, b.description)`)}) > 0)`;
+
 invoicingRoutes.get("/billing-items", requirePermission("accounting.approvals.view", "accounting.approvals.manage"), async (c) => {
   const status = c.req.query("status") ?? "pending";
   const client = c.req.query("client");
   const r = await pool.query(
-    `select b.*, cl.name as client_name, u.name as created_by_name, k.name as contract_name, t.id as task_id, t.title as task_title, tt.task_type,
+    `select b.*, cl.name as client_name, cl.client_type, u.name as created_by_name, k.name as contract_name, t.id as task_id, t.title as task_title, tt.task_type,
             inv.id as invoice_id, inv.number as invoice_number, inv.status as invoice_status, inv.quickbooks_id as invoice_qb_id, inv.quickbooks_error as invoice_qb_error,
             inv.total as invoice_total, inv.due_date as invoice_due_date, inv.paid_cents as invoice_paid_cents
        from billing_items b left join lateral (select i.id, i.number, i.status, i.quickbooks_id, i.quickbooks_error, i.total, i.due_date, (select coalesce(sum(p.amount_cents), 0) from invoice_payments p where p.invoice_id = i.id) as paid_cents from invoice_line_items li join invoice_lines l on l.id = li.line_id join invoices i on i.id = l.invoice_id
@@ -70,20 +76,20 @@ invoicingRoutes.get("/billing-items", requirePermission("accounting.approvals.vi
        ${TASK_JOIN("$5")}
        left join tasks tt on tt.id = te.task_id
       where ($1 = 'all' and b.status <> 'deleted' or b.status = $1) and ($2::uuid is null or b.client_id = $2) and ${FRAME}
-        and ($6 = '' or coalesce(tt.task_type, 'standard') = $6)
+        and ($6 = '' or coalesce(tt.task_type, 'standard') = $6) and ($7 = '' or cl.client_type = $7) and ${SEARCH("8", "cl", "tt")}
       order by cl.name, k.name nulls first, b.work_date nulls last, b.created_at limit 2000`,
-    [["pending", "approved", "excluded", "invoiced", "all"].includes(status) ? status : "pending", client && isUuid(client) ? client : null, dayOrNull(c.req.query("from")), dayOrNull(c.req.query("to")), auth(c).user.id, taskTypeOf(c.req.query("taskType"))]);
+    [["pending", "approved", "excluded", "invoiced", "all"].includes(status) ? status : "pending", client && isUuid(client) ? client : null, dayOrNull(c.req.query("from")), dayOrNull(c.req.query("to")), auth(c).user.id, taskTypeOf(c.req.query("taskType")), clientTypeOf(c.req.query("clientType")), searchOf(c.req.query("search"))]);
   return c.json(camelRows(r));
 });
 
 /** Counts and totals per status for the same time frame (the tabs). */
 invoicingRoutes.get("/billing-items/summary", requirePermission("accounting.approvals.view", "accounting.approvals.manage"), async (c) => {
   const r = await pool.query(
-    `select b.status, count(*)::int as n, coalesce(sum(b.quantity * b.unit_price), 0) as total from billing_items b
+    `select b.status, count(*)::int as n, coalesce(sum(b.quantity * b.unit_price), 0) as total from billing_items b join clients cl on cl.id = b.client_id
        left join timesheet_entries te on b.source = 'time' and te.id = b.source_id left join tasks tt on tt.id = te.task_id
       where ($1::date is null or b.work_date is null or b.work_date >= $1) and ($2::date is null or b.work_date is null or b.work_date <= $2) and b.status <> 'deleted'
-        and ($3 = '' or coalesce(tt.task_type, 'standard') = $3) group by b.status`,
-    [dayOrNull(c.req.query("from")), dayOrNull(c.req.query("to")), taskTypeOf(c.req.query("taskType"))]);
+        and ($3 = '' or coalesce(tt.task_type, 'standard') = $3) and ($4 = '' or cl.client_type = $4) and ${SEARCH("5", "cl", "tt")} group by b.status`,
+    [dayOrNull(c.req.query("from")), dayOrNull(c.req.query("to")), taskTypeOf(c.req.query("taskType")), clientTypeOf(c.req.query("clientType")), searchOf(c.req.query("search"))]);
   const out: Record<string, { count: number; total: number }> = { pending: { count: 0, total: 0 }, approved: { count: 0, total: 0 }, excluded: { count: 0, total: 0 }, invoiced: { count: 0, total: 0 } };
   for (const x of r.rows) out[x.status] = { count: x.n, total: roundCents(Number(x.total)) };
   return c.json(out);

@@ -1,8 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { InvoiceSendPreview } from "./PdfPreview";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, FileText, Pencil, Plus, RefreshCw, RotateCcw, Trash2, X } from "lucide-react";
+import { Check, ChevronDown, Search, ChevronLeft, ChevronRight, ExternalLink, FileText, Pencil, Plus, RefreshCw, RotateCcw, Trash2, X } from "lucide-react";
 import { api } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { addDays, fmtDate, money, mondayOf, todayISO, useL, useLocale } from "../../lib/l";
@@ -14,7 +14,7 @@ import { DraftInvoices } from "./DraftInvoices";
 import { QbBadge, QbSyncButton, useQbSync } from "./QbSync";
 import TaskDialog from "../tasks/TaskDialog";
 
-interface Item { id: string; clientId: string; clientName: string; contractId: string | null; contractName: string | null; source: string; description: string; quantity: number; unitPrice: number; status: string; excludedReason: string; workDate: string | null; createdByName: string | null; taskId?: string | null; taskTitle?: string | null; invoiceId?: string | null; invoiceNumber?: string | null; invoiceQbId?: string | null; invoiceQbError?: string | null; invoiceStatus?: string | null; invoiceTotal?: number | string | null; invoiceDueDate?: string | null; invoicePaidCents?: number | string | null }
+interface Item { id: string; clientId: string; clientName: string; clientType?: "individual" | "business"; contractId: string | null; contractName: string | null; source: string; description: string; quantity: number; unitPrice: number; status: string; excludedReason: string; workDate: string | null; createdByName: string | null; taskId?: string | null; taskTitle?: string | null; invoiceId?: string | null; invoiceNumber?: string | null; invoiceQbId?: string | null; invoiceQbError?: string | null; invoiceStatus?: string | null; invoiceTotal?: number | string | null; invoiceDueDate?: string | null; invoicePaidCents?: number | string | null }
 interface PayInfo { view: "draft" | "open" | "overdue" | "partial" | "paid"; balance: number }
 /** Payment status of the invoice behind a line (same rules as the invoice list). */
 function payInfo(i: Item): PayInfo {
@@ -46,6 +46,9 @@ function useFrame() {
   return { period, range, set, shift, tab: (["approved", "invoiced"].includes(sp.get("tab") ?? "") ? sp.get("tab") : "pending") as "pending" | "approved" | "invoiced" };
 }
 
+const SEGMENT_KEY = "hexa.approvals.segment";
+function useDebounced<T>(v: T, ms: number): T { const [d, setD] = useState(v); useEffect(() => { const t = setTimeout(() => setD(v), ms); return () => clearTimeout(t); }, [v, ms]); return d; }
+
 export default function ApprovalsPage() {
   const l = useL();
   const loc = useLocale();
@@ -62,8 +65,14 @@ export default function ApprovalsPage() {
   const [error, setError] = useState("");
   const [taskType, setTaskType] = useState<"" | "standard" | "impot">(""); // work of ordinary tasks or of tax-return (impôt) tasks
   const { from, to } = f.range;
-  const q = useQuery({ queryKey: ["billing-items", f.tab, from, to, taskType], queryFn: () => api<Item[]>(`/api/accounting/billing-items?status=${f.tab}&from=${from}&to=${to}${taskType ? `&taskType=${taskType}` : ""}`) });
-  const sum = useQuery({ queryKey: ["billing-summary", from, to, taskType], queryFn: () => api<Summary>(`/api/accounting/billing-items/summary?from=${from}&to=${to}${taskType ? `&taskType=${taskType}` : ""}`) });
+  // Search + client type (personal / business): shared by the three tabs and applied by the server, so counts and totals match the lists. The segment is remembered.
+  const [search, setSearch] = useState("");
+  const [segment, setSegmentState] = useState<"" | "individual" | "business">(() => { try { const v = localStorage.getItem(SEGMENT_KEY); return v === "individual" || v === "business" ? v : ""; } catch { return ""; } });
+  const setSegment = (v: "" | "individual" | "business") => { setSegmentState(v); setSel([]); try { if (v) localStorage.setItem(SEGMENT_KEY, v); else localStorage.removeItem(SEGMENT_KEY); } catch { /* ignore */ } };
+  const term = useDebounced(search.trim(), 300);
+  const extra = `${taskType ? `&taskType=${taskType}` : ""}${segment ? `&clientType=${segment}` : ""}${term ? `&search=${encodeURIComponent(term)}` : ""}`;
+  const q = useQuery({ queryKey: ["billing-items", f.tab, from, to, taskType, segment, term], queryFn: () => api<Item[]>(`/api/accounting/billing-items?status=${f.tab}&from=${from}&to=${to}${extra}`) });
+  const sum = useQuery({ queryKey: ["billing-summary", from, to, taskType, segment, term], queryFn: () => api<Summary>(`/api/accounting/billing-items/summary?from=${from}&to=${to}${extra}`) });
   const manage = can("accounting.approvals.manage");
   const qbSync = useQbSync();
   /** The invoices behind the listed (invoiced) lines: one entry per invoice, never per line. */
@@ -99,6 +108,10 @@ export default function ApprovalsPage() {
           {manage && <button className="btn" onClick={() => setAdding(true)}><Plus size={15} />{l("Ligne manuelle", "Manual line")}</button>}
 </div>} />
 
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <div className="relative min-w-[200px] flex-1"><Search size={15} className="pointer-events-none absolute left-3 top-3 text-muted" /><input className="input !pl-9" type="search" placeholder={l("Rechercher un client, une tâche, une description…", "Search a client, task, description…")} aria-label={l("Rechercher", "Search")} value={search} onChange={(e) => setSearch(e.target.value)} /></div>
+        <Tabs tabs={[{ key: "", label: l("Tous", "All") }, { key: "individual", label: l("Personnel", "Personal") }, { key: "business", label: l("Commercial", "Business") }]} value={segment} onChange={(v) => setSegment(v as typeof segment)} />
+      </div>
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <Tabs tabs={[{ key: "day", label: l("Jour", "Day") }, { key: "week", label: l("Semaine", "Week") }, { key: "month", label: l("Mois", "Month") }, { key: "custom", label: l("Personnalisé", "Custom") }]} value={f.period} onChange={(p) => f.set({ period: p, at: f.period === "custom" ? todayISO() : null, from: null, to: null })} />
         {f.period !== "custom" ? (<><button className="btn !p-2" onClick={() => f.shift(-1)} aria-label="prev"><ChevronLeft size={16} /></button><div className="glass-flat px-4 py-2 text-sm font-medium capitalize">{periodLabel}</div><button className="btn !p-2" onClick={() => f.shift(1)} aria-label="next"><ChevronRight size={16} /></button><button className="btn" onClick={() => f.set({ at: todayISO() })}>{l("Aujourd'hui", "Today")}</button></>)
