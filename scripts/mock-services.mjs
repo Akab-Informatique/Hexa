@@ -46,6 +46,7 @@ const server = http.createServer(async (req, res) => {
   if (p === "/_mock/qbo/seed") { const b = json(); const t = b.type ?? "Invoice"; const list = t === "CreditMemo" ? state.creditMemos : t === "SalesReceipt" ? (state.salesReceipts ??= []) : state.invoices; for (const dn of b.docNumbers ?? []) list.push({ Id: String(state.nextId++), SyncToken: "0", DocNumber: String(dn), CustomerRef: { value: b.customerId ?? "0" }, TotalAmt: 10, Balance: 10, Line: [] }); return send(res, 200, { ok: true, count: list.length }); }
   if (p === "/_mock/qbo/seed-invoice") { const b = json(); const inv = { Id: String(state.nextId++), SyncToken: "0", DocNumber: b.DocNumber, CustomerRef: { value: b.CustomerId }, TotalAmt: 10, Balance: 10, Line: [] }; state.invoices.push(inv); return send(res, 200, inv); }
   // Sync-button tests: { "type": "Invoice" | "CreditMemo", "id"?: "...", "docNumber"?: "...", "remove"?: true, "total"?: 99.5 } removes a document (absent) or changes its total.
+  if (p === "/_mock/qbo/require-tax-code") { state.requireTaxCode = Boolean(json().on); return send(res, 200, { ok: true }); }
   if (p === "/_mock/qbo/tamper") { const b = json(); const list = b.type === "CreditMemo" ? state.creditMemos : state.invoices; const i = list.findIndex((x) => (b.id && x.Id === String(b.id)) || (b.docNumber && x.DocNumber === String(b.docNumber))); if (i < 0) return send(res, 404, { ok: false }); if (b.remove) list.splice(i, 1); else if (b.total != null) list[i].TotalAmt = Number(b.total); return send(res, 200, { ok: true }); }
   if (p === "/_mock/qbo/state") return send(res, 200, { customers: state.customers, invoices: state.invoices, items: state.items, creditMemos: state.creditMemos, payments: state.payments });
 
@@ -192,6 +193,7 @@ const server = http.createServer(async (req, res) => {
     if (path === "/item" && req.method === "POST") { const b = json(); if (!b.IncomeAccountRef?.value) return fault(res, 400, "2020", "IncomeAccountRef required"); const it = { Id: String(state.nextId++), SyncToken: "0", ...b }; state.items.push(it); return send(res, 200, { Item: it }); }
     if (path === "/invoice" && req.method === "POST") {
       const b = json();
+      if (state.requireTaxCode && !url.searchParams.get("operation") && (b.Line ?? []).some((l) => l.SalesItemLineDetail && !l.SalesItemLineDetail.TaxCodeRef)) return fault(res, 400, "6000", "A business validation error has occurred while processing your request", "Business Validation Error: Make sure all your transactions have a GST/HST rate before you save.");
       if (url.searchParams.get("operation") === "void") {
         const cur = state.invoices.find((i) => i.Id === b.Id);
         if (!cur) return fault(res, 400, "610", "Object Not Found");
@@ -221,6 +223,7 @@ const server = http.createServer(async (req, res) => {
     }
     if (path === "/creditmemo" && req.method === "POST") {
       const b = json();
+      if (state.requireTaxCode && !url.searchParams.get("operation") && (b.Line ?? []).some((l) => l.SalesItemLineDetail && !l.SalesItemLineDetail.TaxCodeRef)) return fault(res, 400, "6000", "A business validation error has occurred while processing your request", "Business Validation Error: Make sure all your transactions have a GST/HST rate before you save.");
       if (url.searchParams.get("operation") === "void") {
         const cur = state.creditMemos.find((i) => i.Id === b.Id);
         if (!cur) return fault(res, 400, "610", "Object Not Found");
