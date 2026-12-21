@@ -77,8 +77,8 @@ export async function syncBatch(kind: SyncKind, ids: string[] | undefined, userI
 }
 
 async function one(kind: SyncKind, r: any, userId: string | null, resend: boolean, base: { id: string; kind: SyncKind; number: string }): Promise<SyncResult> {
-  const send = async (): Promise<SyncResult> => {
-    const out = kind === "invoice" ? await syncInvoice(r.id, userId) : await syncCreditNote(r.id, userId);
+  const send = async (recreate = false): Promise<SyncResult> => {
+    const out = kind === "invoice" ? await syncInvoice(r.id, userId, { fresh: recreate }) : await syncCreditNote(r.id, userId, { fresh: recreate });
     const fresh = (await pool.query(`select total, quickbooks_error from ${TABLE[kind]} where id = $1`, [r.id])).rows[0];
     const err = String(fresh?.quickbooks_error ?? "");
     const res: SyncResult = { ...base, status: "synced", quickbooksId: out.quickbooksId, quickbooksNumber: base.number, resent: true };
@@ -91,14 +91,16 @@ async function one(kind: SyncKind, r: any, userId: string | null, resend: boolea
   if (stored && !warnOnly && stored !== "") {
     // In error: sent again (a document QuickBooks lost is recreated only on the explicit "Retry").
     if (stored.startsWith("qb_missing") && !resend) return { ...base, status: "error", code: "qb_missing", message: msgOf("qb_missing"), quickbooksId: String(r.quickbooks_id) };
-    return send();
+    // "Retry" on a lost document: drop the dead link first, so it is created again instead of updating an id QuickBooks no longer has.
+    if (stored.startsWith("qb_missing")) await pool.query(`update ${TABLE[kind]} set quickbooks_id = null, quickbooks_error = '' where id = $1`, [r.id]);
+    return send(stored.startsWith("qb_missing"));
   }
   // Linked: check (read only) that QuickBooks still has it, with the same number and total.
   const d = await qbDocument(kind, String(r.quickbooks_id));
   if (!d) {
     if (!resend) { await pool.query(`update ${TABLE[kind]} set quickbooks_error = 'qb_missing' where id = $1`, [r.id]); return { ...base, status: "error", code: "qb_missing", message: msgOf("qb_missing"), quickbooksId: String(r.quickbooks_id) }; }
     await pool.query(`update ${TABLE[kind]} set quickbooks_id = null, quickbooks_error = '' where id = $1`, [r.id]);
-    return send();
+    return send(true);
   }
   if (d.number !== String(r.number)) return { ...base, status: "error", code: "number_mismatch", message: msgOf("number_mismatch"), quickbooksId: String(r.quickbooks_id), quickbooksNumber: d.number, detail: `QuickBooks ${d.number} vs ${r.number}` };
   const res: SyncResult = { ...base, status: "synced", quickbooksId: String(r.quickbooks_id), quickbooksNumber: d.number };

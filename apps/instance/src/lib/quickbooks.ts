@@ -335,7 +335,7 @@ async function usedByOtherType(entity: "Invoice" | "CreditMemo", doc: string): P
 }
 
 export interface PushResult { id: string; total: number; taxTotal: number | null; taxMismatch: boolean }
-export interface PushInvoice extends DocTotals { number: string; customerId: string; issueDate: string; dueDate: string; note: string; memo?: string; email: string; lines: DocLine[]; existing?: { id: string } }
+export interface PushInvoice extends DocTotals { number: string; customerId: string; issueDate: string; dueDate: string; note: string; memo?: string; email: string; lines: DocLine[]; existing?: { id: string }; fresh?: boolean }
 
 /**
  * Creates the invoice in QuickBooks (or updates it, sparse, if it was sent before: never doubled).
@@ -360,7 +360,7 @@ export async function pushInvoice(i: PushInvoice): Promise<PushResult> {
     const cur = (await qbo<{ Invoice: { SyncToken: string } }>("GET", `/invoice/${encodeURIComponent(existingId)}`)).Invoice;
     const upd = { ...body, Id: existingId, SyncToken: cur.SyncToken, sparse: true };
     r = await qbo<{ Invoice: Saved }>("POST", "/invoice", upd, requestIdFor("invoice-update", existingId, upd));
-  } else r = await qbo<{ Invoice: Saved }>("POST", "/invoice", body, requestIdFor("invoice", i.number, body));
+  } else r = await qbo<{ Invoice: Saved }>("POST", "/invoice", body, requestIdFor("invoice", i.fresh ? `${i.number}|${randomUUID()}` : i.number, body));
   const t = taxCheck(r.Invoice.TxnTaxDetail?.TotalTax, roundCents(i.gst + i.qst), Boolean(taxCode));
   return { id: r.Invoice.Id, total: Number(r.Invoice.TotalAmt), taxTotal: t.total, taxMismatch: t.mismatch };
 }
@@ -385,7 +385,7 @@ export async function invoiceBalance(id: string): Promise<{ balance: number; tot
 }
 
 // ---------------------------------------------------------------- Credit memos (notes de crédit)
-export interface PushCredit extends DocTotals { number: string; customerId: string; issueDate: string; note: string; memo?: string; email: string; lines: DocLine[]; existing?: { id: string } }
+export interface PushCredit extends DocTotals { number: string; customerId: string; issueDate: string; note: string; memo?: string; email: string; lines: DocLine[]; existing?: { id: string }; fresh?: boolean }
 
 /**
  * Creates the credit memo in QuickBooks (or updates it, sparse, when it was sent before: never doubled). Same duplicate rules
@@ -408,7 +408,7 @@ export async function pushCreditMemo(i: PushCredit): Promise<PushResult> {
     const cur = (await qbo<{ CreditMemo: { SyncToken: string } }>("GET", `/creditmemo/${encodeURIComponent(existingId)}`)).CreditMemo;
     const upd = { ...body, Id: existingId, SyncToken: cur.SyncToken, sparse: true };
     r = await qbo<{ CreditMemo: Saved }>("POST", "/creditmemo", upd, requestIdFor("creditmemo-update", existingId, upd));
-  } else r = await qbo<{ CreditMemo: Saved }>("POST", "/creditmemo", body, requestIdFor("creditmemo", i.number, body));
+  } else r = await qbo<{ CreditMemo: Saved }>("POST", "/creditmemo", body, requestIdFor("creditmemo", i.fresh ? `${i.number}|${randomUUID()}` : i.number, body));
   const t = taxCheck(r.CreditMemo.TxnTaxDetail?.TotalTax, roundCents(i.gst + i.qst), Boolean(taxCode));
   return { id: r.CreditMemo.Id, total: Number(r.CreditMemo.TotalAmt), taxTotal: t.total, taxMismatch: t.mismatch };
 }
