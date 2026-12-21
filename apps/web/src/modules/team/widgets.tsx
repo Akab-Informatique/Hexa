@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { fmtDate, hours, mondayOf, money, todayISO, useL, useLocale } from "../../lib/l";
@@ -40,6 +40,23 @@ function Clock() {
 interface TRow { id: string; title: string; dueDate: string | null; assigneeId: string | null; assigneeName: string | null; assignees?: { id: string; name: string }[]; clientName?: string | null; priority: string }
 const useOpenTasks = (o: WCtx) => useQuery({ queryKey: ["w-open-tasks", o.scope, o.taskType ?? ""], queryFn: () => api<TRow[]>(`/api/tasks?${qsOf(o, { status: "open" })}`), staleTime: 30_000 });
 
+/** "Points qui me sont assignés": checklist points a colleague tagged me on; tick them here or open the task. */
+function MyPoints() {
+  const l = useL(); const qc = useQueryClient();
+  const q = useQuery({ queryKey: ["w-my-points"], queryFn: () => api<{ id: string; text: string; taskId: string; taskTitle: string; clientName: string | null }[]>("/api/tasks/my-points"), staleTime: 30_000 });
+  if (!q.data?.length) return null;
+  return (
+    <div className="mt-4 border-t border-[var(--line)] pt-3">
+      <h4 className="mb-2 text-xs font-semibold text-muted">{l("Points qui me sont assignés", "Points assigned to me")}</h4>
+      <ul className="space-y-1.5 text-sm">{q.data.map((p) => (
+        <li key={p.id} className="flex items-start gap-2">
+          <input type="checkbox" className="mt-1 h-4 w-4 accent-[var(--brand)]" aria-label={p.text} onChange={async (e) => { await api(`/api/tasks/checklist/${p.id}/done`, { method: "PUT", body: { done: e.target.checked } }); void qc.invalidateQueries({ queryKey: ["w-my-points"] }); }} />
+          <span className="min-w-0"><span>{p.text}</span><br /><Link to={`/tasks?open=${p.taskId}`} className="text-xs no-underline text-muted">{p.taskTitle}{p.clientName ? ` · ${p.clientName}` : ""}</Link></span>
+        </li>))}</ul>
+    </div>
+  );
+}
+
 function MyTasks({ o }: { o: WCtx }) {
   const l = useL(); const loc = useLocale();
   const q = useQuery({ queryKey: ["w-my-tasks", o.taskType ?? ""], queryFn: () => api<{ id: string; title: string; dueDate: string | null; priority: string }[]>(`/api/tasks?${qsOf({ ...o, scope: "me" }, { status: "open" })}`) });
@@ -51,6 +68,7 @@ function MyTasks({ o }: { o: WCtx }) {
           <li key={t.id} className="flex justify-between gap-2"><Link to={`/tasks?open=${t.id}`} className="truncate no-underline text-[var(--fg)]">{t.title}</Link>
             <span className="shrink-0 text-xs" style={{ color: t.dueDate && t.dueDate < today ? "var(--danger)" : "var(--muted)" }}>{fmtDate(t.dueDate, loc)}</span></li>))}</ul>
       )}
+      {o.scope === "me" && <MyPoints />}
     </Card>
   );
 }

@@ -297,6 +297,8 @@ const T: Record<string, Pair> = {
   merge_into_subtask: ["Une tâche ne peut pas être fusionnée dans une de ses propres sous-tâches.", "A task cannot be merged into one of its own sub-tasks."],
   task_merged: ["Cette tâche a été fusionnée dans une autre : elle est en lecture seule.", "This task was merged into another one: it is read-only."],
   task_waiting: ["Cette tâche attend une autre tâche qui n'est pas terminée.", "This task is waiting for another task that is not done."],
+  checklist_order_mismatch: ["La liste a changé : rechargez la tâche puis réessayez.", "The list changed: reload the task and try again."],
+  invalid_tag: ["Ce collègue ne peut pas être tagué sur cette tâche.", "This colleague cannot be tagged on this task."],
   checklist_incomplete: ["Terminez d'abord la liste de vérification.", "Complete the checklist first."],
   dashboard_locked: ["Ce tableau de bord est verrouillé.", "This dashboard is locked."],
   rule_disabled: ["Cette règle est désactivée.", "This rule is turned off."],

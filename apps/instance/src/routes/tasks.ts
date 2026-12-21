@@ -13,6 +13,7 @@ import { ServiceError } from "../lib/services.ts";
 import { clientChangeImpact, clientChangeNote, moveTaskClient } from "../lib/taskClientChange.ts";
 import { repriceTaskItems, validRate } from "../lib/hourlyRate.ts";
 import { MergeError, mergeTasks } from "../lib/taskMerge.ts";
+import { OrderError, assignChecklistItem, mentionableUsers, myChecklistPoints, recordMentions, reorderChecklist } from "../lib/taskMentions.ts";
 import { relationView, type RelationKind } from "@hexa/shared/clientRelations";
 import { auth, body, buildUpdate, camel, camelRows, can, fail, isUuid } from "./util.ts";
 
@@ -134,6 +135,9 @@ taskRoutes.get("/client-links/:clientId", requirePermission(...VIEW), async (c) 
   }));
 });
 
+/** Open checklist points tagged to me (the "Points qui me sont assignés" section of my to-do list). */
+taskRoutes.get("/my-points", requirePermission(...VIEW), async (c) => c.json(camelRows({ rows: await myChecklistPoints(pool, auth(c).user.id) } as never)));
+
 /** The Pipeline's "my day": everything that needs me today, in order of urgency. */
 taskRoutes.get("/day", requirePermission(...VIEW), async (c) => {
   const me = auth(c).user.id;
@@ -196,8 +200,9 @@ taskRoutes.get("/:id", requirePermission(...VIEW), async (c) => {
   const r = await pool.query(`${SELECT} where t.id = $2 and ${VISIBLE}`, [auth(c).user.id, id]);
   if (!r.rows[0]) return c.json({ error: "not_found" }, 404);
   const [checklist, notes, subtasks, viewers, time] = await Promise.all([
-    pool.query("select * from task_checklist where task_id = $1 order by position, id", [id]),
-    pool.query("select n.*, u.name as user_name from task_notes n left join users u on u.id = n.user_id where n.task_id = $1 order by n.created_at", [id]),
+    pool.query("select k.*, a.name as assignee_name from task_checklist k left join users a on a.id = k.assignee_user_id where k.task_id = $1 order by k.position, k.id", [id]),
+    pool.query(`select n.*, u.name as user_name, coalesce((select json_agg(json_build_object('id', mu.id, 'name', mu.name)) from task_note_mentions m join users mu on mu.id = m.user_id where m.note_id = n.id), '[]'::json) as mentions
+                  from task_notes n left join users u on u.id = n.user_id where n.task_id = $1 order by n.created_at`, [id]),
     pool.query("select id, title, status, assignee_id, due_date from tasks s where s.parent_id = $2 and s.merged_into_id is null and (s.visibility = 'team' or s.created_by = $1 or exists (select 1 from task_assignees x where x.task_id = s.id and x.user_id = $1)) order by s.created_at", [auth(c).user.id, id]),
     pool.query("select u.id, u.name from task_viewers v join users u on u.id = v.user_id where v.task_id = $1", [id]),
     // Deliberate rule, narrower than time.ts (which keeps timesheets private to their owner and approvers): any viewer of a task
@@ -421,15 +426,66 @@ taskRoutes.delete("/checklist/:cid", requirePermission(...EDIT), async (c) => {
   return c.json({ ok: true });
 });
 
+const orderFail = (c: { json: (b: unknown, s?: 400) => Response }, e: unknown) => {
+  if (e instanceof OrderError) return c.json({ error: e.code }, 400);
+  throw e;
+};
+
+taskRoutes.put("/:id/checklist/order", requirePermission(...EDIT), async (c) => {
+  const id = c.req.param("id");
+  if (!isUuid(id)) return c.json({ error: "not_found" }, 404);
+  const t = await loadForEdit(c, id);
+  if (!t || t === "forbidden") return c.json({ error: t ? "forbidden" : "not_found" }, t ? 403 : 404);
+  const { ids } = await body(c, z.object({ ids: z.array(z.string().uuid()).max(100) }));
+  try { await reorderChecklist(pool, id, ids); } catch (e) { return orderFail(c, e); }
+  await audit("task.checklist_reorder", { userId: auth(c).user.id, target: id });
+  return c.json({ ok: true });
+});
+
+/** Colleagues who can be @mentioned or tagged on this task: active staff who can already see it (a tag never widens access). Staff only. */
+taskRoutes.get("/:id/mentionable", requirePermission(...VIEW), async (c) => {
+  const id = c.req.param("id");
+  if (!isUuid(id)) return c.json([]);
+  if (!(await pool.query("select 1 from tasks t where t.id = $2 and " + VISIBLE, [auth(c).user.id, id])).rowCount) return c.json({ error: "not_found" }, 404);
+  return c.json((await mentionableUsers(pool, id)).filter((u) => u.id !== auth(c).user.id));
+});
+
+/** Tag a colleague on a checklist point (null removes the tag): notifies them and the point joins their to-do list. */
+taskRoutes.put("/checklist/:cid/assignee", requirePermission(...EDIT), async (c) => {
+  const cid = c.req.param("cid");
+  if (!isUuid(cid)) return c.json({ error: "not_found" }, 404);
+  const row = (await pool.query("select k.task_id, t.title from task_checklist k join tasks t on t.id = k.task_id where k.id = $1", [cid])).rows[0];
+  if (!row) return c.json({ error: "not_found" }, 404);
+  const t = await loadForEdit(c, row.task_id);
+  if (!t || t === "forbidden") return c.json({ error: "forbidden" }, 403);
+  const { userId } = await body(c, z.object({ userId: z.string().uuid().nullable() }));
+  const me = auth(c).user;
+  try { await assignChecklistItem(pool, { itemId: cid, taskId: row.task_id, taskTitle: row.title, actorId: me.id, actorName: me.name, userId }); } catch (e) { return orderFail(c, e); }
+  await audit("task.checklist_assign", { userId: me.id, target: row.task_id, detail: { item: cid, assignee: userId } });
+  return c.json({ ok: true });
+});
+
+/** The tagged colleague ticks their own point (they may not hold task edit rights). */
+taskRoutes.put("/checklist/:cid/done", requirePermission(...VIEW), async (c) => {
+  const cid = c.req.param("cid");
+  if (!isUuid(cid)) return c.json({ error: "not_found" }, 404);
+  const { done } = await body(c, z.object({ done: z.boolean() }));
+  const r = await pool.query(`update task_checklist k set done = $3 from tasks t where k.id = $2 and k.assignee_user_id = $1 and t.id = k.task_id and ${VISIBLE} returning k.id`, [auth(c).user.id, cid, done]);
+  return r.rowCount ? c.json({ ok: true }) : c.json({ error: "not_found" }, 404);
+});
+
 taskRoutes.post("/:id/notes", requirePermission(...VIEW), async (c) => {
   const id = c.req.param("id");
   if (!isUuid(id)) return c.json({ error: "not_found" }, 404);
   const visible = await pool.query("select 1 from tasks t where t.id = $2 and " + VISIBLE, [auth(c).user.id, id]);
   if (!visible.rowCount) return c.json({ error: "not_found" }, 404);
   if ((await pool.query("select 1 from tasks where id = $1 and merged_into_id is not null", [id])).rowCount) return fail(c, 409, "task_merged");
-  const { body: text, audience } = await body(c, z.object({ body: z.string().min(1).max(5000), audience: z.enum(["internal", "client"]).default("internal") }));
+  const { body: text, audience, mentions } = await body(c, z.object({ body: z.string().min(1).max(5000), audience: z.enum(["internal", "client"]).default("internal"), mentions: z.array(z.string().uuid()).max(20).default([]) }));
   if (audience === "client" && !can(c, ...EDIT)) return c.json({ error: "forbidden" }, 403);
-  await pool.query("insert into task_notes (task_id, user_id, body, audience) values ($1, $2, $3, $4)", [id, auth(c).user.id, text, audience]);
+  const note = (await pool.query("insert into task_notes (task_id, user_id, body, audience) values ($1, $2, $3, $4) returning id", [id, auth(c).user.id, text, audience])).rows[0];
+  const me = auth(c).user;
+  // Mentions: staff only, internal notes only; ids that are not active staff who already see the task are ignored.
+  if (mentions.length) await recordMentions(pool, { noteId: note.id, taskId: id, taskTitle: (await pool.query("select title from tasks where id = $1", [id])).rows[0].title, authorId: me.id, authorName: me.name, authorIsStaff: me.kind === "staff", audience, ids: mentions });
   if (audience === "client") await audit("task.note_to_client", { userId: auth(c).user.id, target: id });
   return c.json({ ok: true }, 201);
 });
