@@ -98,6 +98,18 @@ ok("delete a manual unbilled line", (await call("DELETE", "/api/accounting/billi
 ok("deleted line is no longer listed", !(await call("GET", "/api/accounting/billing-items?status=all")).body.some((x) => x.id === delItem.body.id) && !(await call("GET", "/api/accounting/billing-items?status=pending")).body.some((x) => x.id === delItem.body.id));
 ok("deleted line cannot be approved back", (await call("POST", "/api/accounting/billing-items/decision", { ids: [delItem.body.id], decision: "approve" })).body.updated === 0);
 ok("deleting an unknown line is 404", (await call("DELETE", "/api/accounting/billing-items", { ids: [delItem.body.id] })).status === 404);
+// ---- Multiple delete: 1 invoiced + 2 free lines = 2 deleted, 1 refused ----
+const mkMulti = async (d) => (await call("POST", "/api/accounting/billing-items", { clientId: cid, description: d, quantity: 1, unitPrice: 5 })).body.id;
+const [mBilled, mFree1, mFree2] = [await mkMulti("SMOKE multi facturée"), await mkMulti("SMOKE multi libre 1"), await mkMulti("SMOKE multi libre 2")];
+await call("POST", "/api/accounting/billing-items/decision", { ids: [mBilled], decision: "approve" });
+const mInv = await call("POST", "/api/accounting/invoices/from-items", { clientId: cid, itemIds: [mBilled] });
+const mDel = await call("DELETE", "/api/accounting/billing-items", { ids: [mBilled, mFree1, mFree2], partial: true });
+ok("multiple delete: 2 deleted, 1 refused (invoiced)", mInv.status === 200 && mDel.status === 200 && mDel.body.deleted === 2 && mDel.body.refused.length === 1 && mDel.body.refused[0].id === mBilled && mDel.body.refused[0].reason === "billing_item_invoiced", JSON.stringify(mDel.body));
+ok("multiple delete: the free lines are gone, the invoiced one stays", !(await call("GET", "/api/accounting/billing-items?status=all")).body.some((x) => x.id === mFree1 || x.id === mFree2) && (await call("GET", "/api/accounting/billing-items?status=invoiced")).body.some((x) => x.id === mBilled));
+// ---- Invoice list summary (cards over the whole filter) ----
+const sumRes = await call("GET", `/api/accounting/invoices?page=1&size=10&status=&client=${cid}`);
+const smryL = sumRes.body.summary;
+ok("invoice list has a summary over the filter", sumRes.status === 200 && smryL && smryL.count === sumRes.body.total && typeof smryL.collected === "number" && typeof smryL.receivable === "number" && typeof smryL.overdueCount === "number" && smryL.amount >= 0, JSON.stringify(smryL));
 ok("client with history cannot be deleted", (await call("DELETE", `/api/clients/${cid}`)).status === 409);
 
 // ---- Vendors ----

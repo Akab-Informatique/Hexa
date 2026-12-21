@@ -250,12 +250,12 @@ export async function retryPendingSyncs(): Promise<{ invoices: number; creditNot
   if (s.sync.invoices) {
     const inv = (await pool.query(
       `select id from invoices where ((status in ('sent','paid') and sent_at >= $1::timestamptz) or (status = 'draft' and $2 and created_at >= $1::timestamptz))
-          and (quickbooks_id is null or (quickbooks_error <> '' and quickbooks_error not like 'total_mismatch%' and quickbooks_error not like 'tax_mismatch%')) order by created_at limit 50`, [since, s.pushAt === "creation"])).rows;
+          and quickbooks_error not like 'qb_missing%' and (quickbooks_id is null or (quickbooks_error <> '' and quickbooks_error not like 'total_mismatch%' and quickbooks_error not like 'tax_mismatch%')) order by created_at limit 50`, [since, s.pushAt === "creation"])).rows;
     for (const r of inv) if ((await autoSyncInvoice(r.id, null)) === "synced") invoices++;
   }
   if (s.sync.creditMemos) {
     const cns = (await pool.query(
-      `select id, status from credit_notes where (status = 'issued' and issued_at >= $1::timestamptz and (quickbooks_id is null or (quickbooks_error <> '' and quickbooks_error not like 'total_mismatch%' and quickbooks_error not like 'tax_mismatch%') or (invoice_id is not null and quickbooks_link_id is null)))
+      `select id, status from credit_notes where (status = 'issued' and quickbooks_error not like 'qb_missing%' and issued_at >= $1::timestamptz and (quickbooks_id is null or (quickbooks_error <> '' and quickbooks_error not like 'total_mismatch%' and quickbooks_error not like 'tax_mismatch%') or (invoice_id is not null and quickbooks_link_id is null)))
           or (status = 'void' and quickbooks_error like 'void_pending%') order by created_at limit 50`, [since])).rows;
     for (const r of cns) if ((r.status === "void" ? await voidCreditNoteInQb(r.id, null) : await autoSyncCreditNote(r.id, null)) !== "error") creditNotes++;
   }
