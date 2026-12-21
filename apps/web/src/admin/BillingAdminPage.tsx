@@ -8,7 +8,7 @@ import { PageHeader } from "../components/ui";
 import { HourlyRate } from "./TimeTypesPage";
 import { BillingSettings } from "../modules/accounting/BillingSettings";
 
-interface Settings { adminFee?: { enabled: boolean; percent: number }; gst: number; qst: number; paymentTermsDays: number; invoicePrefix: string }
+interface Settings { adminFee?: { enabled: boolean; percent: number; mode?: "included" | "line" }; gst: number; qst: number; paymentTermsDays: number; invoicePrefix: string }
 
 /** Administration › Facturation: everything that sets how work is priced and invoiced, in one place. */
 export default function BillingAdminPage() {
@@ -51,9 +51,11 @@ function AdminFee() {
   const q = useQuery({ queryKey: ["acct-settings-full"], queryFn: () => api<Settings>("/api/accounting/settings") });
   const [on, setOn] = useState<boolean | null>(null);
   const [pct, setPct] = useState<string | null>(null);
+  const [md, setMd] = useState<"included" | "line" | null>(null);
   const [msg, setMsg] = useState(""), [error, setError] = useState("");
   const s = q.data;
   const enabled = on ?? s?.adminFee?.enabled ?? true;
+  const mode = md ?? s?.adminFee?.mode ?? "included";
   const shown = pct ?? String(s?.adminFee?.percent ?? 5);
   const n = Number(shown.replace(",", "."));
   const valid = shown.trim() !== "" && Number.isFinite(n) && n >= 0 && n <= 50 && Math.abs(Math.round(n * 1000) - n * 1000) < 1e-6;
@@ -61,8 +63,8 @@ function AdminFee() {
     if (!s) return;
     setError(""); setMsg("");
     try {
-      await api("/api/accounting/settings", { method: "PUT", body: { gst: s.gst, qst: s.qst, paymentTermsDays: s.paymentTermsDays, invoicePrefix: s.invoicePrefix, adminFee: { enabled, percent: n } } });
-      setOn(null); setPct(null); setMsg(l("Enregistré. S'applique aux factures créées à partir de maintenant.", "Saved. Applies to invoices created from now on."));
+      await api("/api/accounting/settings", { method: "PUT", body: { gst: s.gst, qst: s.qst, paymentTermsDays: s.paymentTermsDays, invoicePrefix: s.invoicePrefix, adminFee: { enabled, percent: n, mode } } });
+      setOn(null); setPct(null); setMd(null); setMsg(l("Enregistré. S'applique aux factures créées à partir de maintenant.", "Saved. Applies to invoices created from now on."));
       await qc.invalidateQueries({ queryKey: ["acct-settings-full"] }); await qc.invalidateQueries({ queryKey: ["acct-settings"] });
     } catch (e) { setError(errMsg(e)); }
   };
@@ -71,8 +73,13 @@ function AdminFee() {
       <h2 className="mb-2 text-sm font-semibold">{l("2. Frais d'administration", "2. Administration fee")}</h2>
       <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="h-4 w-4 accent-[var(--brand)]" checked={enabled} onChange={(e) => setOn(e.target.checked)} />{l("Ajouter les frais d'administration aux nouvelles factures", "Add the administration fee to new invoices")}</label>
       <div className="mt-2 flex items-center gap-2"><input className="input max-w-24" type="number" min="0" max="50" step="0.001" disabled={!enabled} value={shown} onChange={(e) => setPct(e.target.value)} aria-label={l("Pourcentage des frais d'administration", "Administration fee percent")} /><span className="text-sm">%</span></div>
+      <fieldset className="mt-3 space-y-1 text-sm" disabled={!enabled}>
+        <legend className="mb-1 text-xs font-medium">{l("Présentation sur la facture", "Presentation on the invoice")}</legend>
+        <label className="flex items-center gap-2"><input type="radio" name="fee-mode" checked={mode === "included"} onChange={() => setMd("included")} />{l("Inclus dans les tarifs (défaut) : le pourcentage est ajouté à chaque prix unitaire, aucune ligne de frais", "Included in the rates (default): the percent is added to each unit price, no fee line")}</label>
+        <label className="flex items-center gap-2"><input type="radio" name="fee-mode" checked={mode === "line"} onChange={() => setMd("line")} />{l("Ligne séparée sur la facture", "Separate line on the invoice")}</label>
+      </fieldset>
       <p className="mt-2 text-xs text-muted">{l("Ligne « Frais d'administration (5 %) » taxable (TPS/TVQ), calculée sur le total des autres lignes. Elle ne s'ajoute qu'aux factures créées après l'activation; les factures existantes ne changent pas. Un client peut être exempté dans sa fiche (onglet Facturation). Article QuickBooks dédié : Administration › QuickBooks.", "A taxable line (GST/QST) computed on the total of the other lines. Only invoices created after it is switched on get it; existing invoices do not change. A client can be exempt in its file (Billing tab). Dedicated QuickBooks item: Administration › QuickBooks.")}</p>
-      <button className="btn btn-primary mt-3" disabled={!s || !valid || (on === null && pct === null)} onClick={() => void save()}>{l("Enregistrer", "Save")}</button>
+      <button className="btn btn-primary mt-3" disabled={!s || !valid || (on === null && pct === null && md === null)} onClick={() => void save()}>{l("Enregistrer", "Save")}</button>
       {msg && <p className="mt-2 text-sm">{msg}</p>}
       {error && <p role="alert" className="mt-2 text-sm text-danger">{error}</p>}
     </section>

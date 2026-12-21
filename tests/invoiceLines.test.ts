@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { adminFeeAmount, adminFeeDescription, computeInvoice, computeWithAdminFee, DEFAULT_RATES } from "../packages/shared/src/billing.ts";
+import { adminFeeAmount, markupLines, markupPrice, DEFAULT_ADMIN_FEE, adminFeeDescription, computeInvoice, computeWithAdminFee, DEFAULT_RATES } from "../packages/shared/src/billing.ts";
 import { buildInvoiceLines, hoursGap, lineAmount, planLineEdit, taskLineDescription, type ItemForLine } from "../apps/instance/src/lib/invoiceLines.ts";
 import { pickHourlyRate } from "../apps/instance/src/lib/hourlyRate.ts";
 
@@ -86,5 +86,39 @@ describe("editing or deleting a draft releases the work (lot B #12, #14)", () =>
   it("hours worked against hours billed", () => {
     expect(hoursGap(3.5, 4)).toEqual({ worked: 3.5, billed: 4, gap: 0.5 });
     expect(hoursGap(null, 4)).toBeNull();
+  });
+});
+
+describe("administration fee included in the rates (default mode)", () => {
+  it("defaults to the included mode", () => { expect(DEFAULT_ADMIN_FEE.mode).toBe("included"); });
+  it("raises a 100 $ line to 105 $, no fee line, taxes on 105", () => {
+    const lines = markupLines([{ quantity: 1, unitPrice: 100, taxable: true }], 5);
+    expect(lines[0]!.unitPrice).toBe(105);
+    const r = computeWithAdminFee(lines, DEFAULT_RATES, null);
+    expect(r.feeLine).toBeNull();
+    expect(r.lines).toHaveLength(1);
+    expect(r.subtotal).toBe(105);
+    expect(r.gst).toBe(5.25);
+    expect(r.qst).toBe(10.47); // 105 x 9.975 %
+  });
+  it("same total as the separate line, to the rounding", () => {
+    const base = [{ quantity: 2, unitPrice: 100, taxable: true }, { quantity: 1, unitPrice: 50, taxable: true }]; // (old mode taxed the fee even on non-taxable lines; included mode keeps a non-taxable line non-taxable)
+    const sep = computeWithAdminFee(base, DEFAULT_RATES, 5);
+    const inc = computeWithAdminFee(markupLines(base, 5), DEFAULT_RATES, null);
+    expect(inc.total).toBe(sep.total);
+    // odd rates can differ by a few cents: each unit price is rounded, then the amount
+    const odd = [{ quantity: 1.5, unitPrice: 97.33, taxable: true }];
+    expect(Math.abs(computeWithAdminFee(markupLines(odd, 5), DEFAULT_RATES, null).total - computeWithAdminFee(odd, DEFAULT_RATES, 5).total)).toBeLessThanOrEqual(0.05);
+  });
+  it("an exempted invoice (no percent) keeps its price; rounding to the cent", () => {
+    expect(markupLines([{ unitPrice: 100 }], 0)[0]!.unitPrice).toBe(100);
+    expect(markupPrice(33.33, 5)).toBe(35);
+    expect(markupPrice(0.1, 5)).toBe(0.11);
+  });
+  it("is applied once by the caller: marking up never mutates its input and a final price is not re-marked by the compute", () => {
+    const src = [{ quantity: 1, unitPrice: 100, taxable: true }];
+    const once = markupLines(src, 5);
+    expect(src[0]!.unitPrice).toBe(100);
+    expect(computeWithAdminFee(once, DEFAULT_RATES, null).lines[0]!.unitPrice).toBe(105); // recomputing a draft's lines: still 105
   });
 });

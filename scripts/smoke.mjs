@@ -26,7 +26,7 @@ if (login.body?.stage === "password") {
 ok("login", login.status === 200 && login.body.stage === "ready", JSON.stringify(login.body));
 
 // Lot B: the administration fee (on by default for new invoices) is switched off for the older sections, whose totals assume no fee; the "Lot B facturation" section turns it on.
-const setAdminFee = async (enabled) => { const s0 = (await call("GET", "/api/accounting/settings")).body; return call("PUT", "/api/accounting/settings", { gst: s0.gst, qst: s0.qst, paymentTermsDays: s0.paymentTermsDays, invoicePrefix: s0.invoicePrefix, adminFee: { enabled, percent: 5 } }); };
+const setAdminFee = async (enabled, mode = "line") => { const s0 = (await call("GET", "/api/accounting/settings")).body; return call("PUT", "/api/accounting/settings", { gst: s0.gst, qst: s0.qst, paymentTermsDays: s0.paymentTermsDays, invoicePrefix: s0.invoicePrefix, adminFee: { enabled, percent: 5, mode } }); };
 await setAdminFee(false);
 
 // ---- Clients ----
@@ -1621,6 +1621,18 @@ ok("assignee filter accepts several people", (await call("GET", `/api/tasks?assi
   ok("lot B: client flag adminFeeEnabled", (await call("PATCH", `/api/clients/${noFee}`, { adminFeeEnabled: false })).status === 200);
   const nf = (await post("/api/accounting/invoices", { clientId: noFee, lines: [{ description: "SMOKE lotb sans frais", quantity: 1, unitPrice: 100, taxable: true }] })).body.id;
   ok("lot B: no fee line for a client that opted out", !(await call("GET", `/api/accounting/invoices/${nf}`)).body.lines.some((x) => x.kind === "admin_fee"));
+  // Fee included in the rates (the default mode): unit price x 1.05, no fee line, taxes on the raised prices, an edit never marks up twice.
+  ok("frais inclus: mode saved", (await setAdminFee(true, "included")).status === 200 && (await call("GET", "/api/accounting/settings")).body.adminFee?.mode === "included");
+  const inc = (await post("/api/accounting/invoices", { clientId: bc, lines: [{ description: "SMOKE inclus", quantity: 2, unitPrice: 100, taxable: true }] })).body.id;
+  const di = (await call("GET", `/api/accounting/invoices/${inc}`)).body;
+  ok("frais inclus: prix majoré (100 -> 105), aucune ligne de frais, taxes sur 105", di.adminFeeMode === "included" && di.lines.length === 1 && Number(di.lines[0].unitPrice) === 105 && Number(di.lines[0].amount) === 210 && Number(di.subtotal) === 210 && Number(di.gst) === 10.5 && !di.lines.some((x) => x.kind === "admin_fee"), JSON.stringify([di.lines, di.subtotal, di.gst]));
+  await call("PUT", `/api/accounting/invoices/${inc}`, { lines: di.lines.map((x) => ({ id: x.id, description: x.description, quantity: Number(x.quantity), unitPrice: Number(x.unitPrice), taxable: x.taxable })) });
+  const di2 = (await call("GET", `/api/accounting/invoices/${inc}`)).body;
+  ok("frais inclus: modifier un brouillon ne majore pas deux fois", Number(di2.lines[0].unitPrice) === 105 && Number(di2.subtotal) === 210 && di2.lines.length === 1, JSON.stringify(di2.lines));
+  const incPdf = await fetch(BASE + "/api/accounting/invoices/preview-pdf", { method: "POST", headers: { "content-type": "application/json", cookie }, body: JSON.stringify({ clientId: bc, invoiceId: inc, lines: di2.lines.map((x) => ({ description: x.description, quantity: Number(x.quantity), unitPrice: Number(x.unitPrice), taxable: x.taxable })) }) });
+  ok("frais inclus: aperçu PDF d'un brouillon", incPdf.status === 200);
+  const nfi = (await post("/api/accounting/invoices", { clientId: noFee, lines: [{ description: "SMOKE inclus exempté", quantity: 1, unitPrice: 100, taxable: true }] })).body.id;
+  ok("frais inclus: client exempté garde son prix", Number((await call("GET", `/api/accounting/invoices/${nfi}`)).body.lines[0].unitPrice) === 100);
   await setAdminFee(false);
 }
 

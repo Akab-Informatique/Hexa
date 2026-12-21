@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { z } from "zod";
-import { adminFeeDescription, aging, computeWithAdminFee, dueAfterSent, roundCents, todayISO } from "@hexa/shared/billing";
+import { adminFeeDescription, aging, computeWithAdminFee, markupLines, dueAfterSent, roundCents, todayISO } from "@hexa/shared/billing";
 import { pool } from "../db.ts";
 import { audit } from "../auth/access.ts";
 import { requirePermission, type Env } from "../auth/session.ts";
@@ -216,10 +216,13 @@ async function newInvoice(clientId: string, userId: string, lines: WriteLine[], 
   const due = o.dueDate ?? dueAfterSent(today, pre?.terms ?? await termsOf(clientId));
   const number = await allocateNumber(tx, "invoice", s.invoicePrefix, s.invoiceDigits);
   const feeApplies = await feeAppliesFor(clientId, s, tx);
+  // 'included' (default): the percent is added once to each unit price, here, and no fee line exists. 'line': the old separate line.
+  const mode = feeApplies && s.adminFee.mode !== "line" ? "included" : "line";
+  const written = mode === "included" ? markupLines(lines, s.adminFee.percent) : lines;
   const r = await tx.query(
-    "insert into invoices (number, client_id, issue_date, due_date, due_manual, po_number, notes, created_by, admin_fee_applies) values ($1,$2,$3,$4,$5,$6,$7,$8,$9) returning id",
-    [number, clientId, o.issueDate ?? today, due, Boolean(o.dueDate), o.poNumber ?? "", o.notes ?? "", userId, feeApplies]);
-  await writeInvoiceLines(r.rows[0].id, lines, tx, s, feeApplies);
+    "insert into invoices (number, client_id, issue_date, due_date, due_manual, po_number, notes, created_by, admin_fee_applies, admin_fee_mode) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning id",
+    [number, clientId, o.issueDate ?? today, due, Boolean(o.dueDate), o.poNumber ?? "", o.notes ?? "", userId, feeApplies, mode]);
+  await writeInvoiceLines(r.rows[0].id, written, tx, s, feeApplies && mode === "line");
   return r.rows[0].id as string;
 }
 
@@ -314,13 +317,14 @@ invoicingRoutes.post("/invoices/preview-pdf", requirePermission("accounting.invo
     if (!rows.length) throw new Fail(404, "no_items");
     lines = buildInvoiceLines(rows.map(toItem));
   }
-  let number: string | undefined, adminFee: boolean | undefined;
+  let number: string | undefined, adminFee: boolean | undefined, mode: "line" | "included" | undefined;
   if (d.invoiceId) {
-    const inv = (await pool.query("select number, admin_fee_applies, client_id from invoices where id = $1", [d.invoiceId])).rows[0];
+    const inv = (await pool.query("select number, admin_fee_applies, admin_fee_mode, client_id from invoices where id = $1", [d.invoiceId])).rows[0];
     if (!inv || inv.client_id !== d.clientId) throw new Fail(404, "not_found");
-    number = inv.number; adminFee = d.adminFee ?? inv.admin_fee_applies;
+    number = inv.number; adminFee = d.adminFee ?? inv.admin_fee_applies; mode = inv.admin_fee_mode;
   }
-  const p = await previewInvoicePdf(d.clientId, lines, { ...d, number, adminFee: d.invoiceId ? adminFee : d.adminFee });
+  // Lines of a draft on screen already carry the included fee (final prices): drawn as they are.
+  const p = await previewInvoicePdf(d.clientId, lines, { ...d, number, adminFee: d.invoiceId ? adminFee : d.adminFee, mode, final: Boolean(d.invoiceId && d.lines) });
   return new Response(new Uint8Array(p.buffer), { headers: pdfHeaders(p.filename, true) });
 });
 
@@ -391,7 +395,9 @@ invoicingRoutes.post("/invoices/from-items", requirePermission("accounting.invoi
     if (d.preview) {
       const ls = toLines(rows);
       const feeOn = await feeAppliesFor(clientId, s);
-      const calc = computeWithAdminFee(ls.map((l) => ({ quantity: l.quantity, unitPrice: l.unitPrice, taxable: l.taxable })), s, feeOn ? s.adminFee.percent : null);
+      const incl = feeOn && s.adminFee.mode !== "line";
+      const base = incl ? markupLines(ls, s.adminFee.percent) : ls;
+      const calc = computeWithAdminFee(base.map((l) => ({ quantity: l.quantity, unitPrice: l.unitPrice, taxable: l.taxable })), s, feeOn && !incl ? s.adminFee.percent : null);
       preview.push({ clientId, name: cl.name, count: rows.length, lines: ls.length + (calc.feeLine ? 1 : 0), adminFee: calc.fee, subtotal: calc.subtotal, gst: calc.gst, qst: calc.qst, total: calc.total, dueDate: o.dueDate ?? dueAfterSent(todayISO(), terms), poRequired: cl.po_required, defaultNotes: cl.invoice_notes, deliver: can.ok ? null : can.reason, recipient: (await billingRecipient(clientId)).email });
       continue;
     }
@@ -446,7 +452,7 @@ invoicingRoutes.put("/invoices/:id", requirePermission("accounting.invoices.edit
   let released = 0;
   try {
     await db.query("begin");
-    const inv = (await db.query("select status, due_date, number, admin_fee_applies from invoices where id = $1 for update", [id])).rows[0];
+    const inv = (await db.query("select status, due_date, number, admin_fee_applies, admin_fee_mode from invoices where id = $1 for update", [id])).rows[0];
     if (!inv) { await db.query("rollback"); return c.json({ error: "not_found" }, 404); }
     if (inv.status !== "draft") { await db.query("rollback"); return c.json({ error: "only_drafts_can_be_edited" }, 409); }
     const before = await linesSnapshot(db, id);
@@ -461,11 +467,13 @@ invoicingRoutes.put("/invoices/:id", requirePermission("accounting.invoices.edit
     if (plan.release.length) released = (await db.query("update billing_items set status = 'approved', invoice_id = null where id = any($1::uuid[]) and invoice_id = $2 and status = 'invoiced'", [plan.release, id])).rowCount ?? 0;
     const lines: WriteLine[] = incoming.map((l) => ({ ...l, id: l.id && plan.keep.has(l.id) ? l.id : undefined, billingItemId: undefined, billingItemIds: l.id ? plan.keep.get(l.id) ?? [] : [] }));
     // The fee toggle: off is always allowed; on only while the firm has the fee on.
-    const feeApplies = d.adminFeeApplies === undefined ? Boolean(inv.admin_fee_applies) : d.adminFeeApplies && s.adminFee.enabled;
+    // An invoice with the fee included keeps it: its prices are final, the toggle does not apply to it (no double markup, no un-marking).
+    const included = inv.admin_fee_mode === "included";
+    const feeApplies = included || d.adminFeeApplies === undefined ? Boolean(inv.admin_fee_applies) : d.adminFeeApplies && s.adminFee.enabled;
     // A due date the user changed is theirs: it is not recomputed when the invoice goes out.
     const manual = d.dueDate !== undefined && d.dueDate !== String(inv.due_date).slice(0, 10);
     await db.query("update invoices set issue_date = coalesce($2, issue_date), due_date = coalesce($3, due_date), due_manual = due_manual or $4, po_number = coalesce($5, po_number), notes = coalesce($6, notes), admin_fee_applies = $7 where id = $1", [id, d.issueDate ?? null, d.dueDate ?? null, manual, d.poNumber ?? null, d.notes ?? null, feeApplies]);
-    await writeInvoiceLines(id, lines, db, s, feeApplies);
+    await writeInvoiceLines(id, lines, db, s, feeApplies && !included);
     const after = await linesSnapshot(db, id);
     const tot = (await db.query("select subtotal, gst, qst, total from invoices where id = $1", [id])).rows[0];
     await db.query("commit");

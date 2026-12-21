@@ -1,4 +1,4 @@
-import { adminFeeDescription, computeWithAdminFee, dueAfterSent, roundCents, todayISO } from "@hexa/shared/billing";
+import { adminFeeDescription, computeWithAdminFee, markupLines, dueAfterSent, roundCents, todayISO } from "@hexa/shared/billing";
 import { getSetting, pool } from "../db.ts";
 import * as license from "../license.ts";
 import { settings } from "../routes/accounting.ts";
@@ -52,13 +52,16 @@ export interface PreviewLine { description: string; quantity: number; unitPrice:
  * The PDF of an invoice that does not exist yet (approved work about to be invoiced): drawn by the same generator, watermarked,
  * with the number the next invoice would get shown but NOT taken from the sequence. Nothing is written.
  */
-export async function previewInvoicePdf(clientId: string, lines: PreviewLine[], o: { issueDate?: string; dueDate?: string; poNumber?: string; notes?: string; lang?: "fr" | "en"; number?: string; adminFee?: boolean }): Promise<BuiltPdf> {
+export async function previewInvoicePdf(clientId: string, lines: PreviewLine[], o: { issueDate?: string; dueDate?: string; poNumber?: string; notes?: string; lang?: "fr" | "en"; number?: string; adminFee?: boolean; mode?: "line" | "included"; final?: boolean }): Promise<BuiltPdf> {
   const cl = (await pool.query("select name, invoice_lang, terms_days, address, city, province, postal_code, admin_fee_enabled from clients where id = $1", [clientId])).rows[0];
   if (!cl) throw new ServiceError(404, "not_found");
   const rates = await settings();
   // The fee line is computed here (never taken from the lines sent): the same rule as the invoice itself.
   const percent = (o.adminFee ?? (rates.adminFee.enabled && cl.admin_fee_enabled !== false)) ? rates.adminFee.percent : null;
-  const calc = computeWithAdminFee(lines.map((l) => ({ quantity: l.quantity, unitPrice: l.unitPrice, taxable: l.taxable, ...(l.amount !== undefined ? { amount: l.amount } : {}) })), rates, percent);
+  // 'included': the percent goes into the unit prices (unless the lines are a draft's own, already final) and no fee line is drawn.
+  const included = percent != null && (o.mode ?? (rates.adminFee.mode === "line" ? "line" : "included")) === "included";
+  if (included && !o.final) lines = markupLines(lines, percent!);
+  const calc = computeWithAdminFee(lines.map((l) => ({ quantity: l.quantity, unitPrice: l.unitPrice, taxable: l.taxable, ...(l.amount !== undefined ? { amount: l.amount } : {}) })), rates, included ? null : percent);
   const allLines = calc.feeLine ? [...lines, { description: adminFeeDescription(percent!), quantity: 1, unitPrice: calc.fee, taxable: true }] : lines;
   const number = o.number ?? await previewNumber("invoice", rates.invoicePrefix, rates.invoiceDigits);
   const lang = o.lang ?? (cl.invoice_lang === "en" ? "en" : "fr");
