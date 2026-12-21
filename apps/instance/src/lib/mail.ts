@@ -23,7 +23,7 @@ export async function sendMail(mail: Mail): Promise<{ sent: number; failed: { em
   const failed = mail.to.filter((r) => !validEmail(r.email)).map((r) => ({ email: r.email, error: "invalid_address" }));
   let sent = 0;
   const from = mail.from ?? { email: m.config.senderEmail, name: mail.fromName?.trim() || m.config.senderName || undefined };
-  if (m.config.transport === "smtp") return sendSmtp(mail, to, failed, from, m.config, m.secrets.apiKey, m.secrets.secretKey);
+  if (m.config.transport === "smtp") return sendSmtp(mail, to, failed, from, m.config, String(m.secrets.apiKey).trim(), String(m.secrets.secretKey).trim());
   const addrs = (l: Recipient[] | undefined) => (l ?? []).filter((r) => validEmail(r.email)).map((r) => ({ Email: r.email.trim(), ...(r.name ? { Name: r.name } : {}) }));
   const cc = addrs(mail.cc), bcc = addrs(mail.bcc);
   // The API takes up to 50 messages a call.
@@ -31,7 +31,7 @@ export async function sendMail(mail: Mail): Promise<{ sent: number; failed: { em
     const chunk = to.slice(i, i + 50);
     const res = await http(`${URLS.mailjet()}/v3.1/send`, {
       method: "POST",
-      headers: { "content-type": "application/json", authorization: `Basic ${Buffer.from(`${m.secrets.apiKey}:${m.secrets.secretKey}`).toString("base64")}` },
+      headers: { "content-type": "application/json", authorization: `Basic ${Buffer.from(`${String(m.secrets.apiKey).trim()}:${String(m.secrets.secretKey).trim()}`).toString("base64")}` },
       body: JSON.stringify({ Messages: chunk.map((r) => ({
         From: { Email: from.email, ...(from.name ? { Name: from.name } : {}) }, To: [{ Email: r.email, ...(r.name ? { Name: r.name } : {}) }],
         ...(cc.length ? { Cc: cc } : {}), ...(bcc.length ? { Bcc: bcc } : {}),
