@@ -149,15 +149,33 @@ export async function stopTimer(userId: string, discardUnder = MIN_TIMER_SECONDS
 
 export interface TimerStopWarning { code: "timer_stopped_not_saved"; minutes: number }
 
+/** Minutes this user's timer (running or paused) on the task would record if stopped now, null when none or under the 5-minute rule (nothing to lose). Same rounding as stopTimer. */
+export async function myTimerMinutesOn(userId: string, taskId: string): Promise<number | null> {
+  const r = (await pool.query("select started_at, coalesce(paused_at, clock_timestamp()) as stopped_at from task_timers where user_id = $1 and task_id = $2", [userId, taskId])).rows[0];
+  if (!r) return null;
+  const sec = Math.max(0, Math.floor((new Date(r.stopped_at).getTime() - new Date(r.started_at).getTime()) / 1000));
+  return sec < MIN_TIMER_SECONDS ? null : Math.max(1, Math.ceil(sec / 60));
+}
+
+/** "Close without saving": removes this user's timer on the task, no entry; audited with the minutes thrown away. */
+async function discardMyTimer(userId: string, taskId: string) {
+  const gone = (await pool.query("delete from task_timers where user_id = $1 and task_id = $2 returning started_at, coalesce(paused_at, clock_timestamp()) as stopped_at", [userId, taskId])).rows[0];
+  if (!gone) return;
+  const sec = Math.max(0, Math.floor((new Date(gone.stopped_at).getTime() - new Date(gone.started_at).getTime()) / 1000));
+  await audit("task.timer_discarded_on_close", { userId, target: taskId, detail: { seconds: sec, minutes: sec < MIN_TIMER_SECONDS ? 0 : Math.max(1, Math.ceil(sec / 60)) } });
+}
+
 /**
  * Closing a task ends EVERY timer (running or paused, any user) on it, exactly like Stop (stopTimer: same minutes, rounding,
- * minimum and week carry-over). If the entry cannot be written (e.g. no open week), the timer is still removed so it never
- * lingers, and a warning with the lost minutes is returned: closing the task is never blocked.
+ * minimum and week carry-over). The closing user's own timer is thrown away instead when opts.discardFor is that user ("close without
+ * saving", confirmed by the person); other people's timers cannot be asked, so they are always saved. If an entry cannot be written
+ * (e.g. no open week), the timer is still removed so it never lingers, and a warning with the lost minutes is returned: closing is never blocked.
  */
-export async function stopTimersForTask(taskId: string): Promise<TimerStopWarning | null> {
+export async function stopTimersForTask(taskId: string, opts: { discardFor?: string } = {}): Promise<TimerStopWarning | null> {
   let lost = 0, failed = false;
   for (const r of (await pool.query("select user_id from task_timers where task_id = $1", [taskId])).rows) {
     const uid = r.user_id as string;
+    if (opts.discardFor === uid) { await discardMyTimer(uid, taskId); continue; }
     try { await stopTimer(uid); }
     catch {
       failed = true;

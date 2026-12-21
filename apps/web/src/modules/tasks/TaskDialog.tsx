@@ -11,7 +11,7 @@ import { Modal } from "../../components/ui";
 import FilePreview from "../../components/FilePreview";
 import MergeTasksDialog from "./MergeTasksDialog";
 import { TaskTypeBadge, type TaskRow } from "./TasksPage";
-import { AddTimeDialog, autoStartPref, clock, EditTimeDialog, LogTimeDialog, minLabel, setAutoStartPref, useElapsed, useTimerActions, useTimerState, timerLostMsg, SHORT_NOTICE, type Stopped, type TaskTimeEntry } from "./timer";
+import { AddTimeDialog, autoStartPref, clock, EditTimeDialog, LogTimeDialog, minLabel, setAutoStartPref, useElapsed, useTimerActions, useTimerState, useTaskPatch, SHORT_NOTICE, type Stopped, type TaskTimeEntry } from "./timer";
 
 interface Full extends TaskRow {
   description: string; startDate: string | null; estimateMinutes: number | null; visibility: string; waitsForId: string | null; waitsForTitle: string | null;
@@ -59,6 +59,7 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
   const [pickEntry, setPickEntry] = useState<TaskTimeEntry | null>(null); // administrator: one entry picked, to edit or delete
   const isTimeAdmin = can("mytools.timesheet.adminedit");
   const [addTime, setAddTime] = useState(false);
+  const { patchTask, dialog: closeDialog } = useTaskPatch();
   const [closing, setClosing] = useState(false);
   const [short, setShort] = useState(false); // last stop was under 5 min: nothing recorded
   const closeOk = useRef(false);
@@ -131,7 +132,7 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
   const save = async () => {
     const v = form as Record<string, unknown>;
     // Completing a task with time not yet entered: ask what to do with it.
-    if (taskId && t && v.status === "done" && t.status !== "done" && timer.enabled && ((runHere && elapsed >= MIN_TIMER_SECONDS) || pendingHere.length > 0) && !closeOk.current) { setClosing(true); return; }
+    if (taskId && t && v.status === "done" && t.status !== "done" && timer.enabled && pendingHere.length > 0 && !closeOk.current) { setClosing(true); return; }
     // Changing the client moves the task's time with it: say how much, and what is already invoiced and stays.
     if (taskId && t && v.clientId && v.clientId !== t.clientId && !clientOk.current) {
       try { const im = await api<{ total: number; movable: number; billed: number }>(`/api/tasks/${taskId}/client-change-impact?to=${String(v.clientId)}`); if (im.total > 0) { setImpact(im); return; } }
@@ -156,9 +157,9 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
     };
     try {
       if (taskId) {
-        const res = await api<{ warning?: { code: string; count?: number; minutes?: number } }>(`/api/tasks/${taskId}`, { method: "PATCH", body });
-        if (res?.warning?.code === "timer_stopped_not_saved") window.alert(timerLostMsg(res.warning.minutes ?? 0, l));
-        if (res?.warning?.code === "billed_time_not_moved") window.alert(l(`${(res.warning.count ?? 0)} entrée(s) de temps déjà facturée(s) sont restées sur l'ancien client.`, `${(res.warning.count ?? 0)} time entr${(res.warning.count ?? 0) > 1 ? "ies" : "y"} already invoiced stayed with the previous client.`));
+        const res = await patchTask(taskId, body); // asks first when my timer runs here and the task is being closed
+        if (!res) return; // cancelled: the task stays open, the timer keeps running
+        if (res.warning?.code === "billed_time_not_moved") window.alert(l(`${(res.warning.count ?? 0)} entrée(s) de temps déjà facturée(s) sont restées sur l'ancien client.`, `${(res.warning.count ?? 0)} time entr${(res.warning.count ?? 0) > 1 ? "ies" : "y"} already invoiced stayed with the previous client.`));
       } else {
         const made = await api<{ id: string }>("/api/tasks", { body });
         if (mail) {
@@ -324,6 +325,7 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
       {changeClient && taskId && t && <ChangeClientDialog taskId={taskId} fromId={t.clientId} fromName={t.clientName} onClose={() => setChangeClient(false)} onDone={async () => { setChangeClient(false); await refresh(); }} />}
       {pickEntry && <AdminEntryDialog entry={pickEntry} onClose={() => setPickEntry(null)} onEdit={() => { setEditEntry(pickEntry); setPickEntry(null); }} onDeleted={async () => { setPickEntry(null); await refresh(); }} />}
       {editEntry && <EditTimeDialog entry={editEntry} onClose={() => { setEditEntry(null); void detail.refetch(); }} />}
+      {closeDialog}
       {closing && (
         <Modal title={l("Du temps n'est pas saisi", "Some time is not logged")} onClose={() => setClosing(false)}>
           <p className="mb-4 text-sm text-muted">{runHere ? l("Le chrono tourne encore sur cette tâche. ", "The timer is still running on this task. ") : ""}{pendingHere.length > 0 ? l(`Il reste ${minLabel(pendingHere.reduce((a, x) => a + x.minutes, 0))} à saisir.`, `${minLabel(pendingHere.reduce((a, x) => a + x.minutes, 0))} left to log.`) : ""}</p>

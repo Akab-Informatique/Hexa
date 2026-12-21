@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarOff, ChevronLeft, ChevronRight, GripVertical, Lock, Plus, Repeat, RotateCcw, Star } from "lucide-react";
 import { api } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
-import { afterTaskPatch } from "./timer";
+import { useTaskPatch } from "./timer";
 import { addDays, fmtDate, hours, todayISO, useL, useLocale } from "../../lib/l";
 import { Chip, Empty, errMsg, Tabs } from "../../components/kit";
 import { Modal, PageHeader } from "../../components/ui";
@@ -144,7 +144,8 @@ function MyDay({ onOpen, onNew }: { onOpen: (id: string) => void; onNew: (defaul
   const refresh = async () => { await qc.invalidateQueries({ queryKey: ["pipeline"] }); await qc.invalidateQueries({ queryKey: ["tasks"] }); await qc.invalidateQueries({ queryKey: ["w-open-tasks"] }); };
   const act = async (fn: () => Promise<unknown>) => { try { setError(""); await fn(); await refresh(); } catch (e) { setError(errMsg(e)); } };
   const act2 = act;
-  const done = (id: string) => act(async () => afterTaskPatch(qc, await api(`/api/tasks/${id}`, { method: "PATCH", body: { status: "done" } }), l));
+  const { patchTask, dialog: closeDialog } = useTaskPatch();
+  const done = (id: string) => act(async () => { await patchTask(id, { status: "done" }); });
   const start = (id: string) => act(() => api(`/api/tasks/${id}`, { method: "PATCH", body: { status: "doing" } }));
   const check = (id: string) => act(() => api(`/api/pipeline/tasks/${id}/check`, { body: { date } }));
 
@@ -275,6 +276,7 @@ function MyDay({ onOpen, onNew }: { onOpen: (id: string) => void; onNew: (defaul
 
   return (
     <>
+      {closeDialog}
       {blockDlg && <BlockDialog date={date} draft={blockDlg} onClose={() => setBlockDlg(null)} onDone={async () => { setBlockDlg(null); await refresh(); }} />}
       <div className="mb-4 flex flex-wrap items-center gap-2">
         <button className="btn !p-2" onClick={() => setDate(addDays(date, -1))} aria-label="prev"><ChevronLeft size={16} /></button>
@@ -311,12 +313,14 @@ function Board({ onOpen }: { onOpen: (id: string) => void }) {
   const [scope, setScope] = useState<"me" | "all">("me");
   const [dragId, setDragId] = useState<string | null>(null);
   const board = useQuery({ queryKey: ["pipeline", "board", scope], queryFn: () => api<TaskRow[]>(`/api/tasks?${scope === "me" ? "assignee=me&" : ""}parent=none&status=all`) });
+  const { patchTask, dialog: closeDialog } = useTaskPatch();
   const move = async (id: string, status: string) => {
-    try { await afterTaskPatch(qc, await api(`/api/tasks/${id}`, { method: "PATCH", body: { status } }), l); await qc.invalidateQueries({ queryKey: ["pipeline"] }); await qc.invalidateQueries({ queryKey: ["tasks"] }); }
+    try { await patchTask(id, { status }); await qc.invalidateQueries({ queryKey: ["pipeline"] }); await qc.invalidateQueries({ queryKey: ["tasks"] }); }
     catch (e) { alert(errMsg(e)); }
   };
   return (
     <>
+      {closeDialog}
       <div className="mb-3 flex justify-end"><Tabs tabs={[{ key: "me", label: l("Mes tâches", "My tasks") }, { key: "all", label: l("Équipe", "Team") }]} value={scope} onChange={setScope} /></div>
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-5">
         {COLUMNS.map((s) => {

@@ -235,6 +235,7 @@ const T: Record<string, Pair> = {
   // ---- Timer ----
   task_closed_no_timer: ["Cette tâche est fermée : on ne peut pas y démarrer un chrono. Rouvrez-la d'abord.", "This task is closed: a timer cannot be started on it. Reopen it first."],
   timer_stopped_not_saved: ["Le chrono a été arrêté, mais le temps n'a pas pu être enregistré.", "The timer was stopped, but the time could not be saved."],
+  timer_running_confirm: ["Un chrono est en cours sur cette tâche : choisissez d'enregistrer ou non ce temps avant de fermer.", "A timer is running on this task: choose whether to save its time before closing."],
   timer_running: ["Un chronomètre est déjà en marche : arrêtez-le d'abord.", "A timer is already running: stop it first."],
   no_timer: ["Aucun chronomètre en marche.", "No timer is running."],
   // ---- Expenses ----
