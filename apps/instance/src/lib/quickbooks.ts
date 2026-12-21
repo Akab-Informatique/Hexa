@@ -307,9 +307,11 @@ async function prepare(i: DocTotals & { lines: DocLine[] }) {
   const s = await qbSettings();
   let taxCode = s.taxCodeId, exemptCode = s.exemptTaxCodeId;
   const needExempt = i.lines.some((l) => l.taxable === false);
-  if ((!taxCode && s.taxAuto) || (taxCode && !exemptCode && needExempt)) {
+  // Taxes with no code chosen: QuickBooks Canada refuses tax sent as plain lines, so the detected code is used even with auto off.
+  const autoCode = !taxCode && (s.taxAuto || Boolean(i.gst || i.qst));
+  if (autoCode || (taxCode && !exemptCode && needExempt)) {
     const d = await detectedCodes();
-    if (!taxCode && s.taxAuto) taxCode = d.taxable ?? "";
+    if (autoCode) taxCode = d.taxable ?? "";
     if (taxCode && !exemptCode) exemptCode = d.exempt ?? "";
   }
   const needDefault = i.lines.some((l) => !l.itemId) || (!taxCode && Boolean(i.gst || i.qst));
