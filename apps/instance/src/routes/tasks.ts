@@ -12,6 +12,7 @@ import { mailboxBase } from "../lib/microsoft.ts";
 import { ServiceError } from "../lib/services.ts";
 import { clientChangeImpact, clientChangeNote, moveTaskClient } from "../lib/taskClientChange.ts";
 import { repriceTaskItems, validRate } from "../lib/hourlyRate.ts";
+import { MergeError, mergeTasks } from "../lib/taskMerge.ts";
 import { relationView, type RelationKind } from "@hexa/shared/clientRelations";
 import { auth, body, buildUpdate, camel, camelRows, can, fail, isUuid } from "./util.ts";
 
@@ -55,14 +56,15 @@ const COLS: Record<string, string> = {
 const SELECT = `select t.*, a.name as assignee_name, ${ASSIGNEES_JSON}, cl.name as client_name,
                 (select count(*)::int from task_checklist k where k.task_id = t.id) as checklist_total,
                 (select count(*)::int from task_checklist k where k.task_id = t.id and k.done) as checklist_done,
-                (select count(*)::int from tasks s where s.parent_id = t.id) as subtask_total,
+                (select count(*)::int from tasks s where s.parent_id = t.id and s.merged_into_id is null) as subtask_total,
+                (select json_build_object('id', m.id, 'number', m.number, 'title', m.title) from tasks m where m.id = t.merged_into_id) as merged_into,
                 (w.id is not null and w.status <> 'done') as is_waiting, w.title as waits_for_title
            from tasks t left join users a on a.id = t.assignee_id left join clients cl on cl.id = t.client_id left join tasks w on w.id = t.waits_for_id`;
 
 taskRoutes.get("/", requirePermission(...VIEW), async (c) => {
   const me = auth(c).user.id;
   const q = c.req.query();
-  const where: string[] = [VISIBLE];
+  const where: string[] = [VISIBLE, "t.merged_into_id is null"]; // merged tasks are closed copies: never listed
   const args: unknown[] = [me];
   const arg = (v: unknown) => { args.push(v); return `$${args.length}`; };
 
@@ -111,7 +113,7 @@ taskRoutes.get("/counts", requirePermission(...VIEW), async (c) => {
   const r = await pool.query(
     `select t.task_type, count(*)::int as open, count(*) filter (where t.due_date < $2)::int as overdue,
             count(*) filter (where t.due_date between $2 and $3)::int as due_week
-       from tasks t where t.status <> 'done' and t.parent_id is null and ${VISIBLE} group by t.task_type`,
+       from tasks t where t.status <> 'done' and t.merged_into_id is null and t.parent_id is null and ${VISIBLE} group by t.task_type`,
     [auth(c).user.id, today, addDays(mon, 6)]);
   const out: Record<string, { open: number; overdue: number; dueWeek: number }> = { standard: { open: 0, overdue: 0, dueWeek: 0 }, impot: { open: 0, overdue: 0, dueWeek: 0 } };
   for (const x of r.rows) out[x.task_type as string] = { open: x.open, overdue: x.overdue, dueWeek: x.due_week };
@@ -196,7 +198,7 @@ taskRoutes.get("/:id", requirePermission(...VIEW), async (c) => {
   const [checklist, notes, subtasks, viewers, time] = await Promise.all([
     pool.query("select * from task_checklist where task_id = $1 order by position, id", [id]),
     pool.query("select n.*, u.name as user_name from task_notes n left join users u on u.id = n.user_id where n.task_id = $1 order by n.created_at", [id]),
-    pool.query("select id, title, status, assignee_id, due_date from tasks s where s.parent_id = $2 and (s.visibility = 'team' or s.created_by = $1 or exists (select 1 from task_assignees x where x.task_id = s.id and x.user_id = $1)) order by s.created_at", [auth(c).user.id, id]),
+    pool.query("select id, title, status, assignee_id, due_date from tasks s where s.parent_id = $2 and s.merged_into_id is null and (s.visibility = 'team' or s.created_by = $1 or exists (select 1 from task_assignees x where x.task_id = s.id and x.user_id = $1)) order by s.created_at", [auth(c).user.id, id]),
     pool.query("select u.id, u.name from task_viewers v join users u on u.id = v.user_id where v.task_id = $1", [id]),
     // Deliberate rule, narrower than time.ts (which keeps timesheets private to their owner and approvers): any viewer of a task
     // sees who logged how much and when, but only for the viewer's own entries or submitted/approved ones; drafts/rejected entries
@@ -232,6 +234,7 @@ taskRoutes.patch("/:id", requirePermission(...EDIT), async (c) => {
   const t = await loadForEdit(c, id);
   if (!t) return c.json({ error: "not_found" }, 404);
   if (t === "forbidden") return c.json({ error: "forbidden" }, 403);
+  if (t.merged_into_id) return fail(c, 409, "task_merged");
   const d = await body(c, TaskInput.partial());
   // Mandatory client: it cannot be removed; a task without one (legacy) only accepts the exempt fields until one is chosen.
   if (d.clientId !== undefined && !(await clientExists(d.clientId))) return c.json({ error: "client_required" }, 400);
@@ -336,6 +339,33 @@ taskRoutes.patch("/:id", requirePermission(...EDIT), async (c) => {
   return c.json({ ok: true, nextId: next, ...(moved && moved.notMoved ? { warning: { code: "billed_time_not_moved", count: moved.notMoved } } : {}) });
 });
 
+/** Merge tasks of the same client into this one (the target). Needs the right to edit every task involved (own tasks, or tasks.manage for anyone's). */
+taskRoutes.post("/:id/merge", requirePermission(...EDIT), async (c) => {
+  const id = c.req.param("id");
+  if (!isUuid(id)) return c.json({ error: "not_found" }, 404);
+  const { sourceIds } = await body(c, z.object({ sourceIds: z.array(z.string().uuid()).min(1).max(50) }));
+  if (sourceIds.includes(id)) return fail(c, 400, "merge_self");
+  for (const tid of [id, ...new Set(sourceIds)]) {
+    const t = await loadForEdit(c, tid);
+    if (!t) return c.json({ error: "not_found" }, 404);
+    if (t === "forbidden") return c.json({ error: "forbidden" }, 403);
+  }
+  const me = auth(c).user;
+  const db = await pool.connect();
+  try {
+    await db.query("begin");
+    const res = await mergeTasks(db, id, sourceIds, me.id, me.name ?? "—");
+    await repriceTaskItems(db, id); // the target's rate now applies to its pending time items
+    await db.query("commit");
+    await audit("task.merged", { userId: me.id, target: id, detail: { sourceIds: res.sources.map((s) => s.id), entries: res.entries, notes: res.notes, files: res.files, subtasks: res.subtasks } });
+    return c.json({ ok: true, ...res });
+  } catch (e) {
+    await db.query("rollback").catch(() => undefined);
+    if (e instanceof MergeError) return fail(c, e.status as 400, e.code);
+    throw e;
+  } finally { db.release(); }
+});
+
 /** Before saving a client change: how much of the task's time would follow, and how much is already on an invoice and stays. */
 taskRoutes.get("/:id/client-change-impact", requirePermission(...EDIT), async (c) => {
   const id = c.req.param("id");
@@ -394,6 +424,7 @@ taskRoutes.post("/:id/notes", requirePermission(...VIEW), async (c) => {
   if (!isUuid(id)) return c.json({ error: "not_found" }, 404);
   const visible = await pool.query("select 1 from tasks t where t.id = $2 and " + VISIBLE, [auth(c).user.id, id]);
   if (!visible.rowCount) return c.json({ error: "not_found" }, 404);
+  if ((await pool.query("select 1 from tasks where id = $1 and merged_into_id is not null", [id])).rowCount) return fail(c, 409, "task_merged");
   const { body: text, audience } = await body(c, z.object({ body: z.string().min(1).max(5000), audience: z.enum(["internal", "client"]).default("internal") }));
   if (audience === "client" && !can(c, ...EDIT)) return c.json({ error: "forbidden" }, 403);
   await pool.query("insert into task_notes (task_id, user_id, body, audience) values ($1, $2, $3, $4)", [id, auth(c).user.id, text, audience]);

@@ -287,6 +287,12 @@ const T: Record<string, Pair> = {
   // ---- Misc routes ----
   dependency_loop: ["Cette dépendance créerait une boucle.", "This dependency would create a loop."],
   task_depends_self: ["Une tâche ne peut pas dépendre d'elle-même.", "A task cannot depend on itself."],
+  merge_self: ["Une tâche ne peut pas être fusionnée dans elle-même.", "A task cannot be merged into itself."],
+  merge_nothing: ["Choisissez au moins une tâche à fusionner.", "Choose at least one task to merge."],
+  merge_client_mismatch: ["Les tâches à fusionner doivent appartenir au même client.", "Tasks to merge must belong to the same client."],
+  merge_already_merged: ["Une de ces tâches a déjà été fusionnée.", "One of these tasks was already merged."],
+  merge_into_subtask: ["Une tâche ne peut pas être fusionnée dans une de ses propres sous-tâches.", "A task cannot be merged into one of its own sub-tasks."],
+  task_merged: ["Cette tâche a été fusionnée dans une autre : elle est en lecture seule.", "This task was merged into another one: it is read-only."],
   task_waiting: ["Cette tâche attend une autre tâche qui n'est pas terminée.", "This task is waiting for another task that is not done."],
   checklist_incomplete: ["Terminez d'abord la liste de vérification.", "Complete the checklist first."],
   dashboard_locked: ["Ce tableau de bord est verrouillé.", "This dashboard is locked."],

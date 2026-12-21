@@ -1803,5 +1803,29 @@ ok("assignee filter accepts several people", (await call("GET", `/api/tasks?assi
   void en7;
 }
 
+// ---- Fusion de tâches ----
+{
+  const m1 = await call("POST", "/api/tasks", { title: "SMOKE fusion cible", clientId: cid });
+  const m2 = await call("POST", "/api/tasks", { title: "SMOKE fusion source", clientId: cid });
+  const e1 = await call("POST", "/api/time/entries", { workDate: "2026-07-14", typeKey: "work", minutes: 30, clientId: cid, taskId: m1.body.id, description: "SMOKE m1" });
+  const e2 = await call("POST", "/api/time/entries", { workDate: "2026-07-14", typeKey: "work", minutes: 45, clientId: cid, taskId: m2.body.id, description: "SMOKE m2" });
+  await call("POST", `/api/tasks/${m2.body.id}/notes`, { body: "SMOKE note source" });
+  ok("merge: entries created", e1.status === 201 && e2.status === 201, JSON.stringify([e1.body, e2.body]));
+  ok("merge into itself -> 400", (await call("POST", `/api/tasks/${m1.body.id}/merge`, { sourceIds: [m1.body.id] })).body?.error === "merge_self");
+  const other = await call("POST", "/api/clients", { name: "SMOKE Client Autre" });
+  const mo = await call("POST", "/api/tasks", { title: "SMOKE fusion autre client", clientId: other.body.id });
+  const bad = await call("POST", `/api/tasks/${m1.body.id}/merge`, { sourceIds: [mo.body.id] });
+  ok("merge between clients -> 409 merge_client_mismatch", bad.status === 409 && bad.body?.error === "merge_client_mismatch", JSON.stringify(bad.body));
+  const mg = await call("POST", `/api/tasks/${m1.body.id}/merge`, { sourceIds: [m2.body.id] });
+  ok("merge ok", mg.status === 200 && mg.body.entries === 2 - 1, JSON.stringify(mg.body));
+  const tgt = (await call("GET", `/api/tasks/${m1.body.id}`)).body;
+  ok("target holds both time entries and the source note + auto note", tgt.timeEntries.reduce((n, x) => n + x.minutes, 0) === 75 && tgt.notes.some((n) => n.body === "SMOKE note source") && tgt.notes.some((n) => n.body.startsWith("Fusionnée :")), JSON.stringify(tgt.timeEntries.length));
+  const src = (await call("GET", `/api/tasks/${m2.body.id}`)).body;
+  ok("merged source shows mergedInto and is closed", src.mergedInto?.id === m1.body.id && src.status === "done", JSON.stringify(src.mergedInto));
+  const listed = (await call("GET", "/api/tasks?status=all&q=SMOKE%20fusion")).body;
+  ok("merged source is no longer listed", listed.some((x) => x.id === m1.body.id) && !listed.some((x) => x.id === m2.body.id));
+  ok("merging an already merged task -> 409", (await call("POST", `/api/tasks/${m1.body.id}/merge`, { sourceIds: [m2.body.id] })).body?.error === "merge_already_merged");
+}
+
 console.log(failures ? `\n${failures} FAILED` : "\nall passed");
 process.exit(failures ? 1 : 0);

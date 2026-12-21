@@ -277,7 +277,7 @@ meetingRoutes.get("/trends", async (c) => {
               count(*) filter (where t.created_at::date <= $3 and (t.completed_at is null or t.completed_at::date > $3))::int as open_at_end,
               avg(extract(epoch from (t.completed_at - t.created_at)) / 86400) filter (where t.completed_at::date between $2 and $3) as avg_days,
               count(*) filter (where t.completed_at::date between $2 and $3 and t.completed_at - t.created_at <= interval '2 days')::int as within2
-         from tasks t where ${VIS}`, [me, start, end]);
+         from tasks t where ${VIS} and t.merged_into_id is null`, [me, start, end]);
     const x = r.rows[0];
     out.push({ weekStart: start, created: x.created, completed: x.completed, net: x.created - x.completed, openAtEnd: x.open_at_end, avgDays: x.avg_days == null ? null : Math.round(Number(x.avg_days) * 10) / 10, within2Pct: x.completed ? Math.round((x.within2 / x.completed) * 100) : null });
   }
