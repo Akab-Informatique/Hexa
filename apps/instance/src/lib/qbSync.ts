@@ -48,6 +48,15 @@ async function customerOf(inv: ClientRow, s: QbSettings): Promise<string> {
   return cu.Id;
 }
 
+/** Kind of the time behind an invoice line (needs alias l = invoice_lines): 't1' / 't2' for an "impôt" task of an individual / business client, 'time' for other time, null when the line holds no time. Mixed kinds give 'time'. */
+const TIME_KIND = `(select case when count(*) = 0 then null when count(distinct k) = 1 then min(k) else 'time' end from (
+    select case when t.task_type = 'impot' then (case c.client_type when 'individual' then 't1' when 'business' then 't2' else 'time' end) else 'time' end as k
+      from invoice_line_items li join billing_items b on b.id = li.billing_item_id and b.source = 'time'
+      left join timesheet_entries e on e.id = b.source_id left join tasks t on t.id = e.task_id left join clients c on c.id = b.client_id
+     where li.line_id = l.id) kk)`;
+const timeItem = (s: { timeItemId: string; taxT1ItemId: string; taxT2ItemId: string }, kind: string | null): string | null =>
+  kind ? ((kind === "t1" ? s.taxT1ItemId : kind === "t2" ? s.taxT2ItemId : "") || s.timeItemId || null) : null;
+
 const CL = "cl.name as client_name, cl.quickbooks_id as customer_id, cl.billing_email, cl.email as client_email, cl.address, cl.city, cl.province, cl.postal_code, cl.phone, cl.qb_sync_hash";
 
 /** `fresh`: the QuickBooks document was deleted there; create it again with a new requestid (QuickBooks would replay the old answer for the same one). */
@@ -60,6 +69,7 @@ export async function syncInvoice(id: string, userId: string | null, opts: { fre
   // The line's item is the one mapped to its service (null = the default item); time lines have no service. The administration fee line goes to its own item (adminFeeItemId), else the default one.
   const lines = (await pool.query(
     `select l.description, l.quantity, l.unit_price, l.taxable, l.kind,
+            ${TIME_KIND} as time_kind,
             (select sv.qb_item_id from invoice_line_items li join billing_items b on b.id = li.billing_item_id join services sv on sv.id = b.service_id
               where li.line_id = l.id and sv.qb_item_id is not null order by b.work_date nulls last, b.created_at limit 1) as qb_item_id
        from invoice_lines l where l.invoice_id = $1 order by l.position`, [id])).rows;
@@ -69,7 +79,7 @@ export async function syncInvoice(id: string, userId: string | null, opts: { fre
     const r = await pushInvoice({
       fresh: opts.fresh,
       number: inv.number, customerId, issueDate: String(inv.issue_date).slice(0, 10), dueDate: String(inv.due_date).slice(0, 10), note: inv.po_number ? `PO: ${inv.po_number}` : "", memo: String(inv.notes ?? ""),
-      email: inv.billing_email || inv.client_email || "", lines: lines.map((l) => ({ description: l.description, quantity: Number(l.quantity), unitPrice: Number(l.unit_price), taxable: l.taxable !== false, itemId: l.kind === "admin_fee" ? (s.adminFeeItemId || null) : (l.qb_item_id || null) })),
+      email: inv.billing_email || inv.client_email || "", lines: lines.map((l) => ({ description: l.description, quantity: Number(l.quantity), unitPrice: Number(l.unit_price), taxable: l.taxable !== false, itemId: l.kind === "admin_fee" ? (s.adminFeeItemId || null) : (l.qb_item_id || timeItem(s, l.time_kind) || null) })),
       gst: Number(inv.gst), qst: Number(inv.qst), gstRate: rates.gst, qstRate: rates.qst, existing: inv.quickbooks_id ? { id: inv.quickbooks_id } : undefined,
     });
     // After each send the totals are compared: a difference keeps the link but is shown, never hidden.
@@ -116,10 +126,11 @@ export async function syncCreditNote(id: string, userId: string | null, opts: { 
   if (cn.invoice_id) {
     const il = (await pool.query(
       `select l.description, l.kind,
+              ${TIME_KIND} as time_kind,
               (select sv.qb_item_id from invoice_line_items li join billing_items b on b.id = li.billing_item_id join services sv on sv.id = b.service_id
                 where li.line_id = l.id and sv.qb_item_id is not null order by b.work_date nulls last, b.created_at limit 1) as qb_item_id
          from invoice_lines l where l.invoice_id = $1 order by l.position`, [cn.invoice_id])).rows;
-    for (const x of il) if (!itemByDesc.has(x.description)) itemByDesc.set(x.description, x.kind === "admin_fee" ? (s.adminFeeItemId || null) : (x.qb_item_id || null));
+    for (const x of il) if (!itemByDesc.has(x.description)) itemByDesc.set(x.description, x.kind === "admin_fee" ? (s.adminFeeItemId || null) : (x.qb_item_id || timeItem(s, x.time_kind) || null));
   }
   try {
     const customerId = await customerOf(cn, s);
