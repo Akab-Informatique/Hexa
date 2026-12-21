@@ -260,7 +260,7 @@ export function receiptBytesMatch(type: string, b64: string): boolean {
 
 expenseRoutes.get("/items/:id/receipt", async (c) => {
   const r = (await pool.query("select i.receipt_name, i.receipt_type, i.receipt_b64, i.user_id from expense_items i where i.id::text = $1", [c.req.param("id")])).rows[0];
-  if (!r?.receipt_b64 || (r.user_id !== auth(c).user.id && !seesOthers(c))) return c.json({ error: "not found" }, 404);
+  if (!r?.receipt_b64 || (r.user_id !== auth(c).user.id && !seesOthers(c))) return c.json({ error: "not_found" }, 404);
   const type = ALLOWED_RECEIPT.test(r.receipt_type ?? "") ? r.receipt_type : "application/octet-stream";
   return new Response(Buffer.from(r.receipt_b64, "base64"), { headers: { "content-type": type, "x-content-type-options": "nosniff", "content-disposition": `inline; filename*=UTF-8''${encodeURIComponent(r.receipt_name ?? "receipt")}` } });
 });

@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/api";
 import { useL } from "../../lib/l";
-import { errMsg } from "../../components/kit";
+import { errCode, errMsg } from "../../components/kit";
 import { Modal } from "../../components/ui";
 import { codeText } from "../../admin/IntegrationPanels";
 import { EmailTemplatesDialog } from "./EmailTemplates";
@@ -27,12 +27,12 @@ export function RemindersDialog({ onClose }: { onClose: () => void }) {
   const save = async () => {
     setMsg(null);
     try { await api("/api/accounting/reminders/settings", { method: "PUT", body: { enabled: f.enabled, from: f.from || null, levels } }); await qc.invalidateQueries({ queryKey: ["reminder-settings"] }); setV(null); setMsg({ ok: true, text: l("Enregistré.", "Saved.") }); }
-    catch (e) { setMsg({ ok: false, text: codeText(errMsg(e, "Error"), l) }); }
+    catch (e) { setMsg({ ok: false, text: codeText(errCode(e), l) }); }
   };
   const run = async () => {
     setMsg(null);
     try { const r = await api<{ sent: number; skipped: number }>("/api/accounting/reminders/run", { body: {} }); setMsg({ ok: true, text: l(`${r.sent} rappel(s) envoyé(s), ${r.skipped} ignoré(s).`, `${r.sent} reminder(s) sent, ${r.skipped} skipped.`) }); }
-    catch (e) { setMsg({ ok: false, text: codeText(errMsg(e, "Error"), l) }); }
+    catch (e) { setMsg({ ok: false, text: codeText(errCode(e), l) }); }
   };
   return (
     <Modal title={l("Rappels automatiques", "Automatic reminders")} onClose={onClose}>

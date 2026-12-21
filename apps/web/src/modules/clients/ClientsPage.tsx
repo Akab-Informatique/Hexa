@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Plus, Search } from "lucide-react";
+import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight, Mail, Plus, Search } from "lucide-react";
 import { useDebounced } from "../../lib/useDebounced";
 import { api } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
@@ -133,7 +133,7 @@ export default function ClientsPage() {
   return (
     <>
       <PageHeader title={l("Clients", "Clients")} subtitle={l("Tous les clients du cabinet", "All the firm's clients")}
-        actions={can("clients.edit") && <button className="btn btn-primary" onClick={() => setCreating(true)}><Plus size={16} />{l("Nouveau client", "New client")}</button>} />
+        actions={(can("clients.edit") || can("mailing.mass.send")) && <div className="flex flex-wrap gap-2">{can("mailing.mass.send") && <Link to="/admin/mailing" className="btn"><Mail size={16} />{l("Envoyer un courriel à tous mes clients", "Email all my clients")}</Link>}{can("clients.edit") && <button className="btn btn-primary" onClick={() => setCreating(true)}><Plus size={16} />{l("Nouveau client", "New client")}</button>}</div>} />
       <Toolbar>
         <div className="relative min-w-[240px] flex-1">
           <Search size={15} className="pointer-events-none absolute left-3 top-3 text-muted" />

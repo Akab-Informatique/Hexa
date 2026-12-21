@@ -5,7 +5,7 @@ import { parseCents } from "@hexa/shared/productSale";
 import { api, ApiError } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { money, useL, useLocale } from "../../lib/l";
-import { Chip, confirmDo, Empty, errMsg, FormDialog, type FieldDef } from "../../components/kit";
+import { Chip, confirmDo, Empty, errCode, errMsg, FormDialog, type FieldDef } from "../../components/kit";
 import { PageHeader } from "../../components/ui";
 import { codeText } from "../clients/ContractWindow";
 
@@ -25,7 +25,7 @@ export default function ServicesPage() {
   const [error, setError] = useState("");
   const q = useQuery({ queryKey: ["svc-catalogue"], queryFn: () => api<Svc[]>("/api/services") });
   const refresh = () => qc.invalidateQueries({ queryKey: ["svc-catalogue"] });
-  const fail = (e: unknown) => setError(errMsg(e, "Error") === "service_in_use" ? l("Ce service est utilisé : désactivez-le.", "This service is in use: turn it off.") : errMsg(e, "Error") === "service_exists" ? l("Un service porte déjà ce nom.", "A service already has this name.") : codeText(errMsg(e, "Error"), l));
+  const fail = (e: unknown) => setError(errCode(e) === "service_in_use" ? l("Ce service est utilisé : désactivez-le.", "This service is in use: turn it off.") : errCode(e) === "service_exists" ? l("Un service porte déjà ce nom.", "A service already has this name.") : codeText(errCode(e), l));
   const fields: FieldDef[] = [
     { name: "name", label: ["Nom", "Name"], required: true, span: 2 },
     { name: "type", label: ["Type", "Type"], type: "select", required: true, options: [{ value: "recurring", label: ["Récurrent à prix fixe", "Recurring, fixed price"] }, { value: "product", label: ["Produit (vente unique)", "Product (one-time sale)"] }] },

@@ -197,14 +197,14 @@ export async function serviceItemId(): Promise<string> {
 
 // ---------------------------------------------------------------- Settings (integration config, all strings)
 export interface QbSettings {
-  defaultItemId: string; taxCodeId: string; exemptTaxCodeId: string; taxAuto: boolean; pushAt: "send" | "creation"; autoSync: boolean;
+  defaultItemId: string; adminFeeItemId: string; taxCodeId: string; exemptTaxCodeId: string; taxAuto: boolean; pushAt: "send" | "creation"; autoSync: boolean;
   sync: { customers: boolean; invoices: boolean; creditMemos: boolean; payments: boolean };
 }
 const on = (v: string | undefined) => v !== "0"; // every sync part is on unless switched off
 /** The QuickBooks integration config read into typed settings with their defaults (pure, unit-tested). */
 export function parseSettings(c: Record<string, string>): QbSettings {
   return {
-    defaultItemId: (c.defaultItemId ?? "").trim(), taxCodeId: (c.taxCodeId ?? "").trim(), exemptTaxCodeId: (c.exemptTaxCodeId ?? "").trim(), taxAuto: c.taxAuto === "1",
+    defaultItemId: (c.defaultItemId ?? "").trim(), adminFeeItemId: (c.adminFeeItemId ?? "").trim(), taxCodeId: (c.taxCodeId ?? "").trim(), exemptTaxCodeId: (c.exemptTaxCodeId ?? "").trim(), taxAuto: c.taxAuto === "1",
     pushAt: c.pushAt === "creation" ? "creation" : "send", autoSync: c.autoSync === "1",
     sync: { customers: on(c.syncCustomers), invoices: on(c.syncInvoices), creditMemos: on(c.syncCreditMemos), payments: on(c.syncPayments) },
   };

@@ -29,7 +29,7 @@ quickbooksRoutes.get("/status", SEE, async (c) => {
   const st = await qbSettings();
   const items = (await pool.query("select count(*)::int as n, max(synced_at) as at from quickbooks_items")).rows[0];
   return c.json({
-    defaultItemId: st.defaultItemId || null, exemptTaxCodeId: st.exemptTaxCodeId || null, taxAuto: st.taxAuto, pushAt: st.pushAt, sync: st.sync, items: items.n, itemsSyncedAt: items.at ?? null,
+    defaultItemId: st.defaultItemId || null, adminFeeItemId: st.adminFeeItemId || null, exemptTaxCodeId: st.exemptTaxCodeId || null, taxAuto: st.taxAuto, pushAt: st.pushAt, sync: st.sync, items: items.n, itemsSyncedAt: items.at ?? null,
     configured: Boolean(conn), connected: Boolean(conn?.connected), needsReauth: conn?.needsReauth ?? false, environment: conn?.environment ?? "sandbox", realmId: m.config.realmId ?? null, taxCodeId: m.config.taxCodeId ?? null,
     connectedAt: m.config.connectedAt ?? null, lastPull: m.config.lastPull ?? null, autoSync: m.config.autoSync === "1", redirectUri: config.publicUrl ? redirectUri(QB_CALLBACK) : null, linkedClients: counts.linked, clients: counts.total,
   });
@@ -63,7 +63,7 @@ quickbooksRoutes.get("/tax-codes", ADMIN, async (c) => c.json({ rows: await taxC
 const QbId = z.string().trim().regex(/^[A-Za-z0-9_-]{1,30}$/);
 quickbooksRoutes.put("/settings", ADMIN, async (c) => {
   const d = await body(c, z.object({
-    autoSync: z.boolean().optional(), defaultItemId: QbId.or(z.literal("")).optional(), taxCodeId: QbId.or(z.literal("")).optional(), exemptTaxCodeId: QbId.or(z.literal("")).optional(), taxAuto: z.boolean().optional(),
+    autoSync: z.boolean().optional(), defaultItemId: QbId.or(z.literal("")).optional(), adminFeeItemId: QbId.or(z.literal("")).optional(), taxCodeId: QbId.or(z.literal("")).optional(), exemptTaxCodeId: QbId.or(z.literal("")).optional(), taxAuto: z.boolean().optional(),
     pushAt: z.enum(["send", "creation"]).optional(),
     sync: z.object({ customers: z.boolean(), invoices: z.boolean(), creditMemos: z.boolean(), payments: z.boolean() }).partial().optional(),
   }).strict());
@@ -71,6 +71,7 @@ quickbooksRoutes.put("/settings", ADMIN, async (c) => {
   const cfg: Record<string, string> = {};
   if (d.autoSync !== undefined) cfg.autoSync = f(d.autoSync);
   if (d.defaultItemId !== undefined) cfg.defaultItemId = d.defaultItemId;
+  if (d.adminFeeItemId !== undefined) cfg.adminFeeItemId = d.adminFeeItemId;
   if (d.taxCodeId !== undefined) cfg.taxCodeId = d.taxCodeId;
   if (d.exemptTaxCodeId !== undefined) cfg.exemptTaxCodeId = d.exemptTaxCodeId;
   if (d.taxAuto !== undefined) cfg.taxAuto = f(d.taxAuto);

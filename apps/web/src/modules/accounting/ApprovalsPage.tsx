@@ -2,13 +2,14 @@ import { useState } from "react";
 import { InvoiceSendPreview } from "./PdfPreview";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, FileText, Pencil, Plus, RefreshCw, RotateCcw, X } from "lucide-react";
+import { Check, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, FileText, Pencil, Plus, RefreshCw, RotateCcw, Trash2, X } from "lucide-react";
 import { api } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { addDays, fmtDate, money, mondayOf, todayISO, useL, useLocale } from "../../lib/l";
 import { Chip, Empty, errMsg, FormDialog, Tabs, type FieldDef } from "../../components/kit";
 import { Modal, PageHeader } from "../../components/ui";
 import { ToInvoice } from "./ToInvoice";
+import { DraftInvoices } from "./DraftInvoices";
 import TaskDialog from "../tasks/TaskDialog";
 
 interface Item { id: string; clientId: string; clientName: string; contractId: string | null; contractName: string | null; source: string; description: string; quantity: number; unitPrice: number; status: string; excludedReason: string; workDate: string | null; createdByName: string | null; taskId?: string | null; taskTitle?: string | null }
@@ -46,14 +47,22 @@ export default function ApprovalsPage() {
   const [task, setTask] = useState<string | null>(null);
   const [msg, setMsg] = useState("");
   const [error, setError] = useState("");
+  const [taskType, setTaskType] = useState<"" | "standard" | "impot">(""); // work of ordinary tasks or of tax-return (impôt) tasks
   const { from, to } = f.range;
-  const q = useQuery({ queryKey: ["billing-items", f.tab, from, to], queryFn: () => api<Item[]>(`/api/accounting/billing-items?status=${f.tab}&from=${from}&to=${to}`) });
-  const sum = useQuery({ queryKey: ["billing-summary", from, to], queryFn: () => api<Summary>(`/api/accounting/billing-items/summary?from=${from}&to=${to}`) });
+  const q = useQuery({ queryKey: ["billing-items", f.tab, from, to, taskType], queryFn: () => api<Item[]>(`/api/accounting/billing-items?status=${f.tab}&from=${from}&to=${to}${taskType ? `&taskType=${taskType}` : ""}`) });
+  const sum = useQuery({ queryKey: ["billing-summary", from, to, taskType], queryFn: () => api<Summary>(`/api/accounting/billing-items/summary?from=${from}&to=${to}${taskType ? `&taskType=${taskType}` : ""}`) });
   const manage = can("accounting.approvals.manage");
   const rows = q.data ?? [];
   const refresh = async () => { await qc.invalidateQueries({ queryKey: ["billing-items"] }); await qc.invalidateQueries({ queryKey: ["billing-summary"] }); setSel([]); };
-  const run = async (fn: () => Promise<unknown>) => { try { setError(""); await fn(); await refresh(); } catch (e) { setError(errMsg(e, "Error")); } };
+  const run = async (fn: () => Promise<unknown>) => { try { setError(""); await fn(); await refresh(); } catch (e) { setError(errMsg(e)); } };
   const decide = (ids: string[], decision: "approve" | "exclude" | "restore", reason?: "billed" | "aside") => run(() => api("/api/accounting/billing-items/decision", { body: { ids, decision, reason } }));
+  /** Deletes unbilled lines after a confirmation (the time itself stays in the timesheet). Invoiced lines are refused by the server. */
+  const remove = async (ids: string[]) => {
+    if (!ids.length) return;
+    const hasTime = rows.some((r) => ids.includes(r.id) && r.source === "time");
+    if (!window.confirm(l(`Supprimer ${ids.length} ligne(s) à facturer ? Elles ne réapparaîtront pas.${hasTime ? " Le temps saisi n'est pas supprimé : il reste dans la feuille de temps et les rapports." : ""}`, `Delete ${ids.length} line(s) to bill? They will not come back.${hasTime ? " The logged time is not deleted: it stays in the timesheet and in the reports." : ""}`))) return;
+    setMsg(""); await run(async () => { const r = await api<{ deleted: number }>("/api/accounting/billing-items", { method: "DELETE", body: { ids } }); setMsg(l(`${r.deleted} ligne(s) supprimée(s).`, `${r.deleted} line(s) deleted.`)); });
+  };
   const patch = (id: string, body: object) => run(() => api(`/api/accounting/billing-items/${id}`, { method: "PATCH", body }));
   const tot = (x: Item) => x.quantity * x.unitPrice;
 
@@ -83,12 +92,16 @@ export default function ApprovalsPage() {
         <Tabs tabs={[{ key: "day", label: l("Jour", "Day") }, { key: "week", label: l("Semaine", "Week") }, { key: "month", label: l("Mois", "Month") }, { key: "custom", label: l("Personnalisé", "Custom") }]} value={f.period} onChange={(p) => f.set({ period: p, at: f.period === "custom" ? todayISO() : null, from: null, to: null })} />
         {f.period !== "custom" ? (<><button className="btn !p-2" onClick={() => f.shift(-1)} aria-label="prev"><ChevronLeft size={16} /></button><div className="glass-flat px-4 py-2 text-sm font-medium capitalize">{periodLabel}</div><button className="btn !p-2" onClick={() => f.shift(1)} aria-label="next"><ChevronRight size={16} /></button><button className="btn" onClick={() => f.set({ at: todayISO() })}>{l("Aujourd'hui", "Today")}</button></>)
           : (<><input className="input !w-auto" type="date" value={from} onChange={(e) => f.set({ from: e.target.value, to })} /><span className="text-muted">→</span><input className="input !w-auto" type="date" value={to} onChange={(e) => f.set({ from, to: e.target.value })} /></>)}
+        <select className="input !w-auto" value={taskType} onChange={(e) => { setTaskType(e.target.value as typeof taskType); setSel([]); }} aria-label={l("Type de tâche", "Task type")}>
+          <option value="">{l("Tous les types de tâche", "All task types")}</option><option value="standard">{l("Tâches standard", "Standard tasks")}</option><option value="impot">{l("Tâches d'impôt", "Tax tasks")}</option>
+        </select>
       </div>
       <Tabs tabs={tabs} value={f.tab} onChange={(t) => { f.set({ tab: t }); setSel([]); }} />
       {f.tab === "approved" ? (<>
         {msg && <p role="status" className="mb-3 text-sm text-muted">{msg}</p>}
         {error && <p role="alert" className="mb-3 text-sm text-danger">{error}</p>}
-        <ToInvoice rows={rows} from={from} to={to} manage={manage} canInvoice={can("accounting.invoices.edit", "accounting.invoices.manage")} onBulk={() => setInvoicing({ mode: "send" })} onDone={refresh} />
+        <DraftInvoices onChanged={refresh} />
+        <ToInvoice rows={rows} from={from} to={to} manage={manage} onDelete={remove} canInvoice={can("accounting.invoices.edit", "accounting.invoices.manage")} onBulk={() => setInvoicing({ mode: "send" })} onDone={refresh} />
       </>) : (<>
       <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
         <span className="text-muted">{l("Total de l'onglet", "Tab total")}: <b className="text-white">{money(sum.data?.[f.tab].total, loc)}</b></span><div className="flex-1" />
@@ -99,8 +112,9 @@ export default function ApprovalsPage() {
       {error && <p role="alert" className="mb-3 text-sm text-danger">{error}</p>}
       {manage && sel.length > 0 && f.tab !== "invoiced" && (
         <div className="glass mb-3 flex flex-wrap items-center gap-2 p-3 text-sm"><span>{sel.length} {l("sélectionné(s)", "selected")} · {money(selTotal, loc)}</span>
-          {<button className="btn" onClick={() => void decide(sel, "approve")}><Check size={14} color="var(--ok)" />{l("Approuver", "Approve")}</button>}
-          {f.tab !== "pending" && <button className="btn" onClick={() => void decide(sel, "restore")}><RotateCcw size={14} />{l("Remettre à approuver", "Back to approve")}</button>}</div>)}
+          {<button className="btn" onClick={() => void decide(sel, "approve")}><Check size={14} color="var(--ok)" />{l("Approuver", "Approve")}</button>}
+          {f.tab !== "pending" && <button className="btn" onClick={() => void decide(sel, "restore")}><RotateCcw size={14} />{l("Remettre à approuver", "Back to approve")}</button>}
+          <button className="btn btn-danger" onClick={() => void remove(sel)}><Trash2 size={14} />{l("Supprimer", "Delete")}</button></div>)}
 
       {!clients.length ? <div className="glass"><Empty>{l("Rien dans cette période.", "Nothing in this period.")}</Empty></div> : (
         <div className="space-y-3">{clients.map((c) => {
@@ -120,7 +134,7 @@ export default function ApprovalsPage() {
                   <div key={key} className="ml-4 border-l border-white/10 pl-3">
                     {k.id && <button className="flex w-full items-center gap-2 py-1.5 text-left text-sm text-muted" onClick={() => toggle(key)}>{kopen ? <ChevronDown size={14} /> : <ChevronRight size={14} />}{k.name}<span className="ml-auto text-xs">{k.items.length} · {money(k.items.reduce((a, i) => a + tot(i), 0), loc)}</span></button>}
                     {kopen && (
-                      <table className="grid"><thead><tr>{manage && f.tab !== "invoiced" && <th style={{ width: 32 }} />}<th>{l("Date", "Date")}</th><th>{l("Description", "Description")}</th><th>{l("Employé", "Employee")}</th><th>{l("Qté", "Qty")}</th><th>{l("Prix unitaire", "Unit price")}</th><th>{l("Montant", "Amount")}</th><th /></tr></thead>
+                      <div className="overflow-x-auto"><table className="grid"><thead><tr>{manage && f.tab !== "invoiced" && <th style={{ width: 32 }} />}<th>{l("Date", "Date")}</th><th>{l("Description", "Description")}</th><th>{l("Employé", "Employee")}</th><th>{l("Qté", "Qty")}</th><th>{l("Prix unitaire", "Unit price")}</th><th>{l("Montant", "Amount")}</th><th /></tr></thead>
                         <tbody>{k.items.map((i) => {
                           const editable = manage && f.tab !== "invoiced";
                           return (
@@ -134,8 +148,9 @@ export default function ApprovalsPage() {
                               <td className="whitespace-nowrap text-right">{editable && <>
                                 {f.tab === "pending" && <button className="btn !p-1.5" onClick={() => void decide([i.id], "approve")} aria-label="approve"><Check size={14} color="var(--ok)" /></button>}{" "}
                                 
-                                {f.tab !== "pending" && <button className="btn !p-1.5" onClick={() => void decide([i.id], "restore")} aria-label="restore"><RotateCcw size={14} /></button>}</>}</td></tr>);
-                        })}</tbody></table>)}
+                                {f.tab !== "pending" && <button className="btn !p-1.5" onClick={() => void decide([i.id], "restore")} aria-label="restore"><RotateCcw size={14} /></button>}{" "}
+                                <button className="btn btn-danger !p-1.5" onClick={() => void remove([i.id])} aria-label={l("Supprimer", "Delete")} title={l("Supprimer", "Delete")}><Trash2 size={14} /></button></>}</td></tr>);
+                        })}</tbody></table></div>)}
                   </div>);
               })}
             </section>);
@@ -200,7 +215,7 @@ function ItemsToInvoice({ mode, itemIds, from, to, onClose, onDone }: { mode: "s
       if (send && r.created.length) { setDone({ created: r.created, skipped: r.skipped, results: [] }); setPreviewIds(r.created); return; }
       if (!send && !r.skipped.length) { onClose(); nav(r.created.length === 1 ? `/accounting/invoices?open=${r.created[0]}` : "/accounting/invoices"); }
       else setDone({ created: r.created, skipped: r.skipped, results: r.results ?? [] });
-    } catch (e) { setError(errMsg(e, "Error")); } finally { setBusy(false); }
+    } catch (e) { setError(errMsg(e)); } finally { setBusy(false); }
   };
   if (done && previewIds) {
     return <InvoiceSendPreview ids={previewIds} onClose={() => { setPreviewIds(null); if (!done.skipped.length) onClose(); }} onDone={onDone} />;

@@ -55,7 +55,7 @@ describe("QuickBooks parity helpers", () => {
   });
 
   it("reads the settings with their defaults", () => {
-    expect(parseSettings({})).toEqual({ defaultItemId: "", taxCodeId: "", exemptTaxCodeId: "", taxAuto: false, pushAt: "send", autoSync: false, sync: { customers: true, invoices: true, creditMemos: true, payments: true } });
+    expect(parseSettings({})).toEqual({ defaultItemId: "", adminFeeItemId: "", taxCodeId: "", exemptTaxCodeId: "", taxAuto: false, pushAt: "send", autoSync: false, sync: { customers: true, invoices: true, creditMemos: true, payments: true } });
     const s = parseSettings({ pushAt: "creation", syncPayments: "0", syncCustomers: "1", defaultItemId: " 12 ", autoSync: "1", taxAuto: "1" });
     expect(s).toMatchObject({ pushAt: "creation", defaultItemId: "12", autoSync: true, taxAuto: true, sync: { payments: false, customers: true, invoices: true } });
     expect(parseSettings({ pushAt: "whenever" }).pushAt).toBe("send");

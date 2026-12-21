@@ -5,7 +5,7 @@ import { http, loadIntegration, ServiceError, URLS } from "./services.ts";
 // is saved and switched on; callers check `mailReady()` and keep the message "pending" otherwise.
 export interface Recipient { email: string; name?: string }
 export interface Attachment { filename: string; contentType: string; base64: string }
-export interface Mail { to: Recipient[]; subject: string; html: string; text?: string; replyTo?: Recipient; from?: Recipient; fromName?: string; cc?: Recipient[]; bcc?: Recipient[]; attachments?: Attachment[] }
+export interface Mail { to: Recipient[]; subject: string; html: string; text?: string; replyTo?: Recipient; from?: Recipient; fromName?: string; cc?: Recipient[]; bcc?: Recipient[]; attachments?: Attachment[]; headers?: Record<string, string> }
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export const validEmail = (s: string | null | undefined): s is string => Boolean(s && EMAIL.test(s.trim()));
@@ -36,7 +36,7 @@ export async function sendMail(mail: Mail): Promise<{ sent: number; failed: { em
         From: { Email: from.email, ...(from.name ? { Name: from.name } : {}) }, To: [{ Email: r.email, ...(r.name ? { Name: r.name } : {}) }],
         ...(cc.length ? { Cc: cc } : {}), ...(bcc.length ? { Bcc: bcc } : {}),
         ...(mail.replyTo ? { ReplyTo: { Email: mail.replyTo.email, ...(mail.replyTo.name ? { Name: mail.replyTo.name } : {}) } } : {}),
-        Subject: mail.subject, HTMLPart: mail.html, ...(mail.text ? { TextPart: mail.text } : {}),
+        Subject: mail.subject, HTMLPart: mail.html, ...(mail.text ? { TextPart: mail.text } : {}), ...(mail.headers ? { Headers: mail.headers } : {}),
         ...(mail.attachments?.length ? { Attachments: mail.attachments.map((a) => ({ ContentType: a.contentType, Filename: a.filename.replace(/[^\w.\- ]+/g, "_").slice(0, 120), Base64Content: a.base64 })) } : {}),
       })) }),
     });
@@ -66,7 +66,7 @@ async function sendSmtp(mail: Mail, to: Recipient[], failed: { email: string; er
       try {
         await transport.sendMail({
           from: fmt(from), to: fmt(r), cc: ok(mail.cc), bcc: ok(mail.bcc), ...(mail.replyTo ? { replyTo: fmt(mail.replyTo) } : {}),
-          subject: mail.subject, html: mail.html, ...(mail.text ? { text: mail.text } : {}),
+          subject: mail.subject, html: mail.html, ...(mail.text ? { text: mail.text } : {}), ...(mail.headers ? { headers: mail.headers } : {}),
           attachments: (mail.attachments ?? []).map((a) => ({ filename: a.filename.replace(/[^\w.\- ]+/g, "_").slice(0, 120), contentType: a.contentType, content: Buffer.from(a.base64, "base64") })),
         });
         sent++;

@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2 } from "lucide-react";
-import { api } from "../lib/api";
+import { api, sharedText } from "../lib/api";
 import { useL } from "../lib/l";
-import { Chip, errMsg, Tabs } from "../components/kit";
+import { Chip, errCode, errMsg, Tabs } from "../components/kit";
 import { PageHeader } from "../components/ui";
 
 interface TT { key: string; kind: string; labelFr: string; labelEn: string; active: boolean; builtIn: boolean }
@@ -30,7 +30,7 @@ function TimeTypes() {
   const q = useQuery({ queryKey: ["admin-time-types"], queryFn: () => api<TT[]>("/api/admin/time/time-types") });
   const [fr, setFr] = useState(""), [en, setEn] = useState(""), [error, setError] = useState("");
   const refresh = async () => { await qc.invalidateQueries({ queryKey: ["admin-time-types"] }); await qc.invalidateQueries({ queryKey: ["time-types"] }); };
-  const run = async (fn: () => Promise<unknown>) => { setError(""); try { await fn(); await refresh(); } catch (e) { const c = errMsg(e, "Error"); setError(c === "type_required" ? l("Ce type fixe une règle : on ne peut pas le retirer.", "This type carries a rule: it cannot be removed.") : c === "type_in_use" ? l("Ce type est utilisé.", "This type is in use.") : c); } };
+  const run = async (fn: () => Promise<unknown>) => { setError(""); try { await fn(); await refresh(); } catch (e) { const c = errCode(e); setError(c === "type_required" ? l("Ce type fixe une règle : on ne peut pas le retirer.", "This type carries a rule: it cannot be removed.") : c === "type_in_use" ? l("Ce type est utilisé.", "This type is in use.") : sharedText(c, l)); } };
   return (
     <div className="glass overflow-x-auto p-2">
       <table className="grid"><thead><tr><th>{l("Français", "French")}</th><th>{l("Anglais", "English")}</th><th>{l("Règle", "Rule")}</th><th>{l("Actif", "Active")}</th><th /></tr></thead>
@@ -59,7 +59,7 @@ function ExpenseTypes() {
   const [nf, setNf] = useState({ fr: "", en: "", unit: "none" as "none" | "km", rate: "" });
   const [error, setError] = useState("");
   const refresh = async () => { await qc.invalidateQueries({ queryKey: ["admin-exp-types"] }); await qc.invalidateQueries({ queryKey: ["exp-types"] }); };
-  const run = async (fn: () => Promise<unknown>) => { setError(""); try { await fn(); await refresh(); } catch (e) { const c = errMsg(e, "Error"); setError(c === "type_in_use" ? l("Ce type a des dépenses : on peut le désactiver mais pas le supprimer.", "This type has expenses: you can turn it off but not delete it.") : c); } };
+  const run = async (fn: () => Promise<unknown>) => { setError(""); try { await fn(); await refresh(); } catch (e) { const c = errCode(e); setError(c === "type_in_use" ? l("Ce type a des dépenses : on peut le désactiver mais pas le supprimer.", "This type has expenses: you can turn it off but not delete it.") : sharedText(c, l)); } };
   const patch = (k: string, body: object) => run(() => api(`/api/admin/time/expense-types/${k}`, { method: "PATCH", body }));
   return (
     <div className="glass overflow-x-auto p-2">
@@ -87,7 +87,7 @@ function ExpenseTypes() {
 }
 
 /** Firm default hourly rate for billable time. A client can have its own rate; an active hourly contract wins over both. */
-function HourlyRate() {
+export function HourlyRate() {
   const l = useL();
   const qc = useQueryClient();
   const q = useQuery({ queryKey: ["admin-hourly-rate"], queryFn: () => api<{ rate: number }>("/api/admin/time/hourly-rate") });
@@ -102,7 +102,7 @@ function HourlyRate() {
       const r = await api<{ repriced: number }>("/api/admin/time/hourly-rate", { method: "PUT", body: { rate: n } });
       setMsg(l(`Enregistré. ${r.repriced} ligne(s) de temps en attente mises à jour.`, `Saved. ${r.repriced} pending time line(s) updated.`));
       setVal(null); await qc.invalidateQueries({ queryKey: ["admin-hourly-rate"] }); await qc.invalidateQueries({ queryKey: ["billing-items"] });
-    } catch (e) { setError(errMsg(e, "Error")); }
+    } catch (e) { setError(errMsg(e)); }
   };
   return (
     <div className="glass max-w-xl p-5">

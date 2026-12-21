@@ -27,7 +27,7 @@ export const joinPath = (a: string, b: string) => [a, b].filter(Boolean).join("/
 /** Rejects traversal and odd characters; a path is "folder/sub" with no leading slash. */
 export function cleanPath(p: string): string {
   const parts = p.split("/").filter((x) => x !== "");
-  for (const s of parts) if (s === "." || s === ".." || /[\\<>:"|?*\u0000-\u001f]/.test(s)) throw new SpError(400, "invalid path");
+  for (const s of parts) if (s === "." || s === ".." || /[\\<>:"|?*\u0000-\u001f]/.test(s)) throw new SpError(400, "invalid_path");
   return parts.join("/");
 }
 
@@ -53,7 +53,7 @@ async function token(c: Creds): Promise<string> {
     method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({ client_id: c.clientId, client_secret: c.clientSecret, scope: "https://graph.microsoft.com/.default", grant_type: "client_credentials" }),
   });
-  if (!res.ok) throw new SpError(502, "Microsoft sign-in failed: check the Microsoft 365 app credentials");
+  if (!res.ok) throw new SpError(502, "sharepoint_signin_failed");
   const j = (await res.json()) as { access_token: string; expires_in: number };
   tokenCache = { key, token: j.access_token, exp: Date.now() + j.expires_in * 1000 };
   return j.access_token;
@@ -68,16 +68,16 @@ function graphProvider(c: Creds): Provider {
   const call = async (path: string, init: RequestInit = {}): Promise<Response> => {
     const res = await fetch(path.startsWith("http") ? path : URLS.graph() + path, { ...init, headers: { authorization: `Bearer ${await token(c)}`, ...(init.headers ?? {}) } });
     if (!res.ok) {
-      if (res.status === 404) throw new SpError(404, "not found");
-      if (res.status === 409) throw new SpError(409, "already exists");
-      throw new SpError(502, `SharePoint error (${res.status})`);
+      if (res.status === 404) throw new SpError(404, "not_found");
+      if (res.status === 409) throw new SpError(409, "already_exists");
+      throw new SpError(502, "sharepoint_error");
     }
     return res;
   };
   const siteId = async () => {
     if (siteCache?.url === c.siteUrl) return siteCache.id;
     let u: URL;
-    try { u = new URL(c.siteUrl); } catch { throw new SpError(400, "invalid SharePoint site address"); }
+    try { u = new URL(c.siteUrl); } catch { throw new SpError(400, "sharepoint_site_invalid"); }
     const j = (await (await call(`/sites/${u.hostname}:${u.pathname.replace(/\/$/, "")}`)).json()) as { id: string };
     siteCache = { url: c.siteUrl, id: j.id };
     return j.id;
@@ -104,7 +104,7 @@ function graphProvider(c: Creds): Provider {
       return { data: await res.arrayBuffer(), contentType: res.headers.get("content-type") ?? "application/octet-stream" };
     },
     async upload(drive, path, name, data) {
-      if (data.byteLength > 4 * 1024 * 1024) throw new SpError(413, "file too large (4 MB maximum)");
+      if (data.byteLength > 4 * 1024 * 1024) throw new SpError(413, "sharepoint_file_too_large");
       await call(`/drives/${encodeURIComponent(drive)}/root:/${enc(joinPath(path, name))}:/content`, { method: "PUT", body: data, headers: { "content-type": "application/octet-stream" } });
     },
     async uploadLarge(drive, path, name, data) {
@@ -112,13 +112,13 @@ function graphProvider(c: Creds): Provider {
       const s = (await (await call(`/drives/${encodeURIComponent(drive)}/root:/${enc(joinPath(path, name))}:/createUploadSession`, {
         method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ item: { "@microsoft.graph.conflictBehavior": "replace" } }),
       })).json()) as { uploadUrl?: string };
-      if (!s.uploadUrl || !s.uploadUrl.startsWith("https://")) throw new SpError(502, "SharePoint did not open an upload session");
+      if (!s.uploadUrl || !s.uploadUrl.startsWith("https://")) throw new SpError(502, "sharepoint_upload_session");
       const total = data.byteLength;
       for (let at = 0; at < total; at += CHUNK) {
         const end = Math.min(at + CHUNK, total);
         // The session URL is already signed: no Authorization header on the chunks.
         const res = await fetch(s.uploadUrl, { method: "PUT", headers: { "content-range": `bytes ${at}-${end - 1}/${total}` }, body: data.slice(at, end) });
-        if (!res.ok) throw new SpError(502, `SharePoint upload failed (${res.status})`);
+        if (!res.ok) throw new SpError(502, "sharepoint_upload_failed");
       }
     },
     async mkdir(drive, path, name) {
@@ -126,7 +126,7 @@ function graphProvider(c: Creds): Provider {
       await call(parent, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name, folder: {}, "@microsoft.graph.conflictBehavior": "fail" }) });
     },
     async remove(drive, path) {
-      if (!path) throw new SpError(400, "cannot delete a library");
+      if (!path) throw new SpError(400, "sharepoint_cannot_delete_library");
       await call(base(drive, path), { method: "DELETE" });
     },
   };
@@ -165,12 +165,12 @@ function mockProvider(): Provider {
       for (const [k, v] of files) { const [kd = "", kp = ""] = k.split("::"); if (kd === d && direct(kp)) out.push({ name: kp.slice(prefix.length), path: kp, folder: false, size: v.data.byteLength, modifiedAt: now, webUrl: null }); }
       return out;
     },
-    async download(d, p) { const f = files.get(key(d, p)); if (!f) throw new SpError(404, "not found"); return { data: f.data, contentType: f.type }; },
-    async upload(d, p, name, data) { if (data.byteLength > 4 * 1024 * 1024) throw new SpError(413, "file too large (4 MB maximum)"); files.set(key(d, joinPath(p, name)), { data, type: "application/octet-stream" }); },
+    async download(d, p) { const f = files.get(key(d, p)); if (!f) throw new SpError(404, "not_found"); return { data: f.data, contentType: f.type }; },
+    async upload(d, p, name, data) { if (data.byteLength > 4 * 1024 * 1024) throw new SpError(413, "sharepoint_file_too_large"); files.set(key(d, joinPath(p, name)), { data, type: "application/octet-stream" }); },
     async uploadLarge(d, p, name, data) { files.set(key(d, joinPath(p, name)), { data, type: "application/octet-stream" }); },
-    async mkdir(d, p, name) { const k = key(d, joinPath(p, name)); if (folders.has(k)) throw new SpError(409, "already exists"); folders.add(k); },
+    async mkdir(d, p, name) { const k = key(d, joinPath(p, name)); if (folders.has(k)) throw new SpError(409, "already_exists"); folders.add(k); },
     async remove(d, p) {
-      if (!p) throw new SpError(400, "cannot delete a library");
+      if (!p) throw new SpError(400, "sharepoint_cannot_delete_library");
       files.delete(key(d, p)); folders.delete(key(d, p));
       for (const k of [...files.keys()]) if (k.startsWith(key(d, p + "/"))) files.delete(k);
       for (const k of [...folders]) if (k.startsWith(key(d, p + "/"))) folders.delete(k);

@@ -17,6 +17,9 @@ export interface Planned {
   tags?: string[];
 }
 
+/** The tax follow-up rules (no tags given, or tagged suivi-fiscal) make "Impôt" tasks; the firm's own custom rules stay standard. */
+export const taskTypeOf = (tags?: string[]): "impot" | "standard" => ((tags ?? ["auto", "suivi-fiscal"]).includes("suivi-fiscal") ? "impot" : "standard");
+
 const MONTHS_FR = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
 const ym = (y: number, m: number) => { const d = new Date(Date.UTC(y, m - 1, 1)); return { y: d.getUTCFullYear(), m: d.getUTCMonth() + 1 }; };
 const iso = (y: number, m: number, d: number) => toISODate(new Date(Date.UTC(y, m - 1, d)));

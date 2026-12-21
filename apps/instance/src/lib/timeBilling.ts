@@ -11,12 +11,12 @@ export const billedHours = (minutes: number, billableMinutes: number | null | un
  * The one place time becomes "work to bill" (billing_items, source 'time', source_id = entry id, status 'pending' until approved).
  * Used when a week is approved and when a task is completed. Only billable work/travel entries with a client and minutes count;
  * the unique (source, source_id) index plus `on conflict do nothing` means an entry is never billed twice, whichever path comes first.
- * Rate = contract, else client, else firm default (hourlyRate.ts). Returns the client ids that got new items (for auto-approve, run after commit).
+ * Rate = task, else contract, else client, else firm default (hourlyRate.ts). Returns the client ids that got new items (for auto-approve, run after commit).
  */
 export async function billTimeEntries(db: Q, scope: { entryIds: string[] } | { taskId: string }): Promise<string[]> {
   const where = "entryIds" in scope ? "e.id = any($1::uuid[])" : "e.task_id = $1";
   const arg = "entryIds" in scope ? scope.entryIds : scope.taskId;
-  const rate = timeRateSql("e.client_id");
+  const rate = timeRateSql("e.client_id", "e.task_id");
   const r = await db.query(
     `insert into billing_items (client_id, source, source_id, description, quantity, unit_price, rate_source, work_date, created_by)
      select e.client_id, 'time', e.id, coalesce(nullif(e.description, ''), k.title, 'Temps de travail'),
@@ -37,7 +37,7 @@ export const autoApproveClients = async (clientIds: string[]) => { for (const id
  */
 export async function entryBillingLock(id: string): Promise<"entry_invoiced" | "entry_billed" | null> {
   const s = (await pool.query("select status from billing_items where source = 'time' and source_id = $1", [id])).rows[0]?.status as string | undefined;
-  return !s || s === "pending" ? null : s === "invoiced" ? "entry_invoiced" : "entry_billed";
+  return !s || s === "pending" || s === "deleted" ? null : s === "invoiced" ? "entry_invoiced" : "entry_billed";
 }
 
 /** After an entry was edited: its pending item (if any) is rebuilt from the entry, and a completed task's entry that now qualifies gets one. */

@@ -5,7 +5,7 @@ import type { UpdaterStatus } from "@hexa/shared";
 import { api } from "../lib/api";
 import { useL } from "../lib/l";
 import { PageHeader } from "../components/ui";
-import { Chip, Stat } from "../components/kit";
+import { Chip, errCode, errMsg, Stat } from "../components/kit";
 
 export interface UpdateStatus {
   current: string;
@@ -72,7 +72,7 @@ export default function UpdatesPage() {
       await api("/api/update/apply", { method: "POST" });
       setPolling(true);
     } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
+      setErr(errMsg(e));
     } finally {
       setBusy(false);
     }
@@ -90,7 +90,7 @@ export default function UpdatesPage() {
         ? l("Le serveur de licences n'a pas répondu : ", "The license server did not answer: ") + r.checkError
         : r.updateAvailable ? l(`Mise à jour trouvée : ${r.target}.`, `Update found: ${r.target}.`) : l("Aucune nouvelle version.", "No new version."));
     } catch (e) {
-      setErr(e instanceof Error && e.message === "too many checks" ? l("Un instant avant de revérifier.", "Wait a moment before checking again.") : l("Vérification impossible.", "Could not check."));
+      setErr(errCode(e) === "too_many_checks" ? l("Un instant avant de revérifier.", "Wait a moment before checking again.") : l("Vérification impossible.", "Could not check."));
     } finally { setChecking(false); }
   };
 

@@ -5,7 +5,7 @@ import { CalendarDays, ChevronLeft, ChevronRight, Download, ExternalLink, Eye, F
 import { api } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { addDays, fmtDate, mondayOf, todayISO, useL, useLocale } from "../../lib/l";
-import { Chip, Empty, errMsg } from "../../components/kit";
+import { Chip, Empty, errCode, errMsg } from "../../components/kit";
 import { Modal, PageHeader } from "../../components/ui";
 import FilePreview from "../../components/FilePreview";
 import TaskDialog, { type MailSource } from "../tasks/TaskDialog";
@@ -37,7 +37,7 @@ export default function ConnectPage({ kind }: { kind: "calendar" | "mail" }) {
   const s = st.data;
   const title = kind === "calendar" ? l("Calendrier Microsoft 365", "Microsoft 365 calendar") : l("Boîte de réception Outlook", "Outlook inbox");
   const Icon = kind === "calendar" ? CalendarDays : Inbox;
-  const connect = async () => { try { setError(""); window.location.href = (await api<{ url: string }>("/api/microsoft/connect")).url; } catch (e) { setError(ERR[errMsg(e, "")] ? l(...ERR[errMsg(e, "")]!) : errMsg(e, "Error")); } };
+  const connect = async () => { try { setError(""); window.location.href = (await api<{ url: string }>("/api/microsoft/connect")).url; } catch (e) { setError(ERR[errCode(e)] ? l(...ERR[errCode(e)]!) : errMsg(e)); } };
   const disconnect = async () => { if (window.confirm(l("Déconnecter votre compte Microsoft 365 ?", "Disconnect your Microsoft 365 account?"))) { await api("/api/microsoft/disconnect", { method: "DELETE" }); await qc.invalidateQueries({ queryKey: ["ms-status"] }); } };
   const back = sp.get("error");
   if (!s) return null;
@@ -83,7 +83,7 @@ function CalendarView() {
         <button className="btn" onClick={() => setFrom(mondayOf(today))}>{l("Cette semaine", "This week")}</button>
         <button className="btn !p-2" onClick={() => void q.refetch()} aria-label="refresh"><RefreshCw size={15} /></button>
       </div>
-      {q.error && <p role="alert" className="mb-3 text-sm text-danger">{errMsg(q.error, "Error") === "ms_reauth" ? l("Microsoft demande de vous reconnecter : rechargez la page.", "Microsoft asks you to sign in again: reload the page.") : errMsg(q.error, "Error")}</p>}
+      {q.error && <p role="alert" className="mb-3 text-sm text-danger">{errCode(q.error) === "ms_reauth" ? l("Microsoft demande de vous reconnecter : rechargez la page.", "Microsoft asks you to sign in again: reload the page.") : errMsg(q.error)}</p>}
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
         {days.map((d) => (
           <section key={d} className="glass p-3" style={{ borderColor: d === today ? "var(--warn)" : undefined }}>
@@ -118,7 +118,7 @@ function MailboxBar({ mailbox, setMailbox }: { mailbox: string; setMailbox: (m: 
   const add = async () => {
     setBusy(true); setErr("");
     try { const r = await api<{ added: string }>("/api/microsoft/mailboxes", { body: { address } }); await qc.invalidateQueries({ queryKey: ["ms-mailboxes"] }); setMailbox(r.added.toLowerCase() === own.toLowerCase() ? "" : r.added); setAddress(""); setAdding(false); }
-    catch (e) { setErr(ERR[errMsg(e, "")] ? l(...ERR[errMsg(e, "")]!) : errMsg(e, "Error")); } finally { setBusy(false); }
+    catch (e) { setErr(ERR[errCode(e)] ? l(...ERR[errCode(e)]!) : errMsg(e)); } finally { setBusy(false); }
   };
   const remove = async () => {
     if (!mailbox || !window.confirm(l(`Retirer la boîte ${mailbox} de votre liste ? (Rien n'est supprimé dans Microsoft 365.)`, `Remove ${mailbox} from your list? (Nothing is deleted in Microsoft 365.)`))) return;
@@ -162,7 +162,7 @@ function InboxView() {
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="h-4 w-4 accent-[var(--brand)]" checked={unread} onChange={(e) => setUnread(e.target.checked)} />{l("Non lus seulement", "Unread only")}</label>
         <button className="btn !p-2" onClick={() => void q.refetch()} aria-label="refresh"><RefreshCw size={15} /></button>
       </div>
-      {q.error && <p role="alert" className="mb-3 text-sm text-danger">{ERR[errMsg(q.error, "")] ? l(...ERR[errMsg(q.error, "")]!) : errMsg(q.error, "Error")}</p>}
+      {q.error && <p role="alert" className="mb-3 text-sm text-danger">{ERR[errCode(q.error)] ? l(...ERR[errCode(q.error)]!) : errMsg(q.error)}</p>}
       <div className="glass p-2">
         {!q.data?.messages.length ? <Empty>{l("Aucun message.", "No messages.")}</Empty> : (
           <ul>{q.data.messages.map((m) => (
@@ -183,7 +183,7 @@ interface Prefill { subject: string; description: string; attachments: { id: str
 function MailTask({ id, mailbox, onClose }: { id: string; mailbox: string; onClose: () => void }) {
   const l = useL();
   const q = useQuery({ queryKey: ["ms-for-task", id, mailbox], queryFn: () => api<Prefill>(withMb(`/api/microsoft/mail/${encodeURIComponent(id)}/for-task`, mailbox)), retry: false, staleTime: 0, gcTime: 0 });
-  if (q.error) return <Modal title={l("Créer une tâche", "Create a task")} onClose={onClose}><p role="alert" className="text-sm text-danger">{errMsg(q.error, "Error")}</p><div className="mt-4 text-right"><button className="btn" onClick={onClose}>{l("Fermer", "Close")}</button></div></Modal>;
+  if (q.error) return <Modal title={l("Créer une tâche", "Create a task")} onClose={onClose}><p role="alert" className="text-sm text-danger">{errMsg(q.error)}</p><div className="mt-4 text-right"><button className="btn" onClick={onClose}>{l("Fermer", "Close")}</button></div></Modal>;
   if (!q.data) return null;
   const mail: MailSource = { messageId: id, mailbox, attachments: q.data.attachments };
   return <TaskDialog taskId={null} mail={mail} defaults={{ title: q.data.subject, description: q.data.description, ...(q.data.suggestedClientId ? { clientId: q.data.suggestedClientId } : {}) }} onClose={onClose} />;
@@ -218,7 +218,7 @@ function MessageDialog({ id, mailbox, onClose, onTask }: { id: string; mailbox: 
           ) : (
             <div className="glass-flat max-h-[50vh] min-h-[180px] overflow-auto p-2">
               {!m.hasAttachments ? <Empty>{l("Aucune pièce jointe.", "No attachments.")}</Empty>
-                : atts.error ? <p role="alert" className="p-3 text-sm text-danger">{errMsg(atts.error, "Error")}</p>
+                : atts.error ? <p role="alert" className="p-3 text-sm text-danger">{errMsg(atts.error)}</p>
                 : !atts.data ? <p className="p-3 text-sm text-muted">…</p>
                 : !files.length ? <Empty>{l("Aucune pièce jointe (les images intégrées au texte ne sont pas listées).", "No attachments (pictures inside the text are not listed).")}</Empty>
                 : <ul>{files.map((a) => (

@@ -150,9 +150,9 @@ pipelineRoutes.post("/blocks", async (c) => {
 });
 
 pipelineRoutes.patch("/blocks/:id", async (c) => {
-  if (!isUuid(c.req.param("id"))) return c.json({ error: "not found" }, 404);
+  if (!isUuid(c.req.param("id"))) return c.json({ error: "not_found" }, 404);
   const row = (await pool.query("select start_time, end_time from day_blocks where id = $1 and user_id = $2", [c.req.param("id"), auth(c).user.id])).rows[0];
-  if (!row) return c.json({ error: "not found" }, 404);
+  if (!row) return c.json({ error: "not_found" }, 404);
   const d = await body(c, z.object({ start: HHMM, end: HHMM, title: z.string().trim().min(1).max(120) }).partial());
   const start = d.start ?? row.start_time, end = d.end ?? row.end_time;
   if (!validSpan(start, end)) return c.json({ error: "hours_invalid" }, 400);
@@ -171,7 +171,7 @@ pipelineRoutes.put("/tasks/:id/pin", async (c) => {
   const d = await body(c, z.object({ date: Day, start: HHMM }));
   if (!isUuid(id) || mins(d.start) < 0 || mins(d.start) >= 24 * 60) return c.json({ error: "invalid" }, 400);
   const t = (await pool.query(`select 1 from tasks t where t.id = $2 and ${VISIBLE}`, [auth(c).user.id, id])).rows[0];
-  if (!t) return c.json({ error: "not found" }, 404);
+  if (!t) return c.json({ error: "not_found" }, 404);
   await pool.query("insert into day_task_pins (user_id, day, task_id, start_time) values ($1,$2,$3,$4) on conflict (user_id, day, task_id) do update set start_time = excluded.start_time", [auth(c).user.id, d.date, id, clock(mins(d.start))]);
   return c.json({ ok: true });
 });
@@ -194,7 +194,7 @@ async function editable(c: Parameters<typeof can>[0], id: string) {
 /** "I checked it": a continuous task comes back after its reminder days. */
 pipelineRoutes.post("/tasks/:id/check", requirePermission(...EDIT), async (c) => {
   const t = await editable(c, c.req.param("id"));
-  if (!t) return c.json({ error: "not found" }, 404);
+  if (!t) return c.json({ error: "not_found" }, 404);
   if (t === "forbidden") return c.json({ error: "forbidden" }, 403);
   const d = await body(c, z.object({ date: Day.optional() }));
   const r = await pool.query("update tasks set last_checked_on = $2 where id = $1 and kind = 'continuous' returning id", [c.req.param("id"), d.date ?? todayISO()]);
@@ -211,7 +211,7 @@ pipelineRoutes.get("/tasks/:id/files", async (c) => {
 });
 pipelineRoutes.post("/tasks/:id/files", requirePermission(...EDIT), async (c) => {
   const t = await editable(c, c.req.param("id"));
-  if (!t) return c.json({ error: "not found" }, 404);
+  if (!t) return c.json({ error: "not_found" }, 404);
   if (t === "forbidden") return c.json({ error: "forbidden" }, 403);
   const d = await body(c, z.object({ name: z.string().min(1).max(200), type: z.string().max(100).optional(), data: z.string().min(1).max(MAX_B64) }));
   const n = Number((await pool.query("select count(*) as n from task_files where task_id = $1", [c.req.param("id")])).rows[0].n);
@@ -222,9 +222,9 @@ pipelineRoutes.post("/tasks/:id/files", requirePermission(...EDIT), async (c) =>
 });
 /** Always a download, never shown in the page. */
 pipelineRoutes.get("/files/:fid", async (c) => {
-  if (!isUuid(c.req.param("fid"))) return c.json({ error: "not found" }, 404);
+  if (!isUuid(c.req.param("fid"))) return c.json({ error: "not_found" }, 404);
   const f = (await pool.query(`select f.* from task_files f join tasks t on t.id = f.task_id where f.id = $2 and ${VISIBLE}`, [auth(c).user.id, c.req.param("fid")])).rows[0];
-  if (!f) return c.json({ error: "not found" }, 404);
+  if (!f) return c.json({ error: "not_found" }, 404);
   return new Response(Buffer.from(f.data_b64, "base64"), { headers: { "content-type": "application/octet-stream", "x-content-type-options": "nosniff", "content-disposition": `attachment; filename*=UTF-8''${encodeURIComponent(f.name)}` } });
 });
 pipelineRoutes.delete("/files/:fid", requirePermission(...EDIT), async (c) => {

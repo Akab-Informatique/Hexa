@@ -9,7 +9,11 @@ import { fmtDate, hours, mondayOf, money, todayISO, useL, useLocale } from "../.
  * Dashboard widgets. Modules contribute widgets here; a widget only appears for users who hold its right.
  * `size` is its default width on the grid (1 small, 2 medium, 3 large); `desc` is shown in the gallery.
  */
-export interface WidgetDef { label: [string, string]; desc: [string, string]; size: 1 | 2 | 3; permission?: string[]; render: () => ReactNode }
+/** "me": only the signed-in user's own tasks (personal dashboards). "team": group-wide figures (team dashboards, administrators only; enforced by the API). */
+export interface WCtx { scope: "me" | "team"; taskType?: "standard" | "impot" }
+export interface WidgetDef { label: [string, string]; desc: [string, string]; size: 1 | 2 | 3; permission?: string[]; /** has a Standard / Impôt filter */ filterable?: boolean; render: (o: WCtx) => ReactNode }
+const qsOf = (o: WCtx, extra: Record<string, string> = {}) => new URLSearchParams({ ...extra, ...(o.scope === "me" ? { assignee: "me" } : {}), ...(o.taskType ? { type: o.taskType } : {}) }).toString();
+const sOf = (o: WCtx) => new URLSearchParams({ ...(o.scope === "me" ? { scope: "me" } : {}), ...(o.taskType ? { type: o.taskType } : {}) }).toString();
 
 const Card = ({ title, children, to }: { title: string; children: ReactNode; to?: string }) => (
   <div className="glass h-full p-5">
@@ -34,11 +38,11 @@ function Clock() {
 }
 
 interface TRow { id: string; title: string; dueDate: string | null; assigneeId: string | null; assigneeName: string | null; assignees?: { id: string; name: string }[]; clientName?: string | null; priority: string }
-const useOpenTasks = () => useQuery({ queryKey: ["w-open-tasks"], queryFn: () => api<TRow[]>("/api/tasks?status=open"), staleTime: 30_000 });
+const useOpenTasks = (o: WCtx) => useQuery({ queryKey: ["w-open-tasks", o.scope, o.taskType ?? ""], queryFn: () => api<TRow[]>(`/api/tasks?${qsOf(o, { status: "open" })}`), staleTime: 30_000 });
 
-function MyTasks() {
+function MyTasks({ o }: { o: WCtx }) {
   const l = useL(); const loc = useLocale();
-  const q = useQuery({ queryKey: ["w-my-tasks"], queryFn: () => api<{ id: string; title: string; dueDate: string | null; priority: string }[]>("/api/tasks?assignee=me&status=open") });
+  const q = useQuery({ queryKey: ["w-my-tasks", o.taskType ?? ""], queryFn: () => api<{ id: string; title: string; dueDate: string | null; priority: string }[]>(`/api/tasks?${qsOf({ ...o, scope: "me" }, { status: "open" })}`) });
   const today = todayISO();
   return (
     <Card title={l("Mes tâches", "My tasks")} to="/command/pipeline">
@@ -51,9 +55,9 @@ function MyTasks() {
   );
 }
 
-function WeekStatus() {
+function WeekStatus({ o }: { o: WCtx }) {
   const l = useL();
-  const rows = useOpenTasks().data ?? [];
+  const rows = useOpenTasks(o).data ?? [];
   const today = todayISO(); const mon = mondayOf(today);
   const sunday = (() => { const d = new Date(`${mon}T12:00:00`); d.setDate(d.getDate() + 6); return d.toISOString().slice(0, 10); })();
   const overdue = rows.filter((t) => t.dueDate && t.dueDate < today).length;
@@ -61,10 +65,10 @@ function WeekStatus() {
   return <Card title={l("État de la semaine", "Week status")} to="/tasks"><div className="grid grid-cols-3 gap-2"><Big n={overdue} label={l("En retard", "Overdue")} tone={overdue ? "var(--danger)" : undefined} /><Big n={rows.length} label={l("Ouvertes", "Open")} /><Big n={rows.filter((t) => !t.assigneeId).length} label={l("Non assignées", "Unassigned")} /></div><div className="mt-3 text-xs text-muted">{week} {l("à échéance cette semaine", "due this week")}</div></Card>;
 }
 
-function OverdueTasks() {
+function OverdueTasks({ o }: { o: WCtx }) {
   const l = useL(); const loc = useLocale();
   const today = todayISO();
-  const rows = (useOpenTasks().data ?? []).filter((t) => t.dueDate && t.dueDate < today).sort((a, b) => String(a.dueDate).localeCompare(String(b.dueDate)));
+  const rows = (useOpenTasks(o).data ?? []).filter((t) => t.dueDate && t.dueDate < today).sort((a, b) => String(a.dueDate).localeCompare(String(b.dueDate)));
   return (
     <Card title={l("Tâches en retard", "Late tasks")} to="/tasks">
       {!rows.length ? <p className="text-sm text-muted">{l("Rien en retard.", "Nothing late.")}</p> : (
@@ -74,12 +78,12 @@ function OverdueTasks() {
   );
 }
 
-function UpcomingDeadlines() {
+function UpcomingDeadlines({ o }: { o: WCtx }) {
   const l = useL(); const loc = useLocale();
   const today = todayISO();
   const end = new Date(`${today}T12:00:00`); end.setDate(end.getDate() + 14);
   const limit = end.toISOString().slice(0, 10);
-  const rows = (useOpenTasks().data ?? []).filter((t) => t.dueDate && t.dueDate >= today && t.dueDate <= limit).sort((a, b) => String(a.dueDate).localeCompare(String(b.dueDate)));
+  const rows = (useOpenTasks(o).data ?? []).filter((t) => t.dueDate && t.dueDate >= today && t.dueDate <= limit).sort((a, b) => String(a.dueDate).localeCompare(String(b.dueDate)));
   return (
     <Card title={l("Échéances des 14 prochains jours", "Deadlines, next 14 days")} to="/tasks">
       {!rows.length ? <p className="text-sm text-muted">{l("Aucune échéance.", "No deadlines.")}</p> : (
@@ -89,15 +93,15 @@ function UpcomingDeadlines() {
 }
 
 interface DueRow { id: string; title: string; dueDate: string; dueTime: string | null; clientName: string | null; resourceName: string | null; overdue: boolean; assignees: { id: string; name: string }[] }
-function Due48() {
+function Due48({ o }: { o: WCtx }) {
   const l = useL();
-  const q = useQuery({ queryKey: ["w-due-48h"], queryFn: () => api<{ items: DueRow[] }>("/api/team/due-48h"), staleTime: 30_000 });
+  const q = useQuery({ queryKey: ["w-due-48h", o.scope, o.taskType ?? ""], queryFn: () => api<{ items: DueRow[] }>(`/api/team/due-48h?${sOf(o)}`), staleTime: 30_000 });
   const items = q.data?.items ?? [];
   const groups = new Map<string, DueRow[]>();
   for (const t of items) for (const n of t.assignees.length ? t.assignees.map((a) => a.name) : [""]) groups.set(n, [...(groups.get(n) ?? []), t]);
   const names = [...groups.keys()].sort((a, b) => (a === "" ? 1 : b === "" ? -1 : a.localeCompare(b)));
   return (
-    <Card title={`${l("Échéances 48 h (toute l'équipe)", "48 h deadlines (whole team)")} · ${items.length}`} to="/tasks">
+    <Card title={`${o.scope === "me" ? l("Mes échéances 48 h", "My 48 h deadlines") : l("Échéances 48 h (toute l'équipe)", "48 h deadlines (whole team)")} · ${items.length}`} to="/tasks">
       {!items.length ? <p className="text-sm text-muted">{l("Aucune échéance dans les 48 prochaines heures.", "No deadline in the next 48 hours.")}</p> : (
         <div className="space-y-3 text-sm">{names.map((n) => (
           <div key={n}>
@@ -114,9 +118,9 @@ function Due48() {
   );
 }
 
-function TasksByPerson() {
+function TasksByPerson({ o }: { o: WCtx }) {
   const l = useL();
-  const rows = useOpenTasks().data ?? [];
+  const rows = useOpenTasks({ ...o, scope: "team" }).data ?? [];
   // A task shared by several people counts once for each of them.
   const who = (t: TRow) => (t.assignees?.length ? t.assignees.map((a) => a.name) : [t.assigneeName ?? ""]);
   const names = [...new Set(rows.flatMap(who))];
@@ -183,12 +187,12 @@ function QuickLinks() {
 export const WIDGETS: Record<string, WidgetDef> = {
   welcome: { label: ["Bienvenue", "Welcome"], desc: ["Un mot de bienvenue et la date", "A welcome and the date"], size: 2, render: () => <Welcome /> },
   clock: { label: ["Heure", "Clock"], desc: ["L'heure et la date", "The time and date"], size: 1, render: () => <Clock /> },
-  "my-tasks": { label: ["Mes tâches", "My tasks"], desc: ["Mes tâches ouvertes, par échéance", "My open tasks, by due date"], size: 2, permission: ["tasks.view", "command.pipeline.view"], render: () => <MyTasks /> },
-  "week-status": { label: ["État de la semaine", "Week status"], desc: ["Tâches en retard, ouvertes et non assignées", "Late, open and unassigned tasks"], size: 1, permission: ["tasks.view", "command.pipeline.view"], render: () => <WeekStatus /> },
-  "overdue-tasks": { label: ["Tâches en retard", "Late tasks"], desc: ["Ce qui a dépassé son échéance", "What is past its due date"], size: 1, permission: ["tasks.view", "command.pipeline.view"], render: () => <OverdueTasks /> },
-  "upcoming-deadlines": { label: ["Échéances à venir", "Upcoming deadlines"], desc: ["Les 14 prochains jours", "The next 14 days"], size: 2, permission: ["tasks.view", "command.pipeline.view"], render: () => <UpcomingDeadlines /> },
-  "tasks-by-person": { label: ["Tâches par personne", "Tasks by person"], desc: ["La charge de l'équipe", "The team's workload"], size: 1, permission: ["tasks.view", "command.pipeline.view"], render: () => <TasksByPerson /> },
-  "due-48h": { label: ["Échéances 48 h (toute l'équipe)", "48 h deadlines (whole team)"], desc: ["Tâches dues dans 48 h ou en retard, par personne", "Tasks due within 48 h or late, by person"], size: 2, permission: ["tasks.view", "command.pipeline.view"], render: () => <Due48 /> },
+  "my-tasks": { label: ["Mes tâches", "My tasks"], desc: ["Mes tâches ouvertes, par échéance", "My open tasks, by due date"], size: 2, permission: ["tasks.view", "command.pipeline.view"], filterable: true, render: (o) => <MyTasks o={o} /> },
+  "week-status": { label: ["État de la semaine", "Week status"], desc: ["Tâches en retard, ouvertes et non assignées", "Late, open and unassigned tasks"], size: 1, permission: ["tasks.view", "command.pipeline.view"], filterable: true, render: (o) => <WeekStatus o={o} /> },
+  "overdue-tasks": { label: ["Tâches en retard", "Late tasks"], desc: ["Ce qui a dépassé son échéance", "What is past its due date"], size: 1, permission: ["tasks.view", "command.pipeline.view"], filterable: true, render: (o) => <OverdueTasks o={o} /> },
+  "upcoming-deadlines": { label: ["Échéances à venir", "Upcoming deadlines"], desc: ["Les 14 prochains jours", "The next 14 days"], size: 2, permission: ["tasks.view", "command.pipeline.view"], filterable: true, render: (o) => <UpcomingDeadlines o={o} /> },
+  "tasks-by-person": { label: ["Tâches par personne", "Tasks by person"], desc: ["La charge de l'équipe (administrateurs)", "The team's workload (administrators)"], size: 1, permission: ["team.dashboard.team"], filterable: true, render: (o) => <TasksByPerson o={o} /> },
+  "due-48h": { label: ["Échéances 48 h (toute l'équipe)", "48 h deadlines (whole team)"], desc: ["Tâches dues dans 48 h ou en retard, par personne", "Tasks due within 48 h or late, by person"], size: 2, permission: ["tasks.view", "command.pipeline.view"], filterable: true, render: (o) => <Due48 o={o} /> },
   "meeting-points": { label: ["Rencontre d'équipe", "Team meeting"], desc: ["Les points de la semaine", "This week's points"], size: 1, permission: ["team.meeting.view"], render: () => <MeetingPoints /> },
   "timesheet-week": { label: ["Feuille de temps", "Timesheet"], desc: ["Mes heures payées de la semaine", "My paid hours this week"], size: 1, permission: ["mytools.timesheet.use"], render: () => <TimesheetWeek /> },
   "clients-count": { label: ["Clients", "Clients"], desc: ["Clients actifs et prospects", "Active clients and prospects"], size: 1, permission: ["clients.view"], render: () => <ClientsCount /> },

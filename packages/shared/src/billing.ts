@@ -3,7 +3,8 @@
 // cent, so the totals always match what QuickBooks computes.
 
 export interface TaxRates { gst: number; qst: number } // percentages, e.g. 5 and 9.975
-export interface LineInput { quantity: number; unitPrice: number; taxable: boolean }
+/** `amount`, when given, is the line total typed by hand (else quantity x unit price). */
+export interface LineInput { quantity: number; unitPrice: number; taxable: boolean; amount?: number }
 export interface LineResult extends LineInput { amount: number; gst: number; qst: number }
 
 /** Round half away from zero to cents, immune to binary float noise (1.005 -> 1.01). */
@@ -11,7 +12,7 @@ export const roundCents = (n: number): number => Math.sign(n) * Math.round(Math.
 
 export function computeInvoice(lines: LineInput[], rates: TaxRates) {
   const out: LineResult[] = lines.map((l) => {
-    const amount = roundCents(l.quantity * l.unitPrice);
+    const amount = l.amount !== undefined ? roundCents(l.amount) : roundCents(l.quantity * l.unitPrice);
     return {
       ...l,
       amount,
@@ -27,6 +28,29 @@ export function computeInvoice(lines: LineInput[], rates: TaxRates) {
 }
 
 export const DEFAULT_RATES: TaxRates = { gst: 5, qst: 9.975 };
+
+// ---- Administration fee: a percentage of every other line, itself taxable ----
+export interface AdminFeeSetting { enabled: boolean; percent: number }
+export const DEFAULT_ADMIN_FEE: AdminFeeSetting = { enabled: true, percent: 5 };
+
+/** « Frais d'administration (5 %) »: the percent is written the fr-CA way (2,5). */
+export const adminFeeDescription = (percent: number): string => `Frais d'administration (${new Intl.NumberFormat("fr-CA", { maximumFractionDigits: 3 }).format(percent)} %)`;
+
+/** Fee amount: percent of the sum of the (already rounded) amounts of all the other lines, rounded to the cent. */
+export const adminFeeAmount = (otherAmounts: number[], percent: number): number => roundCents((otherAmounts.reduce((a, x) => a + x, 0) * percent) / 100);
+
+/**
+ * Totals of an invoice whose lines are `lines` (the fee line never among them). With `percent` set, the fee line is appended
+ * (quantity 1, taxable) and taxed like any other. Returns the calculation of ALL the lines and the fee (0 when none).
+ */
+export function computeWithAdminFee(lines: LineInput[], rates: TaxRates, percent: number | null) {
+  const base = computeInvoice(lines, rates);
+  if (percent == null || percent <= 0 || !lines.length) return { ...base, fee: 0, feeLine: null as LineInput | null };
+  const fee = adminFeeAmount(base.lines.map((l) => l.amount), percent);
+  if (fee === 0) return { ...base, fee: 0, feeLine: null as LineInput | null };
+  const feeLine: LineInput = { quantity: 1, unitPrice: fee, taxable: true };
+  return { ...computeInvoice([...lines, feeLine], rates), fee, feeLine };
+}
 
 // ---- Dates (all "date" values travel as YYYY-MM-DD strings, never as timestamps) ----
 export const toISODate = (d: Date) => `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;

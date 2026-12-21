@@ -86,7 +86,7 @@ hrRoutes.get("/absences", requirePermission("hr.view", "hr.manage", "team.meetin
 
 hrRoutes.post("/absences", requirePermission("hr.view", "hr.manage"), async (c) => {
   const d = await body(c, z.object({ userId: z.string().uuid().optional(), kind: z.enum(["vacation", "sick", "training", "personal", "other"]), startsOn: Day, endsOn: Day, note: z.string().max(500).optional() }));
-  if (d.endsOn < d.startsOn) return c.json({ error: "the end date is before the start date" }, 400);
+  if (d.endsOn < d.startsOn) return c.json({ error: "end_before_start" }, 400);
   // Without hr.manage you can only record your own absence.
   const userId = can(c, "hr.manage") ? (d.userId ?? auth(c).user.id) : auth(c).user.id;
   const r = await pool.query("insert into absences (user_id, kind, starts_on, ends_on, note, created_by) values ($1, $2, $3, $4, coalesce($5,''), $6) returning id", [userId, d.kind, d.startsOn, d.endsOn, d.note, auth(c).user.id]);

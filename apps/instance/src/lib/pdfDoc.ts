@@ -4,7 +4,7 @@ import PDFDocument from "pdfkit";
 // is used, so every text goes through `clean` first: only characters that font can show (Latin-1 and a few typographic ones)
 // are kept, control characters are dropped and long texts are cut. Nothing from the data is ever interpreted as markup.
 export interface PdfFirm { name: string; color: string; address: string; gstNumber: string; qstNumber: string; footer: string; phone: string; email: string; website: string; paymentInstructions: string; logo: { type: string; data: Buffer } | null }
-export interface PdfLine { description: string; quantity: number; unitPrice: number; amount: number }
+export interface PdfLine { description: string; note?: string; unit?: string; quantity: number; unitPrice: number; amount: number }
 export interface PdfDoc {
   kind: "invoice" | "credit";
   number: string;
@@ -169,7 +169,7 @@ function draw(doc: PDFKit.PDFDocument, d: PdfDoc) {
   let n = 0;
   for (const l of d.lines) {
     const parts = clean(l.description, 1500).split("\n").map((x) => x.trim()).filter(Boolean);
-    const title = parts[0] ?? "", rest = parts.slice(1).join("\n");
+    const title = parts[0] ?? "", rest = [...parts.slice(1), ...clean(l.note ?? "", 1000).split("\n").map((x) => x.trim()).filter(Boolean)].join("\n"); // the free note sits under the line
     const dw = cw.desc - 12 - 12;
     f(true, 9.5); const th = doc.heightOfString(title, { width: dw });
     let rh = 0;
@@ -179,7 +179,7 @@ function draw(doc: PDFKit.PDFDocument, d: PdfDoc) {
     if (n % 2 === 1) doc.save().rect(L, y, W, h).fill(ZEBRA).restore();
     f(true, 9.5).text(title, L + 12, y + 9, { width: dw });
     if (rest) f(false, 8.5, MUTED).text(rest, L + 12, y + 9 + th + 3, { width: dw, lineGap: 2.5 });
-    f(false, 9.5).text(qtyL(l.quantity, lang), xq, y + 9, { width: cw.qty, align: "right", lineBreak: false });
+    f(false, 9.5).text(qtyL(l.quantity, lang) + (l.unit === "h" ? " h" : ""), xq, y + 9, { width: cw.qty, align: "right", lineBreak: false });
     f(false, 9.5).text(fmt(l.unitPrice), xr, y + 9, { width: cw.rate, align: "right", lineBreak: false });
     f(true, 9.5).text(fmt(l.amount), xa, y + 9, { width: cw.amt - 12, align: "right", lineBreak: false });
     y += h; hline(y);

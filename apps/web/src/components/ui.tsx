@@ -1,4 +1,5 @@
 import { useEffect, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { setLanguage } from "../i18n";
@@ -9,16 +10,18 @@ export function Modal({ title, onClose, children, wide, xl }: { title: string; o
     window.addEventListener("keydown", h);
     return () => window.removeEventListener("keydown", h);
   }, [onClose]);
-  return (
+  // Portal to <body>: a dialog opened from inside another one (glass + backdrop-filter makes a fixed child relative to its parent) stays full-screen, stacked above it and above the timer bar.
+  return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4" style={{ background: "rgb(0 0 0 / 0.55)", backdropFilter: "blur(4px)" }} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={`glass solid w-full ${xl ? "max-w-4xl" : wide ? "max-w-3xl" : "max-w-lg"} max-h-[90vh] overflow-auto p-6`} role="dialog" aria-modal="true" aria-label={title}>
+      <div className={`glass solid w-full ${xl ? "max-w-4xl" : wide ? "max-w-3xl" : "max-w-lg"} max-h-[90vh] overflow-auto p-6 max-sm:pb-[max(1.5rem,env(safe-area-inset-bottom))]`} role="dialog" aria-modal="true" aria-label={title}>
         <div className="mb-4 flex items-center justify-between">
           <h2 className="text-lg font-semibold">{title}</h2>
           <button className="btn !p-1.5" onClick={onClose} aria-label="Close"><X size={16} /></button>
         </div>
         {children}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

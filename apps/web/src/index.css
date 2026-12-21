@@ -111,6 +111,7 @@ body {
   background: rgb(0 0 0 / 0.28); border: 1px solid var(--line); outline: none; transition: border-color .15s, box-shadow .15s;
 }
 .input:focus { border-color: color-mix(in oklab, var(--brand) 80%, white); box-shadow: 0 0 0 3px color-mix(in oklab, var(--brand) 30%, transparent); }
+.input[aria-invalid="true"], [role="radiogroup"][aria-invalid="true"] { border-color: var(--danger); box-shadow: 0 0 0 3px color-mix(in oklab, var(--danger) 25%, transparent); }
 .input::placeholder { color: color-mix(in oklab, var(--muted) 70%, transparent); }
 
 /* Dropdowns: dark rounded list that matches the glass look. Fallback (older browsers) keeps the native list but themed. */

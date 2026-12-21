@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { pool } from "../db.ts";
 import { quebecToday } from "./quebecDate.ts";
-import { planFrom, type ClientRow, type Planned } from "./autoTasksPlan.ts";
+import { planFrom, taskTypeOf, type ClientRow, type Planned } from "./autoTasksPlan.ts";
 import { planCustom, type CustomRule } from "./customRulesPlan.ts";
 
 // Rules (taxes, DAS, payroll, year-end, T4/RL-1) live in autoTasksPlan.ts, the firm's own rules in customRulesPlan.ts, so they can be tested without a database.
@@ -73,9 +73,9 @@ async function createOne(p: Planned): Promise<boolean> {
     if (!claim.rowCount) { await client.query("rollback"); return false; }
     // The assignee must still be an active staff member.
     const t = await client.query(
-      `insert into tasks (title, description, status, priority, assignee_id, client_id, start_date, due_date, visibility, tags)
-       values ($1,$2,'todo','normal',(select id from users where id = $3 and kind = 'staff' and active),$4,$5,$6,'team',$7::text[]) returning id`,
-      [p.title, p.description, p.assigneeId, p.clientId, p.start, p.due, p.tags ?? ["auto", "suivi-fiscal"]]);
+      `insert into tasks (title, description, status, priority, assignee_id, client_id, start_date, due_date, visibility, tags, task_type)
+       values ($1,$2,'todo','normal',(select id from users where id = $3 and kind = 'staff' and active),$4,$5,$6,'team',$7::text[],$8) returning id`,
+      [p.title, p.description, p.assigneeId, p.clientId, p.start, p.due, p.tags ?? ["auto", "suivi-fiscal"], taskTypeOf(p.tags)]);
     const id = t.rows[0].id;
     if (p.bullets.length) await client.query("insert into task_checklist (task_id, text, position) select $1, b.t, b.i - 1 from unnest($2::text[]) with ordinality as b(t, i)", [id, p.bullets]);
     await client.query("update auto_task_log set task_id = $4 where client_id = $1 and rule = $2 and period = $3", [p.clientId, p.rule, p.period, id]);
@@ -108,8 +108,9 @@ async function createChunk(list: Planned[]): Promise<Planned[]> {
     const ids = won.map(() => randomUUID());
     // The assignee must still be an active staff member.
     await client.query(
-      `insert into tasks (id, title, description, status, priority, assignee_id, client_id, start_date, due_date, visibility, tags)
-       select i.id, i.title, i.description, 'todo', 'normal', (select u.id from users u where u.id = i.assignee and u.kind = 'staff' and u.active), i.client, i.start, i.due, 'team', array(select jsonb_array_elements_text(i.tags::jsonb))
+      `insert into tasks (id, title, description, status, priority, assignee_id, client_id, start_date, due_date, visibility, tags, task_type)
+       select i.id, i.title, i.description, 'todo', 'normal', (select u.id from users u where u.id = i.assignee and u.kind = 'staff' and u.active), i.client, i.start, i.due, 'team', array(select jsonb_array_elements_text(i.tags::jsonb)),
+              case when i.tags::jsonb ? 'suivi-fiscal' then 'impot' else 'standard' end
          from unnest($1::uuid[], $2::text[], $3::text[], $4::uuid[], $5::uuid[], $6::date[], $7::date[], $8::text[]) as i(id, title, description, assignee, client, start, due, tags)`,
       [ids, won.map((p) => p.title), won.map((p) => p.description), won.map((p) => p.assigneeId), won.map((p) => p.clientId), won.map((p) => p.start), won.map((p) => p.due),
         won.map((p) => JSON.stringify(p.tags ?? ["auto", "suivi-fiscal"]))]);

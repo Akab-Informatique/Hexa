@@ -36,6 +36,8 @@ export const NAV: NavSection[] = [
     { path: "/accounting/contracts", labelKey: "nav.accounting_contracts", icon: FileSignature, permission: ["clients.contracts.view"] },
     { path: "/services", labelKey: "nav.services_catalogue", icon: Package, permission: ["services.view", "services.manage"] },
     { path: "/accounting/client-bills", labelKey: "nav.accounting_clientbills", icon: FileCheck2, permission: ["accounting.clientbills.view", "accounting.clientbills.manage"] },
+    { path: "/accounting/weekly-billed", labelKey: "nav.accounting_weeklybilled", icon: Receipt, permission: ["accounting.reports.weekly"] },
+    { path: "/accounting/client-time", labelKey: "nav.accounting_clienttime", icon: Clock, permission: ["accounting.reports.weekly"] },
     { path: "/accounting/vendors", labelKey: "nav.accounting_vendors", icon: Truck, permission: ["accounting.vendors.view", "accounting.vendors.manage"] },
     { path: "/hr", labelKey: "nav.hr_staff", icon: UserCog, permission: ["hr.view", "hr.manage"] },
   ] },

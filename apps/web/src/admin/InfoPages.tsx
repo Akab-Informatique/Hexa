@@ -3,7 +3,8 @@ import { useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { isSafeIconUrl } from "@hexa/shared";
-import { api, ApiError } from "../lib/api";
+import { api, ApiError, sharedText } from "../lib/api";
+import { errMsg } from "../components/kit";
 import { useL } from "../lib/l";
 import { BrandMark } from "../components/ui";
 import { useAuth } from "../lib/auth";
@@ -34,7 +35,7 @@ export function IntegrationPage() {
       await api(`/api/admin/integrations/${provider}`, { method: "PUT", body: { values, enabled: enabled ?? it.enabled } });
       setValues({}); setEnabled(null); setMsg(t("common.copied") === "Copié" ? "Enregistré" : "Saved");
       await qc.invalidateQueries({ queryKey: ["integrations"] }); await qc.invalidateQueries({ queryKey: ["dir-integrations"] });
-    } catch (e) { setMsg(e instanceof Error ? e.message : "Error"); }
+    } catch (e) { setMsg(errMsg(e)); }
   };
   return (
     <>
@@ -132,7 +133,7 @@ function BrandingCard({ d, onChanged }: { d: Tenant; onChanged: () => void }) {
   const refresh = async () => { await qc.invalidateQueries({ queryKey: ["config"] }); onChanged(); };
   const run = async (fn: () => Promise<unknown>, done: string) => {
     setError(""); setMsg(""); setBusy(true);
-    try { await fn(); await refresh(); setMsg(done); } catch (e) { setError(e instanceof ApiError ? e.message : "Error"); } finally { setBusy(false); }
+    try { await fn(); await refresh(); setMsg(done); } catch (e) { setError(errMsg(e)); } finally { setBusy(false); }
   };
   const upload = (f: File) => run(async () => {
     const res = await fetch("/api/admin/branding/logo", { method: "PUT", credentials: "same-origin", headers: { "content-type": "application/octet-stream", "x-hexa-upload": "1", "x-logo-type": f.type }, body: f });
@@ -152,7 +153,7 @@ function BrandingCard({ d, onChanged }: { d: Tenant; onChanged: () => void }) {
     too_large: ["Le fichier est trop gros.", "The file is too large."],
     not_an_image: ["Ce fichier n'est pas une image.", "This file is not an image."],
   };
-  const scanMsg = (e: unknown) => { const c = e instanceof ApiError ? e.message : "fetch_failed"; return scanErrors[c] ? l(...scanErrors[c]!) : c; };
+  const scanMsg = (e: unknown) => { const c = e instanceof ApiError && e.code ? e.code : "fetch_failed"; return scanErrors[c] ? l(...scanErrors[c]!) : sharedText(c, l); };
   const analyze = async () => {
     setScanError(""); setScan(null); setScanning(true);
     try { setScan(await api<SiteScan>("/api/admin/branding/from-site", { body: { url: siteUrl } })); } catch (e) { setScanError(scanMsg(e)); } finally { setScanning(false); }

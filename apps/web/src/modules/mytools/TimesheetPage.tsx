@@ -1,10 +1,10 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, ChevronLeft, ChevronRight, FileText, Pencil, Plus, Send, Trash2, X } from "lucide-react";
-import { api } from "../../lib/api";
+import { api, sharedText } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { addDays, fmtDate, money, mondayOf, todayISO, useL, useLocale } from "../../lib/l";
-import { Chip, confirmDo, Empty, errMsg, Stat, Tabs, useClients, type DirUser } from "../../components/kit";
+import { Chip, confirmDo, Empty, errCode, errMsg, Stat, Tabs, useClients, type DirUser } from "../../components/kit";
 import { Modal, PageHeader } from "../../components/ui";
 import { workdayMinutes } from "@hexa/shared/workday";
 import { PayrollPanel } from "./PayrollPanel";
@@ -12,7 +12,7 @@ import { PayrollPanel } from "./PayrollPanel";
 interface TType { key: string; kind: string; labelFr: string; labelEn: string }
 interface Entry { id: string; workDate: string; typeKey: string; kind: string; minutes: number; startTime: string | null; endTime: string | null; lunchMinutes: number; bankMinutes: number; clientId: string | null; clientName: string | null; description: string; billable: boolean; billableMinutes: number | null; source?: "timer" | "manual"; measuredMinutes?: number | null; originDate?: string | null }
 interface Totals { paidMinutes: number; workdayMinutes: number; bankedMinutes: number; clientMinutes: number; billableMinutes: number; byType: Record<string, number> }
-interface Week { start: string; userId: string; mine: boolean; status: "draft" | "submitted" | "approved" | "rejected" | "paid"; rejectReason: string; locked: boolean; entries: Entry[]; totals: Totals }
+interface Week { start: string; userId: string; mine: boolean; status: "draft" | "submitted" | "approved" | "rejected" | "paid"; rejectReason: string; locked: boolean; adminEdit?: boolean; entries: Entry[]; totals: Totals }
 interface Pending { userId: string; userName: string; weekStart: string; status: string; paidMinutes: number; workdayMinutes: number; clientMinutes: number; billableMinutes: number }
 
 const tone = (s: string) => (s === "approved" || s === "paid" ? "ok" : s === "submitted" ? "warn" : s === "rejected" ? "danger" : "off") as "ok" | "warn" | "danger" | "off";
@@ -47,7 +47,7 @@ export default function TimesheetPage() {
   const label = (k: string) => { const t = types.data?.find((x) => x.key === k); return t ? l(t.labelFr, t.labelEn) : k; };
   const days = Array.from({ length: 7 }, (_, i) => addDays(start, i));
   const canEdit = w && (!w.locked);
-  const run = async (fn: () => Promise<unknown>) => { setError(""); try { await fn(); await refresh(); } catch (e) { setError(errMsg(e, "Error")); } };
+  const run = async (fn: () => Promise<unknown>) => { setError(""); try { await fn(); await refresh(); } catch (e) { setError(errMsg(e)); } };
   const statusText: Record<string, [string, string]> = { draft: ["Brouillon", "Draft"], submitted: ["Envoyée", "Sent"], approved: ["Approuvée", "Approved"], rejected: ["Refusée", "Refused"], paid: ["Payée", "Paid"] };
 
   return (
@@ -104,7 +104,7 @@ export default function TimesheetPage() {
                       <tr key={e.id}><td><Chip>{label(e.typeKey)}</Chip>{e.source === "timer" && <span className="chip ml-1" title={e.originDate ? l(`Reporté du ${e.originDate} (semaine déjà envoyée)`, `Carried from ${e.originDate} (week already sent)`) : undefined}>{l("Chrono", "Timer")}{e.originDate ? " ↷" : ""}</span>}</td>
                         <td className="text-muted">{e.clientName ?? ""}{e.description ? ` ${e.clientName ? "·" : ""} ${e.description}` : ""}{e.kind === "workday" && e.bankMinutes > 0 ? ` · ${l("banque", "bank")} ${hm(e.bankMinutes)}` : ""}</td>
                         <td className="text-right font-medium">{hm(e.minutes)}</td>
-                        <td className="whitespace-nowrap text-right">{canEdit && <><button className="btn !p-1.5" onClick={() => setDlg({ entry: e })} aria-label="edit"><Pencil size={13} /></button> <button className="btn btn-danger !p-1.5" aria-label="delete" onClick={() => confirmDo(l("Supprimer cette entrée ?", "Delete this entry?"), () => void run(() => api(`/api/time/entries/${e.id}`, { method: "DELETE" })))}><Trash2 size={13} /></button></>}</td></tr>))}</tbody></table>)}
+                        <td className="whitespace-nowrap text-right">{(canEdit || w?.adminEdit) && <><button className="btn !p-1.5" onClick={() => setDlg({ entry: e })} aria-label="edit"><Pencil size={13} /></button> <button className="btn btn-danger !p-1.5" aria-label="delete" onClick={() => confirmDo(l("Supprimer cette entrée ?", "Delete this entry?"), () => void run(() => api(`/api/time/entries/${e.id}`, { method: "DELETE" })))}><Trash2 size={13} /></button></>}</td></tr>))}</tbody></table>)}
                 </section>);
             })}
           </div>
@@ -135,7 +135,7 @@ export function codeText(code: string, l: (fr: string, en: string) => string): s
     forbidden: ["Vous ne pouvez modifier que votre propre feuille de temps.", "You can only change your own timesheet."],
     entry_invoiced: ["Cette entrée est déjà facturée.", "This entry is already invoiced."], own_time: ["Vous ne pouvez pas approuver votre propre temps.", "You cannot approve your own time."],
   };
-  return m[code] ? l(...m[code]!) : code;
+  return m[code] ? l(...m[code]!) : sharedText(code, l);
 }
 
 function EntryDialog({ types, week, date, entry, onDone, onClose }: { types: TType[]; week: Week; date: string; entry?: Entry; onDone: () => Promise<unknown>; onClose: () => void }) {
@@ -166,7 +166,7 @@ function EntryDialog({ types, week, date, entry, onDone, onClose }: { types: TTy
       if (entry) await api(`/api/time/entries/${entry.id}`, { method: "PATCH", body: b });
       else await api("/api/time/entries", { body: b });
       await onDone(); onClose();
-    } catch (e) { setError(codeText(errMsg(e, "Error"), l)); }
+    } catch (e) { setError(codeText(errCode(e), l)); }
   };
 
   return (
@@ -202,7 +202,7 @@ function Approvals({ label, onOpen }: { label: (k: string) => string; onOpen: (u
   const [error, setError] = useState("");
   const q = useQuery({ queryKey: ["time-approvals", status], queryFn: () => api<Pending[]>(`/api/time/approvals?status=${status}`) });
   const refresh = () => qc.invalidateQueries({ queryKey: ["time-approvals"] });
-  const run = async (fn: () => Promise<unknown>) => { setError(""); try { await fn(); await refresh(); } catch (e) { setError(codeText(errMsg(e, "Error"), l)); } };
+  const run = async (fn: () => Promise<unknown>) => { setError(""); try { await fn(); await refresh(); } catch (e) { setError(codeText(errCode(e), l)); } };
   return (
     <>
       <Tabs tabs={[{ key: "submitted", label: l("En attente", "Waiting") }, { key: "approved", label: l("Approuvées (à payer)", "Approved (to pay)") }]} value={status} onChange={setStatus} />

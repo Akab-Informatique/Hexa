@@ -1,3 +1,4 @@
+import { clearIcons, ensureIcons } from "../lib/brandingIcons.ts";
 import { Hono } from "hono";
 import { z } from "zod";
 import { effectivePermissions, isKnownPermission, MODULES, RETIRED_PERMISSIONS, permissionsFor, ungrantable, type Audience } from "@hexa/shared/permissions";
@@ -11,10 +12,11 @@ import { loadedModules } from "../modules.ts";
 import { config } from "../config.ts";
 import { mailReady, resetMail, sendMail } from "../lib/mail.ts";
 import { colorsFromCss, dedupeColors, extractBrand, normalizeColor, rankFavicons, safeGet, SiteError, sniffIcon, sniffImage, type ColorHit } from "../lib/siteBrand.ts";
+import { invalid } from "./util.ts";
 
 export const adminRoutes = new Hono<Env>();
 
-const Perm = z.string().refine(isKnownPermission, "unknown permission");
+const Perm = z.string().refine(isKnownPermission, "Droit inconnu");
 const uniq = <T>(a: T[]) => [...new Set(a)];
 
 adminRoutes.get("/catalog", requirePermission("admin.users.view", "admin.groups.manage"), (c) => c.json(MODULES.map((m) => ({ ...m, permissions: m.permissions.filter((p) => !RETIRED_PERMISSIONS.has(p.key)) }))));
@@ -33,7 +35,7 @@ adminRoutes.get("/users", requirePermission("admin.users.view"), async (c) => {
 adminRoutes.get("/users/:id", requirePermission("admin.users.view"), async (c) => {
   const id = c.req.param("id");
   const u = (await pool.query("select id, email, name, kind, active, is_master, locale, totp_enabled, phone from users where id = $1", [id])).rows[0];
-  if (!u) return c.json({ error: "not found" }, 404);
+  if (!u) return c.json({ error: "not_found" }, 404);
   const [groups, overrides, rights] = await Promise.all([
     pool.query("select group_id from user_groups where user_id = $1", [id]),
     pool.query("select permission, effect from user_permissions where user_id = $1", [id]),
@@ -52,18 +54,18 @@ const UserInput = z.object({
 adminRoutes.post("/users", requirePermission("admin.users.manage"), async (c) => {
   const a = c.get("auth")!;
   const body = UserInput.safeParse(await c.req.json().catch(() => null));
-  if (!body.success) return c.json({ error: body.error.flatten() }, 400);
+  if (!body.success) return invalid(c, body.error);
   const d = body.data;
   const staffKeys = new Set(permissionsFor("staff"));
-  if (d.overrides.some((o) => !staffKeys.has(o.permission))) return c.json({ error: "unknown permission" }, 400);
+  if (d.overrides.some((o) => !staffKeys.has(o.permission))) return c.json({ error: "unknown_permission" }, 400);
   if (d.groupIds.length && (await pool.query("select id from groups where id = any($1::uuid[])", [d.groupIds])).rowCount !== uniq(d.groupIds).length)
-    return c.json({ error: "unknown group" }, 400);
+    return c.json({ error: "unknown_group" }, 400);
   // Same rule as update: a non-master admin only hands out rights they hold (groups and per-user allows).
   const bad = uniq([
     ...(await groupEscalation(a, d.groupIds)),
     ...ungrantable(a.rights, a.user.isMaster, d.overrides.filter((o) => o.effect === "allow").map((o) => o.permission)),
   ]);
-  if (bad.length) return c.json({ error: "cannot grant rights you do not hold", rights: bad }, 403);
+  if (bad.length) return c.json({ error: "cannot_grant_rights", rights: bad }, 403);
   const temp = temporaryPassword();
   const hash = await hashPassword(temp);
   const cx = await pool.connect();
@@ -82,7 +84,7 @@ adminRoutes.post("/users", requirePermission("admin.users.manage"), async (c) =>
     return c.json({ id, temporaryPassword: temp }, 201);
   } catch (err) {
     await cx.query("rollback").catch(() => {});
-    if ((err as { code?: string }).code === "23505") return c.json({ error: "email already used" }, 409);
+    if ((err as { code?: string }).code === "23505") return c.json({ error: "email_used" }, 409);
     throw err;
   } finally {
     cx.release();
@@ -103,21 +105,21 @@ adminRoutes.patch("/users/:id", requirePermission("admin.users.manage"), async (
   const a = c.get("auth")!;
   const id = c.req.param("id");
   const body = UserPatch.safeParse(await c.req.json().catch(() => null));
-  if (!body.success) return c.json({ error: body.error.flatten() }, 400);
+  if (!body.success) return invalid(c, body.error);
   const target = (await pool.query("select id, kind, is_master from users where id = $1", [id])).rows[0];
-  if (!target) return c.json({ error: "not found" }, 404);
-  if (target.is_master && !a.user.isMaster) return c.json({ error: "only a master user can change a master user" }, 403);
-  if (id === a.user.id && body.data.active === false) return c.json({ error: "you cannot deactivate yourself" }, 400);
+  if (!target) return c.json({ error: "not_found" }, 404);
+  if (target.is_master && !a.user.isMaster) return c.json({ error: "master_only_change" }, 403);
+  if (id === a.user.id && body.data.active === false) return c.json({ error: "self_deactivate" }, 400);
 
   const d = body.data;
   const sensitive = d.active !== undefined || d.groupIds !== undefined || d.overrides !== undefined;
   if (!a.user.isMaster && sensitive) {
     // Non-master actors never change their own groups or overrides.
     if (id === a.user.id && (d.groupIds !== undefined || d.overrides !== undefined))
-      return c.json({ error: "you cannot change your own groups or rights" }, 403);
+      return c.json({ error: "self_rights_change" }, 403);
     // Nor touch an account that holds rights they lack.
     const above = await rightsAboveActor(a, target);
-    if (above.length) return c.json({ error: "cannot modify a user who holds rights you do not hold", rights: above }, 403);
+    if (above.length) return c.json({ error: "cannot_modify_user", rights: above }, 403);
   }
   const escalation = [
     ...(d.groupIds ? await groupEscalation(a, d.groupIds) : []),
@@ -128,14 +130,14 @@ adminRoutes.patch("/users/:id", requirePermission("admin.users.manage"), async (
     const [before, after] = [await rightsOf({ id, kind: target.kind, is_master: false }), await rightsAfter(id, target.kind, d)];
     escalation.push(...ungrantable(a.rights, false, after.filter((k) => !before.includes(k))));
   }
-  if (escalation.length) return c.json({ error: "cannot grant rights you do not hold", rights: uniq(escalation) }, 403);
+  if (escalation.length) return c.json({ error: "cannot_grant_rights", rights: uniq(escalation) }, 403);
 
   if (d.name !== undefined) await pool.query("update users set name = $2 where id = $1", [id, d.name]);
   if (d.locale !== undefined) await pool.query("update users set locale = $2 where id = $1", [id, d.locale]);
   if (d.phone !== undefined) await pool.query("update users set phone = $2 where id = $1", [id, d.phone]);
   if (d.email !== undefined) {
     try { await pool.query("update users set email = $2 where id = $1", [id, d.email]); }
-    catch (err) { if ((err as { code?: string }).code === "23505") return c.json({ error: "email already used" }, 409); throw err; }
+    catch (err) { if ((err as { code?: string }).code === "23505") return c.json({ error: "email_used" }, 409); throw err; }
   }
   if (d.active !== undefined) {
     await pool.query("update users set active = $2 where id = $1", [id, d.active]);
@@ -157,11 +159,11 @@ adminRoutes.post("/users/:id/reset-password", requirePermission("admin.users.man
   const a = c.get("auth")!;
   const id = c.req.param("id");
   const target = (await pool.query("select id, kind, is_master from users where id = $1", [id])).rows[0];
-  if (!target) return c.json({ error: "not found" }, 404);
-  if (target.is_master && !a.user.isMaster) return c.json({ error: "only a master user can reset a master user" }, 403);
+  if (!target) return c.json({ error: "not_found" }, 404);
+  if (target.is_master && !a.user.isMaster) return c.json({ error: "master_only_reset" }, 403);
   if (!a.user.isMaster) {
     const above = await rightsAboveActor(a, target);
-    if (above.length) return c.json({ error: "cannot modify a user who holds rights you do not hold", rights: above }, 403);
+    if (above.length) return c.json({ error: "cannot_modify_user", rights: above }, 403);
   }
   const temp = temporaryPassword();
   await pool.query("update users set password_hash = $2, must_change_password = true, failed_logins = 0, locked_until = null where id = $1", [id, await hashPassword(temp)]);
@@ -175,12 +177,12 @@ adminRoutes.post("/users/:id/reset-mfa", requirePermission("admin.users.manage")
   const a = c.get("auth")!;
   const id = c.req.param("id");
   const target = (await pool.query("select id, kind, is_master from users where id = $1 and kind = 'staff'", [id])).rows[0];
-  if (!target) return c.json({ error: "not found" }, 404);
-  if (id === a.user.id) return c.json({ error: "you cannot reset your own second factor" }, 400);
-  if (target.is_master && !a.user.isMaster) return c.json({ error: "only a master user can change a master user" }, 403);
+  if (!target) return c.json({ error: "not_found" }, 404);
+  if (id === a.user.id) return c.json({ error: "self_reset_mfa" }, 400);
+  if (target.is_master && !a.user.isMaster) return c.json({ error: "master_only_change" }, 403);
   if (!a.user.isMaster) {
     const above = await rightsAboveActor(a, target);
-    if (above.length) return c.json({ error: "cannot modify a user who holds rights you do not hold", rights: above }, 403);
+    if (above.length) return c.json({ error: "cannot_modify_user", rights: above }, 403);
   }
   await pool.query("update users set totp_enabled = false, totp_secret_enc = null, totp_last_step = null, failed_logins = 0, locked_until = null where id = $1", [id]);
   await pool.query("delete from sessions where user_id = $1", [id]);
@@ -195,9 +197,9 @@ adminRoutes.post("/users/:id/send-reset", requirePermission("admin.users.manage"
   const a = c.get("auth")!;
   const id = c.req.param("id");
   const u = (await pool.query("select id, name, email, locale, is_master, active from users where id = $1 and kind = 'staff'", [id])).rows[0];
-  if (!u) return c.json({ error: "not found" }, 404);
-  if (u.is_master && !a.user.isMaster) return c.json({ error: "only a master user can reset a master user" }, 403);
-  if (!u.active) return c.json({ error: "user is inactive" }, 400);
+  if (!u) return c.json({ error: "not_found" }, 404);
+  if (u.is_master && !a.user.isMaster) return c.json({ error: "master_only_reset" }, 403);
+  if (!u.active) return c.json({ error: "user_inactive" }, 400);
   const token = randomToken();
   await pool.query("delete from password_tokens where user_id = $1 and used_at is null", [id]);
   await pool.query("insert into password_tokens (token_hash, user_id, expires_at) values ($1, $2, now() + ($3 || ' hours')::interval)", [sha256(token), id, String(RESET_HOURS)]);
@@ -217,10 +219,10 @@ adminRoutes.post("/users/:id/set-password", requirePermission("admin.users.manag
   const a = c.get("auth")!;
   const id = c.req.param("id");
   const body = z.object({ password: z.string().min(MIN_PASSWORD).max(200), mustChange: z.boolean().default(true) }).safeParse(await c.req.json().catch(() => null));
-  if (!body.success) return c.json({ error: `password must be at least ${MIN_PASSWORD} characters` }, 400);
+  if (!body.success) return c.json({ error: "password_too_short", message: `Le mot de passe doit contenir au moins ${MIN_PASSWORD} caractères.`, min: MIN_PASSWORD }, 400);
   const target = (await pool.query("select is_master from users where id = $1 and kind = 'staff'", [id])).rows[0];
-  if (!target) return c.json({ error: "not found" }, 404);
-  if (target.is_master && !a.user.isMaster) return c.json({ error: "only a master user can change a master user" }, 403);
+  if (!target) return c.json({ error: "not_found" }, 404);
+  if (target.is_master && !a.user.isMaster) return c.json({ error: "master_only_change" }, 403);
   await pool.query("update users set password_hash = $2, must_change_password = $3, failed_logins = 0, locked_until = null where id = $1", [id, await hashPassword(body.data.password), body.data.mustChange]);
   if (id !== a.user.id) await pool.query("delete from sessions where user_id = $1", [id]);
   await audit("user.password_set", { userId: a.user.id, target: id, ip: clientIp(c) });
@@ -280,9 +282,9 @@ const GroupInput = z.object({
 adminRoutes.post("/groups", requirePermission("admin.groups.manage"), async (c) => {
   const a = c.get("auth")!;
   const body = GroupInput.safeParse(await c.req.json().catch(() => null));
-  if (!body.success) return c.json({ error: body.error.flatten() }, 400);
+  if (!body.success) return invalid(c, body.error);
   const bad = ungrantable(a.rights, a.user.isMaster, body.data.permissions);
-  if (bad.length) return c.json({ error: "cannot grant rights you do not hold", rights: bad }, 403);
+  if (bad.length) return c.json({ error: "cannot_grant_rights", rights: bad }, 403);
   const slug = `${body.data.name.toLowerCase().normalize("NFD").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}-${Math.random().toString(36).slice(2, 6)}`;
   const r = await pool.query(
     "insert into groups (slug, name, description, permissions) values ($1, $2, $3, $4::jsonb) returning id",
@@ -296,15 +298,15 @@ adminRoutes.patch("/groups/:id", requirePermission("admin.groups.manage"), async
   const a = c.get("auth")!;
   const id = c.req.param("id");
   const body = GroupInput.partial().safeParse(await c.req.json().catch(() => null));
-  if (!body.success) return c.json({ error: body.error.flatten() }, 400);
+  if (!body.success) return invalid(c, body.error);
   const g = (await pool.query("select locked, permissions from groups where id = $1", [id])).rows[0];
-  if (!g) return c.json({ error: "not found" }, 404);
-  if (g.locked) return c.json({ error: "this group is locked" }, 403);
+  if (!g) return c.json({ error: "not_found" }, 404);
+  if (g.locked) return c.json({ error: "group_locked" }, 403);
   if (body.data.permissions) {
     // You may only add rights you hold; removing rights you lack is allowed (it only reduces access).
     const added = body.data.permissions.filter((k) => !(g.permissions as string[]).includes(k));
     const bad = ungrantable(a.rights, a.user.isMaster, added);
-    if (bad.length) return c.json({ error: "cannot grant rights you do not hold", rights: bad }, 403);
+    if (bad.length) return c.json({ error: "cannot_grant_rights", rights: bad }, 403);
   }
   await pool.query(
     `update groups set name = coalesce($2, name), description = coalesce($3, description),
@@ -318,8 +320,8 @@ adminRoutes.patch("/groups/:id", requirePermission("admin.groups.manage"), async
 adminRoutes.delete("/groups/:id", requirePermission("admin.groups.manage"), async (c) => {
   const id = c.req.param("id");
   const g = (await pool.query("select locked, is_system from groups where id = $1", [id])).rows[0];
-  if (!g) return c.json({ error: "not found" }, 404);
-  if (g.locked || g.is_system) return c.json({ error: "system groups cannot be deleted" }, 403);
+  if (!g) return c.json({ error: "not_found" }, 404);
+  if (g.locked || g.is_system) return c.json({ error: "system_group_undeletable" }, 403);
   await pool.query("delete from groups where id = $1", [id]);
   await audit("group.deleted", { userId: c.get("auth")!.user.id, target: id });
   return c.json({ ok: true });
@@ -345,7 +347,7 @@ const BRAND = requirePermission("admin.branding.manage");
 adminRoutes.put("/branding", BRAND, async (c) => {
   const d = z.object({ appName: z.string().trim().max(60).optional(), primaryColor: Hex.optional(), accentColor: Hex.optional(), faviconUrl: z.string().refine(isSafeIconUrl).optional() })
     .safeParse(await c.req.json().catch(() => null));
-  if (!d.success) return c.json({ error: d.error.flatten() }, 400);
+  if (!d.success) return invalid(c, d.error);
   const cur = license.brandingOverride();
   await license.setBrandingOverride({ ...cur, appName: d.data.appName ?? cur.appName, primaryColor: d.data.primaryColor ?? cur.primaryColor, accentColor: d.data.accentColor ?? cur.accentColor, faviconUrl: d.data.faviconUrl ?? cur.faviconUrl });
   await audit("branding.updated", { userId: c.get("auth")!.user.id, detail: Object.keys(d.data), ip: clientIp(c) });
@@ -354,12 +356,12 @@ adminRoutes.put("/branding", BRAND, async (c) => {
 
 adminRoutes.put("/branding/logo", BRAND, async (c) => {
   const type = (c.req.header("x-logo-type") ?? "").toLowerCase();
-  if (!LOGO_TYPES.has(type)) return c.json({ error: "logo must be a PNG, JPG, WebP or SVG image" }, 400);
+  if (!LOGO_TYPES.has(type)) return c.json({ error: "logo_type" }, 400);
   const data = Buffer.from(await c.req.arrayBuffer());
-  if (!data.length) return c.json({ error: "empty file" }, 400);
-  if (data.length > LOGO_MAX) return c.json({ error: "logo too large (400 KB maximum)" }, 413);
+  if (!data.length) return c.json({ error: "empty_file" }, 400);
+  if (data.length > LOGO_MAX) return c.json({ error: "logo_too_large_400kb" }, 413);
   // The real bytes decide, never the declared type; an SVG may not carry script or active content.
-  if (sniffImage(data) !== type) return c.json({ error: "logo must be a PNG, JPG, WebP or SVG image" }, 400);
+  if (sniffImage(data) !== type) return c.json({ error: "logo_type" }, 400);
   if (type === "image/svg+xml" && /<script|<foreignobject|<iframe|<embed|\son[a-z]+\s*=|javascript:/i.test(data.toString("utf8"))) return c.json({ error: "svg_active_content" }, 400);
   await storeLogo(c.get("auth")!.user.id, type, data, clientIp(c));
   return c.json({ ok: true });
@@ -367,6 +369,7 @@ adminRoutes.put("/branding/logo", BRAND, async (c) => {
 
 async function storeLogo(userId: string, type: string, data: Buffer, ip?: string) {
   await setSetting("branding_logo", { type, b64: data.toString("base64") });
+  await ensureIcons().catch(() => null); // square tab icons (32 and 180) from the new logo; the logo alone is used if they cannot be made
   await license.setBrandingOverride({ ...license.brandingOverride(), logoUrl: `/api/branding/logo?v=${Date.now()}` });
   await audit("branding.logo_set", { userId, ip });
 }
@@ -434,10 +437,10 @@ async function storeFavicon(userId: string, type: string, data: Buffer, ip?: str
 
 adminRoutes.put("/branding/favicon", BRAND, async (c) => {
   const data = Buffer.from(await c.req.arrayBuffer());
-  if (!data.length) return c.json({ error: "empty file" }, 400);
-  if (data.length > FAVICON_MAX) return c.json({ error: "icon too large (256 KB maximum)" }, 413);
+  if (!data.length) return c.json({ error: "empty_file" }, 400);
+  if (data.length > FAVICON_MAX) return c.json({ error: "icon_too_large" }, 413);
   const type = sniffIcon(data); // the real bytes decide, never the declared type
-  if (!type) return c.json({ error: "icon must be a PNG, ICO or WebP image" }, 400);
+  if (!type) return c.json({ error: "icon_type" }, 400);
   await storeFavicon(c.get("auth")!.user.id, type, data, clientIp(c));
   return c.json({ ok: true });
 });
@@ -465,6 +468,7 @@ adminRoutes.delete("/branding/favicon", BRAND, async (c) => {
 
 adminRoutes.delete("/branding/logo", BRAND, async (c) => {
   await setSetting("branding_logo", null);
+  await clearIcons();
   const { logoUrl: _drop, ...rest } = license.brandingOverride();
   void _drop;
   await license.setBrandingOverride(rest);
@@ -475,6 +479,7 @@ adminRoutes.delete("/branding/logo", BRAND, async (c) => {
 /** Back to the supplier's default look. */
 adminRoutes.delete("/branding", BRAND, async (c) => {
   await setSetting("branding_logo", null);
+  await clearIcons();
   await setSetting("branding_favicon", null);
   await license.setBrandingOverride({});
   await audit("branding.reset", { userId: c.get("auth")!.user.id, ip: clientIp(c) });

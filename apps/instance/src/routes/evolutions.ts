@@ -65,21 +65,21 @@ evolutionRoutes.post("/", requirePermission(...EDIT), async (c) => {
 
 evolutionRoutes.put("/:id", requirePermission(...EDIT), async (c) => {
   const id = c.req.param("id");
-  if (!isUuid(id)) return c.json({ error: "not found" }, 404);
+  if (!isUuid(id)) return c.json({ error: "not_found" }, 404);
   const d = await body(c, Input);
   if (!(await sopOk(d.sopId))) return c.json({ error: "invalid_sop" }, 400);
   const r = await pool.query("update portal_evolutions set title = $2, details = $3, priority = $4, sop_id = $5, updated_at = now() where id = $1", [id, d.title, d.details, d.priority, d.sopId ?? null]);
-  if (!r.rowCount) return c.json({ error: "not found" }, 404);
+  if (!r.rowCount) return c.json({ error: "not_found" }, 404);
   await audit("evolution.updated", { userId: auth(c).user.id, target: id, detail: { title: d.title, priority: d.priority } });
   return c.json({ ok: true });
 });
 
 evolutionRoutes.put("/:id/status", requirePermission(...EDIT), async (c) => {
   const id = c.req.param("id");
-  if (!isUuid(id)) return c.json({ error: "not found" }, 404);
+  if (!isUuid(id)) return c.json({ error: "not_found" }, 404);
   const { status } = await body(c, z.object({ status: z.enum(["todo", "review", "done"]) }));
   const r = await pool.query("update portal_evolutions set status = $2, updated_at = now() where id = $1", [id, status]);
-  if (!r.rowCount) return c.json({ error: "not found" }, 404);
+  if (!r.rowCount) return c.json({ error: "not_found" }, 404);
   await audit("evolution.status", { userId: auth(c).user.id, target: id, detail: { status } });
   return c.json({ ok: true });
 });
@@ -101,9 +101,9 @@ evolutionRoutes.get("/:id/comments", requirePermission(...VIEW), async (c) => {
 });
 evolutionRoutes.post("/:id/comments", requirePermission(...EDIT), async (c) => {
   const id = c.req.param("id");
-  if (!isUuid(id)) return c.json({ error: "not found" }, 404);
+  if (!isUuid(id)) return c.json({ error: "not_found" }, 404);
   const d = await body(c, z.object({ body: z.string().trim().min(1).max(5000) }));
-  if (!(await pool.query("select 1 from portal_evolutions where id = $1", [id])).rowCount) return c.json({ error: "not found" }, 404);
+  if (!(await pool.query("select 1 from portal_evolutions where id = $1", [id])).rowCount) return c.json({ error: "not_found" }, 404);
   await pool.query("insert into evolution_comments (evolution_id, user_id, body) values ($1,$2,$3)", [id, auth(c).user.id, d.body]);
   await audit("evolution.commented", { userId: auth(c).user.id, target: id });
   return c.json({ ok: true }, 201);
@@ -118,10 +118,10 @@ evolutionRoutes.delete("/comments/:cid", requirePermission(...EDIT), async (c) =
 // ---- Images ----
 evolutionRoutes.post("/:id/images", requirePermission(...EDIT), async (c) => {
   const id = c.req.param("id");
-  if (!isUuid(id)) return c.json({ error: "not found" }, 404);
+  if (!isUuid(id)) return c.json({ error: "not_found" }, 404);
   const i = await body(c, Image);
   if (!goodImage(i)) return c.json({ error: "invalid_image" }, 400);
-  if (!(await pool.query("select 1 from portal_evolutions where id = $1", [id])).rowCount) return c.json({ error: "not found" }, 404);
+  if (!(await pool.query("select 1 from portal_evolutions where id = $1", [id])).rowCount) return c.json({ error: "not_found" }, 404);
   const n = Number((await pool.query("select count(*) as n from evolution_images where evolution_id = $1", [id])).rows[0].n);
   if (n >= MAX_IMAGES) return c.json({ error: "too_many_files" }, 409);
   await pool.query("insert into evolution_images (evolution_id, name, content_type, size, data_b64, created_by) values ($1,$2,$3,$4,$5,$6)", [id, i.name, i.type, Math.floor((i.data.length * 3) / 4), i.data, auth(c).user.id]);
@@ -129,9 +129,9 @@ evolutionRoutes.post("/:id/images", requirePermission(...EDIT), async (c) => {
 });
 evolutionRoutes.get("/images/:iid", requirePermission(...VIEW), async (c) => {
   const iid = c.req.param("iid");
-  if (!isUuid(iid)) return c.json({ error: "not found" }, 404);
+  if (!isUuid(iid)) return c.json({ error: "not_found" }, 404);
   const f = (await pool.query("select content_type, data_b64 from evolution_images where id = $1", [iid])).rows[0];
-  if (!f) return c.json({ error: "not found" }, 404);
+  if (!f) return c.json({ error: "not_found" }, 404);
   return new Response(Buffer.from(f.data_b64, "base64"), { headers: { "content-type": f.content_type, "x-content-type-options": "nosniff", "content-security-policy": "default-src 'none'; sandbox", "cache-control": "private, max-age=3600" } });
 });
 evolutionRoutes.delete("/images/:iid", requirePermission(...EDIT), async (c) => {

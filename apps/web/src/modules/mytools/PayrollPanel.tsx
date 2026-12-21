@@ -44,7 +44,7 @@ export function PayrollPanel() {
       await api("/api/time/payroll/settings", { method: "PUT", body: { type: cfgType || settings.data?.type, anchor: cfgAnchor || settings.data?.anchor } });
       setCfgType(""); setCfgAnchor("");
       await qc.invalidateQueries({ queryKey: ["time-payroll-settings"] }); await qc.invalidateQueries({ queryKey: ["time-payroll"] });
-    } catch (e) { setError(errMsg(e, "Error")); }
+    } catch (e) { setError(errMsg(e)); }
   };
 
   return (

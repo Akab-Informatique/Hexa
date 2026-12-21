@@ -10,6 +10,7 @@ import { emailCreditNote } from "../lib/invoiceDelivery.ts";
 import { allocateNumber } from "../lib/numberingDb.ts";
 import { autoSyncCreditNote, voidCreditNoteInQb } from "../lib/qbSync.ts";
 import { ServiceError } from "../lib/services.ts";
+import { CreditBuildError, exceedsBalance, fullCreditLines, partialCreditLines, type CreditLineOut } from "../lib/creditFromInvoice.ts";
 import { settings } from "./accounting.ts";
 import { auth, body, camel, camelRows, isUuid } from "./util.ts";
 
@@ -41,11 +42,19 @@ async function writeLines(id: string, lines: z.infer<typeof Line>[], db: Db = po
 }
 
 /** The invoice a credit note points at must be the same client's, and not a draft or a voided one. */
-async function checkInvoice(clientId: string, invoiceId: string | null | undefined) {
+async function checkInvoice(clientId: string, invoiceId: string | null | undefined, creditTotal?: number) {
   if (!invoiceId) return;
-  const inv = (await pool.query("select client_id, status from invoices where id = $1", [invoiceId])).rows[0];
+  const inv = (await pool.query("select client_id, status, total from invoices where id = $1", [invoiceId])).rows[0];
   if (!inv || inv.client_id !== clientId) throw new ServiceError(409, "invoice_not_of_client");
   if (inv.status === "draft" || inv.status === "void") throw new ServiceError(409, "invoice_not_sent");
+  if (creditTotal != null) await checkBalance(pool, invoiceId, inv.total, creditTotal);
+}
+
+/** The credit may not be more than what is still owed on the invoice (checked at creation and again at issue). */
+async function checkBalance(db: Db, invoiceId: string, invoiceTotal: string | number, creditTotal: number) {
+  const paid = Number((await db.query("select coalesce(sum(amount_cents),0) as p from invoice_payments where invoice_id = $1", [invoiceId])).rows[0].p);
+  const r = exceedsBalance(creditTotal, Number(invoiceTotal), paid);
+  if (r.exceeds) throw new ServiceError(409, "credit_exceeds_balance", String(r.balanceCents / 100));
 }
 
 creditNoteRoutes.get("/credit-notes", VIEW, async (c) => {
@@ -81,8 +90,8 @@ creditNoteRoutes.get("/credit-notes/:id/pdf", VIEW, async (c) => {
 
 creditNoteRoutes.post("/credit-notes", EDIT, async (c) => {
   const d = await body(c, Input);
-  await checkInvoice(d.clientId, d.invoiceId);
   const s = await settings();
+  await checkInvoice(d.clientId, d.invoiceId, computeInvoice(d.lines, s).total);
   const db = await pool.connect();
   let created = { id: "", number: "" };
   try {
@@ -94,7 +103,46 @@ creditNoteRoutes.post("/credit-notes", EDIT, async (c) => {
     await db.query("commit");
     created = { id: r.rows[0].id, number: r.rows[0].number };
   } catch (e) { await db.query("rollback").catch(() => {}); throw e; } finally { db.release(); }
-  await audit("credit_note.create", { userId: auth(c).user.id, target: created.number });
+  await audit("credit_note.create", { userId: auth(c).user.id, target: created.number, detail: await amountsOf(created.id) });
+  return c.json(created, 201);
+});
+
+async function amountsOf(id: string) {
+  const r = (await pool.query("select n.subtotal, n.gst, n.qst, n.total, n.invoice_id, n.client_id, n.status, inv.number as invoice_number from credit_notes n left join invoices inv on inv.id = n.invoice_id where n.id = $1", [id])).rows[0];
+  return r ? { subtotal: Number(r.subtotal), gst: Number(r.gst), qst: Number(r.qst), total: Number(r.total), invoiceId: r.invoice_id, invoiceNumber: r.invoice_number, clientId: r.client_id } : {};
+}
+
+/** Draft credit note prefilled from an invoice: the whole invoice, or chosen lines (the admin fee follows prorata). */
+const FromInvoice = z.discriminatedUnion("mode", [
+  z.object({ mode: z.literal("full"), reason: z.string().max(500).optional() }),
+  z.object({ mode: z.literal("partial"), reason: z.string().max(500).optional(), lines: z.array(z.object({ invoiceLineId: z.string().uuid(), quantity: z.number().min(0.01).max(100000).optional(), amount: z.number().min(0.01).max(1e7).optional() })).min(1).max(200) }),
+]);
+creditNoteRoutes.post("/credit-notes/from-invoice/:invoiceId", EDIT, async (c) => {
+  const invoiceId = c.req.param("invoiceId");
+  if (!isUuid(invoiceId)) throw new ServiceError(404, "not_found");
+  const d = await body(c, FromInvoice);
+  const inv = (await pool.query("select id, number, client_id, status, total from invoices where id = $1", [invoiceId])).rows[0];
+  if (!inv) throw new ServiceError(404, "not_found");
+  if (inv.status === "draft") throw new ServiceError(409, "invoice_is_draft");
+  if (inv.status === "void") throw new ServiceError(409, "invoice_is_void");
+  const il = (await pool.query("select * from invoice_lines where invoice_id = $1 order by position", [invoiceId])).rows
+    .map((l) => ({ id: l.id as string, description: l.description as string, quantity: Number(l.quantity), unitPrice: Number(l.unit_price), taxable: Boolean(l.taxable), amount: Number(l.amount), kind: (l.kind as string | undefined) ?? "normal" }));
+  let lines: CreditLineOut[];
+  try { lines = d.mode === "full" ? fullCreditLines(il) : partialCreditLines(il, d.lines); } catch (e) { if (e instanceof CreditBuildError) throw new ServiceError(409, e.code); throw e; }
+  const s = await settings();
+  await checkBalance(pool, invoiceId, inv.total, computeInvoice(lines, s).total);
+  const db = await pool.connect();
+  let created = { id: "", number: "" };
+  try {
+    await db.query("begin");
+    const number = await allocateNumber(db, "credit", s.creditPrefix, s.invoiceDigits);
+    const reason = d.reason ?? (d.mode === "full" ? `Crédit total de la facture ${inv.number}` : `Crédit partiel de la facture ${inv.number}`);
+    const r = await db.query("insert into credit_notes (number, client_id, invoice_id, issue_date, reason, notes, created_by) values ($1,$2,$3,current_date,$4,'',$5) returning id, number", [number, inv.client_id, invoiceId, reason, auth(c).user.id]);
+    await writeLines(r.rows[0].id, lines, db, s);
+    await db.query("commit");
+    created = { id: r.rows[0].id, number: r.rows[0].number };
+  } catch (e) { await db.query("rollback").catch(() => {}); throw e; } finally { db.release(); }
+  await audit("credit_note.create", { userId: auth(c).user.id, target: created.number, detail: { ...(await amountsOf(created.id)), mode: d.mode, fromInvoice: inv.number } });
   return c.json(created, 201);
 });
 
@@ -105,9 +153,10 @@ creditNoteRoutes.put("/credit-notes/:id", EDIT, async (c) => {
   if (!cn) throw new ServiceError(404, "not_found");
   if (cn.status !== "draft") throw new ServiceError(409, "only_drafts_can_be_edited");
   const d = await body(c, Input.omit({ clientId: true }));
-  await checkInvoice(cn.client_id, d.invoiceId);
+  await checkInvoice(cn.client_id, d.invoiceId, computeInvoice(d.lines, await settings()).total);
   await pool.query("update credit_notes set invoice_id = $2, issue_date = coalesce($3::date, issue_date), reason = coalesce($4, reason), notes = coalesce($5, notes) where id = $1", [id, d.invoiceId ?? null, d.issueDate ?? null, d.reason ?? null, d.notes ?? null]);
   await writeLines(id, d.lines);
+  await audit("credit_note.update", { userId: auth(c).user.id, target: id, detail: await amountsOf(id) });
   return c.json({ ok: true });
 });
 
@@ -151,7 +200,7 @@ creditNoteRoutes.post("/credit-notes/:id/action", MANAGE, async (c) => {
     }
     await db.query("commit");
   } catch (e) { await db.query("rollback").catch(() => {}); throw e; } finally { db.release(); }
-  await audit(`credit_note.${d.action}`, { userId, target: cn!.number });
+  await audit(`credit_note.${d.action}`, { userId, target: cn!.number, detail: { ...(await amountsOf(id)), statusBefore: cn!.status } });
   // Never blocks: failures are stored on the credit note (shown with a "Retry" button) and retried by the tick.
   const quickbooks = d.action === "issue" ? await autoSyncCreditNote(id, userId) : await voidCreditNoteInQb(id, userId);
   let emailed: { to?: string; error?: string } | undefined;

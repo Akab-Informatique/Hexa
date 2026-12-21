@@ -94,7 +94,7 @@ vendorPaymentRoutes.patch("/recurring/:id", needManage, async (c) => {
     `update recurring_payments set vendor_id = case when $2 then $3::uuid else vendor_id end, label = coalesce($4,label), amount = coalesce($5,amount), frequency = coalesce($6,frequency), next_date = coalesce($7,next_date),
         active = coalesce($8,active), in_quickbooks = coalesce($9,in_quickbooks), notes = coalesce($10,notes) where id::text = $1`,
     [c.req.param("id"), d.vendorId !== undefined, d.vendorId ?? null, d.label ?? null, d.amount ?? null, d.frequency ?? null, d.nextDate ?? null, d.active ?? null, d.inQuickbooks ?? null, d.notes ?? null]);
-  return r.rowCount ? c.json({ ok: true }) : c.json({ error: "not found" }, 404);
+  return r.rowCount ? c.json({ ok: true }) : c.json({ error: "not_found" }, 404);
 });
 vendorPaymentRoutes.delete("/recurring/:id", needManage, async (c) => {
   await pool.query("delete from recurring_payments where id::text = $1", [c.req.param("id")]);

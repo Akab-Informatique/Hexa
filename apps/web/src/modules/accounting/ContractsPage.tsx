@@ -38,7 +38,7 @@ export default function ContractsPage() {
   return (
     <>
       <PageHeader title={l("Contrats", "Contracts")} subtitle={l("Tous les contrats, par client", "Every contract, by client")}
-        actions={can("accounting.approvals.manage", "clients.billing.manage") && <button className="btn" onClick={async () => { setMsg(""); try { const r = await api<{ created: number }>("/api/clients/contracts/refresh-billing", { method: "POST" }); setMsg(l(`${r.created} ligne(s) ajoutée(s) au travail à facturer.`, `${r.created} line(s) added to work to bill.`)); } catch (e) { setMsg(errMsg(e, "Error")); } }}><RefreshCw size={15} />{l("Générer le travail à facturer", "Generate work to bill")}</button>} />
+        actions={can("accounting.approvals.manage", "clients.billing.manage") && <button className="btn" onClick={async () => { setMsg(""); try { const r = await api<{ created: number }>("/api/clients/contracts/refresh-billing", { method: "POST" }); setMsg(l(`${r.created} ligne(s) ajoutée(s) au travail à facturer.`, `${r.created} line(s) added to work to bill.`)); } catch (e) { setMsg(errMsg(e)); } }}><RefreshCw size={15} />{l("Générer le travail à facturer", "Generate work to bill")}</button>} />
       {msg && <p role="status" className="mb-3 text-sm text-muted">{msg}</p>}
       <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4"><Stat label={l("Contrats actifs", "Active contracts")} value={rows.filter((r) => r.status === "active").length} /><Stat label={l("Récurrent par mois", "Recurring per month")} value={money(total / 100, loc)} /></div>
       <Toolbar>

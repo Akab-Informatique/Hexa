@@ -2,10 +2,10 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronRight, ExternalLink, FileText, Folder, FolderOpen, Plus, Trash2 } from "lucide-react";
 import { Link } from "react-router-dom";
-import { api } from "../../lib/api";
+import { api, sharedText } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { fmtDate, money, useL, useLocale } from "../../lib/l";
-import { Chip, Empty, errMsg, FormDialog, Stat, Tabs, type FieldDef } from "../../components/kit";
+import { Chip, Empty, errCode, errMsg, FormDialog, Stat, Tabs, type FieldDef } from "../../components/kit";
 import { Modal, PageHeader } from "../../components/ui";
 
 interface Staff { id: string; name: string; email: string; active: boolean; jobTitle: string | null; hireDate: string | null; phone: string | null; emergencyContact: string | null; hourlyWage: number | null; overtimeHours: number | null; notes: string; bankCents?: number; vacationCents?: number; sickHundredths?: number }
@@ -58,7 +58,7 @@ export default function HrPage() {
           {!abs.data?.length ? <Empty>{l("Aucune absence.", "No absences.")}</Empty> : (
             <table className="grid"><tbody>{abs.data.map((a) => (
               <tr key={a.id}><td className="font-medium">{a.userName}</td><td><Chip>{kinds.find((k) => k.value === a.kind)?.label[loc === "en-CA" ? 1 : 0] ?? a.kind}</Chip></td><td>{fmtDate(a.startsOn, loc)} → {fmtDate(a.endsOn, loc)}</td><td className="text-muted">{a.note}</td>
-                <td className="text-right">{(manage || a.createdBy === me.user?.id) && <button className="btn btn-danger !p-1.5" aria-label="delete" onClick={() => { if (window.confirm(l("Supprimer cette absence ?", "Delete this absence?"))) void api(`/api/hr/absences/${a.id}`, { method: "DELETE" }).then(refresh).catch((e) => alert(errMsg(e, "Error"))); }}><Trash2 size={14} /></button>}</td></tr>))}</tbody></table>)}
+                <td className="text-right">{(manage || a.createdBy === me.user?.id) && <button className="btn btn-danger !p-1.5" aria-label="delete" onClick={() => { if (window.confirm(l("Supprimer cette absence ?", "Delete this absence?"))) void api(`/api/hr/absences/${a.id}`, { method: "DELETE" }).then(refresh).catch((e) => alert(errMsg(e))); }}><Trash2 size={14} /></button>}</td></tr>))}</tbody></table>)}
           <p className="p-3 text-xs text-muted">{l("Pour les heures payées, saisissez des entrées Vacances ou Maladie dans la feuille de temps : elles déplacent les banques.", "For paid hours, enter Vacation or Sick entries in the timesheet: they move the banks.")}</p>
         </div>
       )}
@@ -94,7 +94,7 @@ function HrFile({ staff, onClose, onChanged }: { staff: Staff; onClose: () => vo
     try {
       await api(`/api/hr/staff/${staff.id}`, { method: "PUT", body: { jobTitle: p.jobTitle, hireDate: p.hireDate || null, phone: p.phone, emergencyContact: p.emergencyContact, hourlyWage: p.hourlyWage === "" ? null : Number(p.hourlyWage), overtimeHours: Number(p.overtimeHours) || 40, notes: p.notes } });
       await onChanged(); setMsg(l("Enregistré", "Saved"));
-    } catch (e) { setError(errMsg(e, "Error")); }
+    } catch (e) { setError(errMsg(e)); }
   };
   const adjust = async () => {
     setError(""); setMsg("");
@@ -104,7 +104,7 @@ function HrFile({ staff, onClose, onChanged }: { staff: Staff; onClose: () => vo
       setValue(""); setReason(""); setConfirm(false);
       setMsg(r.negative ? l("Enregistré : le solde est maintenant négatif.", "Saved: the balance is now negative.") : l("Ajustement enregistré.", "Adjustment saved."));
       await qc.invalidateQueries({ queryKey: ["hr-ledger", staff.id] }); await onChanged();
-    } catch (e) { const c = errMsg(e, "Error"); setError(c === "hr_wage_missing" ? l("Inscrivez d'abord le salaire horaire.", "Set the hourly wage first.") : c); }
+    } catch (e) { const c = errCode(e); setError(c === "hr_wage_missing" ? l("Inscrivez d'abord le salaire horaire.", "Set the hourly wage first.") : sharedText(c, l)); }
   };
 
   return (
@@ -191,7 +191,7 @@ function HrDocs({ staff }: { staff: Staff }) {
             </nav>
             <Link className="btn !py-1 text-xs no-underline" to={`/docs?lib=${encodeURIComponent(link.data.driveId)}&path=${encodeURIComponent(cur)}`}><ExternalLink size={13} />{l("Ouvrir dans Documentation", "Open in Documentation")}</Link>
             <button className="btn !py-1 text-xs" onClick={() => setPick(true)}>{l("Changer", "Change")}</button>
-            <button className="btn btn-danger !py-1 text-xs" onClick={() => { if (window.confirm(l("Retirer l'association ? Le dossier SharePoint n'est pas touché.", "Remove the link? The SharePoint folder itself is untouched."))) void api(`/api/docs/hr-folder/${staff.id}`, { method: "DELETE" }).then(refresh).catch((e) => setError(errMsg(e, "Error"))); }}>{l("Retirer", "Unlink")}</button>
+            <button className="btn btn-danger !py-1 text-xs" onClick={() => { if (window.confirm(l("Retirer l'association ? Le dossier SharePoint n'est pas touché.", "Remove the link? The SharePoint folder itself is untouched."))) void api(`/api/docs/hr-folder/${staff.id}`, { method: "DELETE" }).then(refresh).catch((e) => setError(errMsg(e))); }}>{l("Retirer", "Unlink")}</button>
           </div>
           {list.error && <p role="alert" className="mb-2 text-sm text-danger">{l("Vous n'avez pas accès à ce dossier dans Documentation.", "You do not have access to this folder in Documentation.")}</p>}
           {list.data && (list.data.items.length === 0 ? <Empty>{l("Dossier vide.", "Empty folder.")}</Empty> : (
@@ -233,7 +233,7 @@ function FolderPicker({ onClose, onPick }: { onClose: () => void; onPick: (drive
       {error && <p role="alert" className="mb-2 text-sm text-danger">{error}</p>}
       <div className="flex items-center justify-between gap-2">
         <span className="min-w-0 truncate text-xs text-muted">{path ? `/${path}` : l("Choisissez un dossier (pas la racine).", "Choose a folder (not the root).")}</span>
-        <div className="flex gap-2"><button className="btn" onClick={onClose}>{l("Annuler", "Cancel")}</button><button className="btn btn-primary" disabled={!path} onClick={() => void onPick(drive, path).catch((e) => setError(errMsg(e, "Error")))}>{l("Choisir ce dossier", "Choose this folder")}</button></div>
+        <div className="flex gap-2"><button className="btn" onClick={onClose}>{l("Annuler", "Cancel")}</button><button className="btn btn-primary" disabled={!path} onClick={() => void onPick(drive, path).catch((e) => setError(errMsg(e)))}>{l("Choisir ce dossier", "Choose this folder")}</button></div>
       </div>
     </Modal>
   );

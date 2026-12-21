@@ -93,3 +93,6 @@ export interface UpdaterStatus {
   startedAt?: string;
   finishedAt?: string;
 }
+
+// ---------- Errors in Québec French ----------
+export * from "./errors.ts";

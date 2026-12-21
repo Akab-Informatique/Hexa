@@ -6,7 +6,7 @@ import { api } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { fmtDate, money, useL, useLocale } from "../../lib/l";
 import { Chip, Empty, Toolbar, useClients } from "../../components/kit";
-import { CreditNoteDialog, creditLabel, creditTone } from "./CreditNoteDialog";
+import { CreditNoteDialog, creditLabel, creditTone, qbErrorText } from "./CreditNoteDialog";
 
 interface Row { id: string; number: string; clientId: string; clientName: string; invoiceId: string | null; invoiceNumber: string | null; status: string; issueDate: string; reason: string; total: number; emailedAt: string | null; quickbooksId: string | null; quickbooksError: string }
 
@@ -43,7 +43,7 @@ export function CreditNotesPanel() {
             <tbody>{rows.map((r) => (
               <tr key={r.id} className="cursor-pointer" onClick={() => setOpen(r.id)}><td className="font-medium">{r.number}</td><td>{r.clientName}</td><td className="text-muted">{r.invoiceNumber ?? "—"}</td><td className="text-muted">{fmtDate(r.issueDate, loc)}</td><td>{money(r.total, loc)}</td>
                 <td><Chip tone={creditTone(r.status)}>{creditLabel(r.status, l)}</Chip></td>
-                <td>{qb.data?.connected && (r.quickbooksError ? <span title={r.quickbooksError} style={{ color: "var(--warn)" }}>⚠</span> : r.quickbooksId ? <span style={{ color: "var(--ok)" }}>✓</span> : null)}</td>
+                <td>{qb.data?.connected && (r.quickbooksError ? <span title={qbErrorText(r.quickbooksError, l)} style={{ color: "var(--warn)" }}>⚠</span> : r.quickbooksId ? <span style={{ color: "var(--ok)" }}>✓</span> : null)}</td>
                 <td title={r.emailedAt ? l("Envoyée par courriel", "Emailed") : l("Pas envoyée par courriel", "Not emailed")}><Mail size={14} color={r.emailedAt ? "var(--ok)" : undefined} className={r.emailedAt ? "" : "opacity-30"} /></td></tr>))}</tbody></table>)}
       </div>
       {open && <CreditNoteDialog id={open === "new" ? null : open} onClose={() => setOpen(null)} onChanged={async () => { await qc.invalidateQueries({ queryKey: ["credit-notes"] }); await qc.invalidateQueries({ queryKey: ["credit-note"] }); await qc.invalidateQueries({ queryKey: ["invoices"] }); await qc.invalidateQueries({ queryKey: ["invoice"] }); }} />}

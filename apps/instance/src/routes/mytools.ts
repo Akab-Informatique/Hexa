@@ -22,10 +22,10 @@ myToolsRoutes.get("/kb", requirePermission("mytools.kb.view", "mytools.kb.edit")
 });
 
 myToolsRoutes.get("/kb/:id", requirePermission("mytools.kb.view", "mytools.kb.edit"), async (c) => {
-  if (!isUuid(c.req.param("id"))) return c.json({ error: "not found" }, 404);
+  if (!isUuid(c.req.param("id"))) return c.json({ error: "not_found" }, 404);
   const r = await pool.query("select k.*, u.name as author_name from kb_articles k left join users u on u.id = k.author_id where k.id = $1", [c.req.param("id")]);
   const row = r.rows[0];
-  if (!row || (!row.published && !can(c, "mytools.kb.edit"))) return c.json({ error: "not found" }, 404);
+  if (!row || (!row.published && !can(c, "mytools.kb.edit"))) return c.json({ error: "not_found" }, 404);
   return c.json(camel(row));
 });
 
@@ -38,9 +38,9 @@ myToolsRoutes.post("/kb", requirePermission("mytools.kb.edit"), async (c) => {
 myToolsRoutes.patch("/kb/:id", requirePermission("mytools.kb.edit"), async (c) => {
   const d = await body(c, KbInput.partial());
   const { sets, values } = buildUpdate(d, { title: "title", category: "category", body: "body", published: "published" }, 2);
-  if (!sets.length) return c.json({ error: "nothing to update" }, 400);
+  if (!sets.length) return c.json({ error: "nothing_to_update" }, 400);
   const r = await pool.query(`update kb_articles set ${sets.join(", ")}, updated_at = now() where id = $1 returning id`, [c.req.param("id"), ...values]);
-  return r.rowCount ? c.json({ ok: true }) : c.json({ error: "not found" }, 404);
+  return r.rowCount ? c.json({ ok: true }) : c.json({ error: "not_found" }, 404);
 });
 
 myToolsRoutes.delete("/kb/:id", requirePermission("mytools.kb.edit"), async (c) => {
@@ -66,9 +66,9 @@ myToolsRoutes.get("/procedures", requirePermission(...PROC_ANY), async (c) => {
 });
 
 myToolsRoutes.get("/procedures/:id", requirePermission(...PROC_ANY), async (c) => {
-  if (!isUuid(c.req.param("id"))) return c.json({ error: "not found" }, 404);
+  if (!isUuid(c.req.param("id"))) return c.json({ error: "not_found" }, 404);
   const p = (await pool.query("select p.*, u.name as author_name from procedures p left join users u on u.id = p.author_id where p.id = $1", [c.req.param("id")])).rows[0];
-  if (!p || (p.status !== "published" && !can(c, "mytools.procedures.edit", "mytools.procedures.manage"))) return c.json({ error: "not found" }, 404);
+  if (!p || (p.status !== "published" && !can(c, "mytools.procedures.edit", "mytools.procedures.manage"))) return c.json({ error: "not_found" }, 404);
   const steps = await pool.query("select id, position, title, body from procedure_steps where procedure_id = $1 order by position", [p.id]);
   return c.json({ ...camel(p), steps: camelRows(steps) });
 });
@@ -93,7 +93,7 @@ myToolsRoutes.post("/procedures", requirePermission("mytools.procedures.edit", "
 
 myToolsRoutes.put("/procedures/:id", requirePermission("mytools.procedures.edit", "mytools.procedures.manage"), async (c) => {
   const p = (await pool.query("select author_id from procedures where id = $1", [c.req.param("id")])).rows[0];
-  if (!p) return c.json({ error: "not found" }, 404);
+  if (!p) return c.json({ error: "not_found" }, 404);
   // edit = my own procedures; manage = anyone's.
   if (p.author_id !== auth(c).user.id && !can(c, "mytools.procedures.manage")) return c.json({ error: "forbidden" }, 403);
   await saveProcedure(c.req.param("id"), await body(c, ProcInput), auth(c).user.id);

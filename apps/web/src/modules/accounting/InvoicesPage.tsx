@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowDown, ArrowUp, BellRing, ChevronLeft, ChevronRight, Mail, Plus, Search } from "lucide-react";
+import { ArrowDown, ArrowUp, BellRing, ChevronLeft, ChevronRight, Mail, Plus, Search, Trash2 } from "lucide-react";
 import { api } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { fmtDate, money, todayISO, useL, useLocale } from "../../lib/l";
-import { Chip, Empty, Stat, Tabs, Toolbar, useClients } from "../../components/kit";
+import { Chip, Empty, Stat, errMsg, Tabs, Toolbar, useClients } from "../../components/kit";
 import { PageHeader } from "../../components/ui";
 import { InvoiceDialog, viewLabel, viewTone } from "./InvoiceDialog";
 import { StatementDialog } from "./Statement";
@@ -73,13 +73,14 @@ function InvoicesList() {
       </Toolbar>
       <div className="glass overflow-x-auto p-2">
         {rows.length === 0 ? <Empty>{l("Aucune facture pour ce filtre.", "No invoices for this filter.")}</Empty> : (
-          <table className="grid nowrap"><thead><tr>{th("number", "#")}{th("client", l("Client", "Client"))}<th>{l("Bon de commande", "PO")}</th>{th("issued", l("Émise", "Issued"))}{th("due", l("Échéance", "Due"))}{th("total", "Total")}{th("balance", l("Solde", "Balance"))}<th>{l("Statut", "Status")}</th><th /></tr></thead>
+          <table className="grid nowrap"><thead><tr>{th("number", "#")}{th("client", l("Client", "Client"))}<th>{l("Bon de commande", "PO")}</th>{th("issued", l("Émise", "Issued"))}{th("due", l("Échéance", "Due"))}{th("total", "Total")}{th("balance", l("Solde", "Balance"))}<th>{l("Statut", "Status")}</th><th /><th /></tr></thead>
             <tbody>{rows.map((i) => (
               <tr key={i.id} className="cursor-pointer" onClick={() => setOpen(i.id)}><td className="font-medium">{i.number}</td><td>{i.clientName}</td><td className="text-muted">{i.poNumber || "—"}</td><td className="text-muted">{fmtDate(i.issueDate, loc)}</td>
                 <td style={{ color: i.view === "overdue" ? "var(--danger)" : undefined }}>{fmtDate(i.dueDate, loc)}{i.view === "overdue" && <span className="ml-1 text-xs">({Math.round((Date.parse(today) - Date.parse(String(i.dueDate).slice(0, 10))) / 86_400_000)} j)</span>}</td>
                 <td>{money(i.total, loc)}</td><td>{i.view === "paid" || i.view === "voided" || i.view === "draft" ? "—" : money(i.balance, loc)}</td>
                 <td><Chip tone={viewTone(i.view)}>{viewLabel(i.view, l)}</Chip></td>
-                <td title={i.emailedAt ? l("Envoyée par courriel", "Emailed") : l("Pas envoyée par courriel", "Not emailed")}><Mail size={14} color={i.emailedAt ? "var(--ok)" : undefined} className={i.emailedAt ? "" : "opacity-30"} /></td></tr>))}</tbody></table>)}
+                <td title={i.emailedAt ? l("Envoyée par courriel", "Emailed") : l("Pas envoyée par courriel", "Not emailed")}><Mail size={14} color={i.emailedAt ? "var(--ok)" : undefined} className={i.emailedAt ? "" : "opacity-30"} /></td>
+                <td>{i.status === "draft" && can("accounting.invoices.manage") && <button className="btn btn-danger !p-1.5" aria-label={l("Supprimer le brouillon", "Delete the draft")} title={l("Supprimer le brouillon", "Delete the draft")} onClick={(e) => { e.stopPropagation(); if (window.confirm(l(`Supprimer définitivement le brouillon ${i.number} ? Le travail sera remis « À facturer ». Le numéro ne sera pas réutilisé.`, `Permanently delete draft ${i.number}? The work goes back to “To invoice”. The number is not reused.`))) void api(`/api/accounting/invoices/${i.id}`, { method: "DELETE" }).then(() => qc.invalidateQueries({ queryKey: ["invoices"] })).catch((err) => window.alert(errMsg(err))); }}><Trash2 size={13} /></button>}</td></tr>))}</tbody></table>)}
         <div className="flex flex-wrap items-center justify-between gap-2 p-3 text-xs text-muted">
           <span>{list.data?.total ?? 0} {l("facture(s)", "invoice(s)")}</span>
           <div className="flex items-center gap-2">

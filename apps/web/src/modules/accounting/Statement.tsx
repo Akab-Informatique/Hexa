@@ -4,7 +4,7 @@ import { Link } from "react-router-dom";
 import { Send } from "lucide-react";
 import { api } from "../../lib/api";
 import { fmtDate, money, useL, useLocale } from "../../lib/l";
-import { Empty, errMsg, Stat } from "../../components/kit";
+import { Empty, errCode, errMsg, Stat } from "../../components/kit";
 import { codeText } from "../../admin/IntegrationPanels";
 import { Modal } from "../../components/ui";
 import { useAuth } from "../../lib/auth";
@@ -26,7 +26,7 @@ export function StatementDialog({ clientId, onClose }: { clientId: string; onClo
   const email = async () => {
     setMsg(null);
     try { const r = await api<{ to: string }>(`/api/accounting/clients/${clientId}/statement/email`, { body: {} }); setMsg({ ok: true, text: l(`Relevé envoyé à ${r.to}.`, `Statement sent to ${r.to}.`) }); }
-    catch (e) { const c = errMsg(e, "Error"); setMsg({ ok: false, contacts: c === "no_billing_contact", text: c === "no_billing_contact" ? l("Aucune personne ressource pour la facturation", "No billing contact") : c === "mailjet_not_configured" ? l("Mailjet n'est pas configuré.", "Mailjet is not configured.") : c === "nothing_due" ? l("Rien à payer.", "Nothing owed.") : codeText(c, l) }); }
+    catch (e) { const c = errCode(e); setMsg({ ok: false, contacts: c === "no_billing_contact", text: c === "no_billing_contact" ? l("Aucune personne ressource pour la facturation", "No billing contact") : c === "mailjet_not_configured" ? l("Mailjet n'est pas configuré.", "Mailjet is not configured.") : c === "nothing_due" ? l("Rien à payer.", "Nothing owed.") : codeText(c, l) }); }
   };
   return (
     <Modal title={l("Relevé de compte", "Account statement")} onClose={onClose} wide>

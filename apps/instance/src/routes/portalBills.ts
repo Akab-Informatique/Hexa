@@ -55,7 +55,7 @@ async function loadBill(db: pg.Pool | pg.PoolClient, id: string, clientId: strin
 }
 
 const money = z.number().int().min(0).max(100_000_000_000);
-const dateStr = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((s) => !Number.isNaN(Date.parse(s)) && new Date(s).toISOString().startsWith(s), "invalid date");
+const dateStr = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((s) => !Number.isNaN(Date.parse(s)) && new Date(s).toISOString().startsWith(s), "Date invalide");
 const fields = {
   vendor: z.string().trim().max(200).nullish(), number: z.string().trim().max(100).nullish(), billDate: dateStr.nullish(),
   totalCents: money.nullish(), gstCents: money.nullish(), qstCents: money.nullish(),

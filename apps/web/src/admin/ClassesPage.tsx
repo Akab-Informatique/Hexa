@@ -16,7 +16,7 @@ export default function ClassesPage() {
   const [n, setN] = useState({ fr: "", en: "", color: "#7c3aed" });
   const [error, setError] = useState("");
   const refresh = async () => { await qc.invalidateQueries({ queryKey: ["admin-classes"] }); await qc.invalidateQueries({ queryKey: ["client-classes"] }); await qc.invalidateQueries({ queryKey: ["clients"] }); };
-  const run = async (fn: () => Promise<unknown>) => { setError(""); try { await fn(); await refresh(); } catch (e) { setError(errMsg(e, "Error")); } };
+  const run = async (fn: () => Promise<unknown>) => { setError(""); try { await fn(); await refresh(); } catch (e) { setError(errMsg(e)); } };
   const patch = (k: string, body: object) => run(() => api(`/api/admin/classes/${k}`, { method: "PATCH", body }));
   return (
     <>
