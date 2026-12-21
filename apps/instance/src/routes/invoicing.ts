@@ -15,6 +15,7 @@ import { billingRecipient } from "../lib/billingContact.ts";
 import { invoicePdf, pdfHeaders, previewInvoicePdf } from "../lib/documentPdf.ts";
 import { onInvoiceSent } from "../lib/firmPayTask.ts";
 import { ServiceError } from "../lib/services.ts";
+import { deleteBillingItems } from "../lib/billingItemDelete.ts";
 import { deleteDraftInvoice } from "../lib/invoiceDraft.ts";
 import { buildInvoiceLines, planLineEdit, type BuiltLine, type ItemForLine } from "../lib/invoiceLines.ts";
 import { settings } from "./accounting.ts";
@@ -63,7 +64,7 @@ invoicingRoutes.get("/billing-items", requirePermission("accounting.approvals.vi
        from billing_items b join clients cl on cl.id = b.client_id left join users u on u.id = b.created_by left join client_contracts k on k.id = b.contract_id
        ${TASK_JOIN("$5")}
        left join tasks tt on tt.id = te.task_id
-      where ($1 = 'all' or b.status = $1) and ($2::uuid is null or b.client_id = $2) and ${FRAME}
+      where ($1 = 'all' and b.status <> 'deleted' or b.status = $1) and ($2::uuid is null or b.client_id = $2) and ${FRAME}
         and ($6 = '' or coalesce(tt.task_type, 'standard') = $6)
       order by cl.name, k.name nulls first, b.work_date nulls last, b.created_at limit 2000`,
     [["pending", "approved", "excluded", "invoiced", "all"].includes(status) ? status : "pending", client && isUuid(client) ? client : null, dayOrNull(c.req.query("from")), dayOrNull(c.req.query("to")), auth(c).user.id, taskTypeOf(c.req.query("taskType"))]);
@@ -75,7 +76,7 @@ invoicingRoutes.get("/billing-items/summary", requirePermission("accounting.appr
   const r = await pool.query(
     `select b.status, count(*)::int as n, coalesce(sum(b.quantity * b.unit_price), 0) as total from billing_items b
        left join timesheet_entries te on b.source = 'time' and te.id = b.source_id left join tasks tt on tt.id = te.task_id
-      where ($1::date is null or b.work_date is null or b.work_date >= $1) and ($2::date is null or b.work_date is null or b.work_date <= $2)
+      where ($1::date is null or b.work_date is null or b.work_date >= $1) and ($2::date is null or b.work_date is null or b.work_date <= $2) and b.status <> 'deleted'
         and ($3 = '' or coalesce(tt.task_type, 'standard') = $3) group by b.status`,
     [dayOrNull(c.req.query("from")), dayOrNull(c.req.query("to")), taskTypeOf(c.req.query("taskType"))]);
   const out: Record<string, { count: number; total: number }> = { pending: { count: 0, total: 0 }, approved: { count: 0, total: 0 }, excluded: { count: 0, total: 0 }, invoiced: { count: 0, total: 0 } };
@@ -99,12 +100,29 @@ invoicingRoutes.patch("/billing-items/:id", requirePermission("accounting.approv
   return r.rowCount ? c.json({ ok: true }) : c.json({ error: "not_found_or_invoiced" }, 409);
 });
 
+/**
+ * Deletes lines of « Travail à facturer » (all or nothing). Logical deletion: the row stays with status 'deleted', so the unique
+ * (source, source_id) index stops time, contract and expense sync from ever recreating it; every reader filters it out.
+ * Time lines: only the billing line goes, the hours stay in the timesheet and in the reports. A line already invoiced or linked
+ * to an invoice (draft included) is refused: remove it from the invoice or delete the draft first.
+ */
+invoicingRoutes.delete("/billing-items", requirePermission("accounting.approvals.manage"), async (c) => {
+  const d = await body(c, z.object({ ids: z.array(z.string().uuid()).min(1).max(1000) }));
+  const db = await pool.connect();
+  try {
+    const r = await deleteBillingItems(db, d.ids, auth(c).user.id);
+    if (!r.ok) throw new Fail(r.status, r.error);
+    await audit("billing_item.deleted", { userId: auth(c).user.id, target: r.items.length === 1 ? r.items[0]!.id : undefined, detail: { count: r.items.length, items: r.items } });
+    return c.json({ deleted: r.items.length });
+  } finally { db.release(); }
+});
+
 /** Set aside with a reason: "billed" = already invoiced elsewhere (never brought back by an import). */
 invoicingRoutes.post("/billing-items/decision", requirePermission("accounting.approvals.manage"), async (c) => {
   const d = await body(c, z.object({ ids: z.array(z.string().uuid()).min(1).max(1000), decision: z.enum(["approve", "exclude", "restore"]), reason: z.enum(["billed", "aside", "other"]).optional(), note: z.string().max(300).optional() }));
   const status = d.decision === "approve" ? "approved" : d.decision === "exclude" ? "excluded" : "pending";
   const r = await pool.query(
-    "update billing_items set status = $2, excluded_reason = case when $2 = 'excluded' then coalesce($3,'other') else '' end, reason = coalesce($4,''), decided_by = $5, decided_at = now() where id = any($1::uuid[]) and status <> 'invoiced' returning id",
+    "update billing_items set status = $2, excluded_reason = case when $2 = 'excluded' then coalesce($3,'other') else '' end, reason = coalesce($4,''), decided_by = $5, decided_at = now() where id = any($1::uuid[]) and status not in ('invoiced', 'deleted') returning id",
     [d.ids, status, d.reason, d.note, auth(c).user.id]);
   return c.json({ updated: r.rowCount });
 });
@@ -141,7 +159,7 @@ async function writeInvoiceLines(invoiceId: string, lines: WriteLine[], db: Db =
     const ins = await db.query(
       "insert into invoice_lines (id, invoice_id, position, description, quantity, unit_price, taxable, amount, billing_item_id, kind, note, unit) values (coalesce($9::uuid, gen_random_uuid()),$1,$2,$3,$4,$5,$6,$7,$8,'normal',$10,$11) returning id",
       [invoiceId, i, l.description, r.quantity, r.unitPrice, r.taxable, r.amount, ids.length === 1 ? ids[0] : null, id, (l.note ?? "").trim(), l.unit ?? ""]);
-    if (ids.length) await db.query("insert into invoice_line_items (line_id, billing_item_id) select $1, b.id from billing_items b where b.id = any($2::uuid[]) on conflict do nothing", [ins.rows[0].id, ids]);
+    if (ids.length) await db.query("insert into invoice_line_items (line_id, billing_item_id) select $1, b.id from billing_items b where b.id = any($2::uuid[]) and b.status <> 'deleted' on conflict do nothing", [ins.rows[0].id, ids]);
   }
   if (calc.feeLine) {
     await db.query("insert into invoice_lines (invoice_id, position, description, quantity, unit_price, taxable, amount, kind) values ($1,$2,$3,1,$4,true,$4,'admin_fee')", [invoiceId, normal.length, adminFeeDescription(sett.adminFee.percent), calc.fee]);

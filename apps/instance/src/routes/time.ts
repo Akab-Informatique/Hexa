@@ -499,7 +499,7 @@ timeRoutes.post("/week/reopen", requirePermission("mytools.timesheet.manage"), a
   const rows = await weekEntries(d.userId, start);
   const ids = rows.map((e) => e.id);
   if ((await pool.query("select 1 from billing_items where source = 'time' and source_id = any($1::uuid[]) and status = 'invoiced' limit 1", [ids])).rowCount) throw new Fail(409, "entry_invoiced");
-  await pool.query("delete from billing_items where source = 'time' and source_id = any($1::uuid[]) and status <> 'invoiced'", [ids]); // handed off again at the next approval
+  await pool.query("delete from billing_items where source = 'time' and source_id = any($1::uuid[]) and status not in ('invoiced', 'deleted')", [ids]); // handed off again at the next approval
   await setWeek(d.userId, start, "draft", { by: me });
   await refreshAccrual(d.userId, start);
   for (const e of rows) await recordEntry("reopen", me, e.id, d.userId, { status: e.status }, { status: "draft", reason: d.reason });

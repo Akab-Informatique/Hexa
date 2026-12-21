@@ -125,7 +125,7 @@ export default function TasksPage() {
         })}
       </div>
       <Toolbar>
-        <div className="relative min-w-[200px] flex-1"><Search size={15} className="pointer-events-none absolute left-3 top-3 text-muted" /><input className="input !pl-9" placeholder={l("Rechercher…", "Search…")} value={f.q} onChange={(e) => set("q", e.target.value)} /></div>
+        <div className="relative min-w-[200px] flex-1"><Search size={15} className="pointer-events-none absolute left-3 top-3 text-muted" /><input className="input !pl-9" placeholder={l("Rechercher une tâche ou un client…", "Search a task or a client…")} value={f.q} onChange={(e) => set("q", e.target.value)} /></div>
         <select className="input !w-auto" value={f.status} onChange={(e) => set("status", e.target.value)} aria-label="status">
           <option value="open">{l("Ouvertes", "Open")}</option><option value="all">{l("Toutes", "All")}</option><option value="todo">{l("Nouvelles", "New")}</option><option value="taken">{l("Prises en charge", "Taken over")}</option><option value="doing">{l("En cours", "In progress")}</option><option value="blocked">{l("En attente du client", "Waiting for customer")}</option><option value="done">{l("Terminées", "Done")}</option></select>
         <AssigneeFilter value={f.assignee} onChange={(v) => set("assignee", v)} />

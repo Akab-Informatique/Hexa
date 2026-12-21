@@ -87,7 +87,7 @@ taskRoutes.get("/", requirePermission(...VIEW), async (c) => {
   else if (q.due === "friday") where.push(`t.due_date between ${arg(today)} and ${arg(fridayOf(today))} and t.status <> 'done'`);
   else if (q.due === "week") where.push(`t.due_date between ${arg(mondayOf(today))} and ${arg(addDays(mondayOf(today), 6))}`);
   else if (q.due === "month") { const first = `${today.slice(0, 7)}-01`; where.push(`t.due_date between ${arg(first)} and (${arg(first)}::date + interval '1 month' - interval '1 day')::date`); } // the calendar month
-  if (q.q?.trim()) where.push(`(t.title ilike '%' || ${arg(q.q.trim())} || '%' or t.description ilike '%' || ${arg(q.q.trim())} || '%')`);
+  if (q.q?.trim()) { const s = arg(q.q.trim()); where.push(`(t.title ilike '%' || ${s} || '%' or t.description ilike '%' || ${s} || '%' or cl.name ilike '%' || ${s} || '%')`); } // the client's name matches too
 
   // Time logged per task, one aggregated join (no N+1); same visibility rule as the task detail's time list:
   // own entries in any status, others' only when submitted/approved, unless the viewer approves/manages timesheets.
@@ -209,7 +209,7 @@ taskRoutes.get("/:id", requirePermission(...VIEW), async (c) => {
               exists (select 1 from billing_items bi where bi.source = 'time' and bi.source_id = e.id and (bi.invoice_id is not null or bi.status = 'invoiced')) as invoiced,
               ($4 or (e.user_id = $2 and e.status in ('draft','rejected')
                 and coalesce((select w.status from timesheet_weeks w where w.user_id = e.user_id and w.week_start = date_trunc('week', e.work_date)::date), 'draft') in ('draft','rejected')
-                and not exists (select 1 from billing_items b where b.source = 'time' and b.source_id = e.id and b.status <> 'pending'))) as editable
+                and not exists (select 1 from billing_items b where b.source = 'time' and b.source_id = e.id and b.status not in ('pending', 'deleted')))) as editable
          from timesheet_entries e join users u on u.id = e.user_id
         where e.task_id = $1 and ($3 or e.user_id = $2 or e.status in ('submitted','approved'))
         order by e.work_date desc, e.created_at desc`,

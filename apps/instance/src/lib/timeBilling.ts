@@ -37,7 +37,7 @@ export const autoApproveClients = async (clientIds: string[]) => { for (const id
  */
 export async function entryBillingLock(id: string): Promise<"entry_invoiced" | "entry_billed" | null> {
   const s = (await pool.query("select status from billing_items where source = 'time' and source_id = $1", [id])).rows[0]?.status as string | undefined;
-  return !s || s === "pending" ? null : s === "invoiced" ? "entry_invoiced" : "entry_billed";
+  return !s || s === "pending" || s === "deleted" ? null : s === "invoiced" ? "entry_invoiced" : "entry_billed";
 }
 
 /** After an entry was edited: its pending item (if any) is rebuilt from the entry, and a completed task's entry that now qualifies gets one. */

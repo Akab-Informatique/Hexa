@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight, FileText, Pencil, RotateCcw } from "lucide-react";
+import { ChevronLeft, ChevronRight, FileText, Pencil, RotateCcw, Trash2 } from "lucide-react";
 import { api } from "../../lib/api";
 import { fmtDate, money, useL, useLocale } from "../../lib/l";
 import { Empty, errMsg } from "../../components/kit";
@@ -22,7 +22,7 @@ const groupName = (i: ApprovedItem) => i.contractName || ({ time: "Temps", manua
  * and "Modifier les lignes" to untick lines and split the invoice (unticked lines stay approved for a later invoice).
  * "Créer la facture" makes a draft for exactly what is ticked, then shows the exact PDF before it is sent.
  */
-export function ToInvoice({ rows, from, to, manage, canInvoice, onBulk, onDone }: { rows: ApprovedItem[]; from: string; to: string; manage: boolean; canInvoice: boolean; onBulk: () => void; onDone: () => Promise<unknown> }) {
+export function ToInvoice({ rows, from, to, manage, onDelete, canInvoice, onBulk, onDone }: { rows: ApprovedItem[]; from: string; to: string; manage: boolean; onDelete: (ids: string[]) => Promise<unknown>; canInvoice: boolean; onBulk: () => void; onDone: () => Promise<unknown> }) {
   const l = useL();
   const loc = useLocale();
   const lang = l("fr", "en") as "fr" | "en";
@@ -87,7 +87,7 @@ export function ToInvoice({ rows, from, to, manage, canInvoice, onBulk, onDone }
         })}</ul>
         {canInvoice && <button type="button" onClick={onBulk} className="px-1 text-[11px] text-[var(--brand)] hover:underline">{l("Tout facturer d'un coup (avec envoi)", "Invoice everything at once (with sending)")}</button>}
       </aside>
-      {focus && <Panel key={`${focus.id}:${from}:${to}`} client={focus} cfg={cfgOf(focus.id)} set={(p) => setCfg(focus.id, p)} lines={linesOf(focus.id)} lang={lang} manage={manage} busy={busy} onDone={onDone} setBusy={setBusy} setError={setError}
+      {focus && <Panel key={`${focus.id}:${from}:${to}`} client={focus} cfg={cfgOf(focus.id)} set={(p) => setCfg(focus.id, p)} lines={linesOf(focus.id)} lang={lang} manage={manage} onDelete={onDelete} busy={busy} onDone={onDone} setBusy={setBusy} setError={setError}
         on={tickedIds.includes(focus.id)} flip={tickedIds.length > 1 ? { tabs: clients.filter((c) => tickedIds.includes(c.id)), go: setFocusId, step: flip } : null}
         footer={<>
           {error && <p role="alert" className="text-sm text-danger">{error}</p>}
@@ -101,8 +101,8 @@ export function ToInvoice({ rows, from, to, manage, canInvoice, onBulk, onDone }
   );
 }
 
-function Panel({ client, cfg, set, lines, lang, manage, busy, setBusy, setError, onDone, on, flip, footer }: {
-  client: { id: string; name: string; items: ApprovedItem[]; total: number }; cfg: Cfg; set: (p: Partial<Cfg>) => void; lines: string[]; lang: "fr" | "en"; manage: boolean; busy: boolean;
+function Panel({ client, cfg, set, lines, lang, manage, onDelete, busy, setBusy, setError, onDone, on, flip, footer }: {
+  client: { id: string; name: string; items: ApprovedItem[]; total: number }; cfg: Cfg; set: (p: Partial<Cfg>) => void; lines: string[]; lang: "fr" | "en"; manage: boolean; onDelete: (ids: string[]) => Promise<unknown>; busy: boolean;
   setBusy: (b: boolean) => void; setError: (e: string) => void; onDone: () => Promise<unknown>; on: boolean;
   flip: null | { tabs: { id: string; name: string }[]; go: (id: string) => void; step: (d: number) => void }; footer: React.ReactNode;
 }) {
@@ -188,18 +188,20 @@ function Panel({ client, cfg, set, lines, lang, manage, busy, setBusy, setError,
                   </div>
                   {open === g && (
                     <ul className="space-y-0.5 border-t border-dashed border-white/10 bg-black/10 px-3 py-2">{list.map((i) => (
-                      <li key={i.id}>
-                        <label className="flex cursor-pointer items-start gap-2 text-xs">
+                      <li key={i.id} className="flex items-start gap-2">
+                        <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-2 text-xs">
                           <input type="checkbox" className="mt-0.5 h-3.5 w-3.5 accent-[var(--brand)]" checked={!cfg.off.includes(i.id)} onChange={(e) => set({ off: e.target.checked ? cfg.off.filter((x) => x !== i.id) : [...cfg.off, i.id] })} />
                           <span className="min-w-0 flex-1">{i.description}<span className="block text-[10px] text-muted">{[fmtDate(i.workDate, loc), i.createdByName, `${i.quantity} × ${money(i.unitPrice, loc)}`].filter(Boolean).join(" · ")}</span></span>
                           <span className="font-mono">{money(amount(i), loc)}</span>
                         </label>
+                        {manage && <button type="button" className="btn btn-danger !p-1" aria-label={l("Supprimer", "Delete")} title={l("Supprimer", "Delete")} onClick={() => void onDelete([i.id])}><Trash2 size={12} /></button>}
                       </li>))}</ul>)}
                 </li>);
             })}</ul>
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <span className="text-muted">{lines.length} / {client.items.length} {l("ligne(s)", "line(s)")} · {money(sum, loc)} {l("avant taxes", "before taxes")}</span>
               {manage && lines.length > 0 && <button type="button" className="btn !py-1 text-xs" disabled={busy} onClick={() => void back()}><RotateCcw size={12} />{l("Remettre à approuver", "Back to approve")} ({lines.length})</button>}
+              {manage && lines.length > 0 && <button type="button" className="btn btn-danger !py-1 text-xs" disabled={busy} onClick={() => void onDelete(lines)}><Trash2 size={12} />{l("Supprimer", "Delete")} ({lines.length})</button>}
             </div>
           </section>)}
         {footer}
