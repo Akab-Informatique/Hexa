@@ -77,6 +77,43 @@ function MicrosoftPanel() {
 interface QbStatus extends QbParityStatus { configured: boolean; connected: boolean; needsReauth: boolean; environment: string; realmId: string | null; connectedAt: string | null; lastPull: string | null; autoSync: boolean; redirectUri: string | null; linkedClients: number; clients: number }
 interface PlanRow { clientId: string; name: string; action: "linked" | "link" | "create"; customer: { Id: string; DisplayName: string } | null }
 
+interface BeRow { clientId: string; clientName: string; qbName: string | null; portalEmail: string; qbEmail: string; qbRaw: string; multiple: boolean; status: "same" | "new" | "different" | "missing_in_qb" | "invalid" }
+
+/** Billing emails held in QuickBooks, next to the portal's: reviewed, then copied only for the rows ticked. */
+function BillingEmailsReview({ run }: { run: (fn: () => Promise<string>) => Promise<void> }) {
+  const l = useL();
+  const [open, setOpen] = useState(false);
+  const [rows, setRows] = useState<BeRow[] | null>(null);
+  const [pick, setPick] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const label: Record<BeRow["status"], string> = { same: l("Identique", "Same"), new: l("Nouveau", "New"), different: l("Différent", "Different"), missing_in_qb: l("Absent de QuickBooks", "Not in QuickBooks"), invalid: l("Adresse invalide", "Invalid address") };
+  const load = async () => {
+    setBusy(true); setErr(null); setOpen(true);
+    try { const r = await api<{ rows: BeRow[] }>("/api/accounting/quickbooks/billing-emails"); setRows(r.rows); setPick(r.rows.filter((x) => x.status === "new").map((x) => x.clientId)); }
+    catch (e) { setRows(null); setErr(codeText(errCode(e), l)); } finally { setBusy(false); }
+  };
+  const can = (r: BeRow) => r.status === "new" || r.status === "different";
+  return (
+    <section>
+      <div className="mb-2 flex flex-wrap items-center gap-2"><h3 className="font-semibold">{l("Courriels de facturation", "Billing emails")}</h3><div className="flex-1" /><button className="btn" disabled={busy} onClick={() => void load()}>{l("Importer les courriels de facturation", "Import billing emails")}</button></div>
+      {err && <p role="alert" className="text-xs text-danger">{err}</p>}
+      {open && rows && (
+        <div className="glass-flat p-2">
+          {!rows.length ? <p className="p-2 text-xs text-muted">{l("Aucun client lié à QuickBooks.", "No client linked to QuickBooks.")}</p> : (
+            <>
+              <div className="overflow-x-auto"><table className="grid min-w-[560px]"><thead><tr><th className="w-8" /><th>{l("Client", "Client")}</th><th>{l("Courriel du portail", "Portal email")}</th><th>{l("Courriel QuickBooks", "QuickBooks email")}</th><th>{l("Statut", "Status")}</th></tr></thead><tbody>{rows.map((r) => (
+                <tr key={r.clientId}><td><input type="checkbox" className="h-4 w-4 accent-[var(--brand)]" aria-label={r.clientName} disabled={!can(r)} checked={pick.includes(r.clientId)} onChange={(e) => setPick(e.target.checked ? [...pick, r.clientId] : pick.filter((x) => x !== r.clientId))} /></td>
+                  <td className="font-medium">{r.clientName}</td><td className="break-all">{r.portalEmail || "—"}</td>
+                  <td className="break-all">{r.qbEmail || r.qbRaw || "—"}{r.multiple && <span className="ml-1 text-xs text-warn">{l("(plusieurs adresses : la première)", "(several addresses: the first)")}</span>}</td>
+                  <td><span className={r.status === "new" ? "text-ok" : r.status === "different" ? "text-warn" : "text-muted"}>{label[r.status]}</span></td></tr>))}</tbody></table></div>
+              <div className="flex justify-end p-2"><button className="btn btn-primary" disabled={!pick.length || busy} onClick={() => void run(async () => { setBusy(true); try { const r = await api<{ applied: number; skipped: unknown[] }>("/api/accounting/quickbooks/billing-emails/apply", { body: { clientIds: pick } }); await load(); return l(`${r.applied} courriel(s) appliqué(s), ${r.skipped.length} ignoré(s).`, `${r.applied} email(s) applied, ${r.skipped.length} skipped.`); } finally { setBusy(false); } })}>{l("Appliquer", "Apply")} ({pick.length})</button></div>
+            </>)}
+        </div>)}
+    </section>
+  );
+}
+
 function QuickBooksPanel() {
   const l = useL();
   const loc = useLocale();
@@ -122,6 +159,7 @@ function QuickBooksPanel() {
                   </>)}
               </div>)}
           </section>
+          <BillingEmailsReview run={run} />
           <QuickBooksParity s={s} run={run} />
           <section>
             <h3 className="mb-2 font-semibold">{l("Paiements", "Payments")}</h3>

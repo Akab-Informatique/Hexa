@@ -98,6 +98,18 @@ ok("delete a manual unbilled line", (await call("DELETE", "/api/accounting/billi
 ok("deleted line is no longer listed", !(await call("GET", "/api/accounting/billing-items?status=all")).body.some((x) => x.id === delItem.body.id) && !(await call("GET", "/api/accounting/billing-items?status=pending")).body.some((x) => x.id === delItem.body.id));
 ok("deleted line cannot be approved back", (await call("POST", "/api/accounting/billing-items/decision", { ids: [delItem.body.id], decision: "approve" })).body.updated === 0);
 ok("deleting an unknown line is 404", (await call("DELETE", "/api/accounting/billing-items", { ids: [delItem.body.id] })).status === 404);
+// ---- Multiple delete: 1 invoiced + 2 free lines = 2 deleted, 1 refused ----
+const mkMulti = async (d) => (await call("POST", "/api/accounting/billing-items", { clientId: cid, description: d, quantity: 1, unitPrice: 5 })).body.id;
+const [mBilled, mFree1, mFree2] = [await mkMulti("SMOKE multi facturée"), await mkMulti("SMOKE multi libre 1"), await mkMulti("SMOKE multi libre 2")];
+await call("POST", "/api/accounting/billing-items/decision", { ids: [mBilled], decision: "approve" });
+const mInv = await call("POST", "/api/accounting/invoices/from-items", { clientId: cid, itemIds: [mBilled] });
+const mDel = await call("DELETE", "/api/accounting/billing-items", { ids: [mBilled, mFree1, mFree2], partial: true });
+ok("multiple delete: 2 deleted, 1 refused (invoiced)", mInv.status === 200 && mDel.status === 200 && mDel.body.deleted === 2 && mDel.body.refused.length === 1 && mDel.body.refused[0].id === mBilled && mDel.body.refused[0].reason === "billing_item_invoiced", JSON.stringify(mDel.body));
+ok("multiple delete: the free lines are gone, the invoiced one stays", !(await call("GET", "/api/accounting/billing-items?status=all")).body.some((x) => x.id === mFree1 || x.id === mFree2) && (await call("GET", "/api/accounting/billing-items?status=invoiced")).body.some((x) => x.id === mBilled));
+// ---- Invoice list summary (cards over the whole filter) ----
+const sumRes = await call("GET", `/api/accounting/invoices?page=1&size=10&status=&client=${cid}`);
+const smryL = sumRes.body.summary;
+ok("invoice list has a summary over the filter", sumRes.status === 200 && smryL && smryL.count === sumRes.body.total && typeof smryL.collected === "number" && typeof smryL.receivable === "number" && typeof smryL.overdueCount === "number" && smryL.amount >= 0, JSON.stringify(smryL));
 ok("client with history cannot be deleted", (await call("DELETE", `/api/clients/${cid}`)).status === 409);
 
 // ---- Vendors ----
@@ -807,6 +819,16 @@ const dupont = plan.find((r) => r.name.startsWith("Boulangerie Dupont"));
 ok("clients are matched to customers by name (ignoring inc/accents) and the rest would be created", dupont?.action === "link" && dupont.customer.DisplayName === "Boulangerie Dupont" && plan.find((r) => r.clientId === bid)?.action === "create");
 const sy = (await post("/api/accounting/quickbooks/customers/sync", { clientIds: [dupont.clientId, bid] })).body;
 ok("applying the review links one and creates one", sy.linked === 1 && sy.created === 1 && sy.errors.length === 0 && (await mockQb()).customers.some((c) => c.DisplayName.startsWith("SMOKE Billing")));
+// Billing emails come from QuickBooks: only the clients chosen are changed.
+const dupBefore = (await call("GET", `/api/clients/${dupont.clientId}`)).body;
+await mockPost("/_mock/qbo/seed-customer-email", { customerId: dupont.customer.Id, email: "facturation@dupont-smoke.test" });
+const bePlan = (await call("GET", "/api/accounting/quickbooks/billing-emails")).body.rows;
+const beRow = bePlan.find((r) => r.clientId === dupont.clientId);
+ok("billing emails: QuickBooks' address for a linked client shows as new (or different)", beRow?.qbEmail === "facturation@dupont-smoke.test" && ["new", "different"].includes(beRow.status));
+const beApply = (await post("/api/accounting/quickbooks/billing-emails/apply", { clientIds: [dupont.clientId] })).body;
+const dupAfter = (await call("GET", `/api/clients/${dupont.clientId}`)).body;
+ok("billing emails: applying copies it to the chosen client only", beApply.applied === 1 && dupAfter.billingEmail === "facturation@dupont-smoke.test");
+void dupBefore;
 const qbInv = (await post("/api/accounting/invoices", { clientId: bid, lines: [{ description: "SMOKE QB service", quantity: 2, unitPrice: 100 }], poNumber: "PO-QB" })).body.id;
 ok("a draft invoice is not sent to QuickBooks", (await post(`/api/accounting/quickbooks/invoices/${qbInv}`, {})).body?.error === "invoice_not_sent");
 await post(`/api/accounting/invoices/${qbInv}/action`, { action: "send" });
@@ -830,6 +852,15 @@ await mockPost("/_mock/revoke");
 ok("a refused QuickBooks token asks to connect again", (await post(`/api/accounting/quickbooks/invoices/${qbInv}`, {})).body?.error === "qb_reauth" && (await call("GET", "/api/accounting/quickbooks/status")).body.needsReauth === true);
 await dance("/api/accounting/quickbooks/connect");
 ok("connecting again fixes it", (await call("GET", "/api/accounting/quickbooks/status")).body.needsReauth === false);
+// Sync button: QuickBooks is checked (read only) per invoice; a missing or failed one shows the error and "Retry" sends it again.
+const syncOk = (await post("/api/accounting/quickbooks/sync-invoices", { invoiceIds: [qbInv] })).body;
+ok("sync shows the invoice as received by QuickBooks, with its number", syncOk.results?.[0]?.status === "synced" && syncOk.results[0].quickbooksNumber === qbDetail.number && syncOk.results[0].quickbooksId === qbPush.quickbooksId && syncOk.summary.synced === 1);
+await mockPost("/_mock/qbo/tamper", { type: "Invoice", id: qbPush.quickbooksId, remove: true });
+const syncMissing = (await post("/api/accounting/quickbooks/sync-invoices", { invoiceIds: [qbInv] })).body;
+ok("sync shows an invoice that QuickBooks lost as an error", syncMissing.results?.[0]?.status === "error" && syncMissing.results[0].code === "qb_missing" && Boolean(syncMissing.results[0].message?.fr));
+const syncRetry = (await post("/api/accounting/quickbooks/sync-invoices", { invoiceIds: [qbInv], resend: true })).body;
+ok("Retry sends it again and it is received", syncRetry.results?.[0]?.status === "synced" && (await mockQb()).invoices.filter((i) => i.DocNumber === qbDetail.number).length === 1);
+
 // A number already taken in QuickBooks (here as a SalesReceipt: the types share one numbering) is skipped when the invoice is created.
 const takenNo = (await call("GET", "/api/accounting/settings")).body.nextInvoiceNumber;
 await mockPost("/_mock/qbo/seed", { type: "SalesReceipt", docNumbers: [takenNo] });

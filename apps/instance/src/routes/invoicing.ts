@@ -17,6 +17,7 @@ import { invoicePdf, pdfHeaders, previewInvoicePdf } from "../lib/documentPdf.ts
 import { onInvoiceSent } from "../lib/firmPayTask.ts";
 import { ServiceError } from "../lib/services.ts";
 import { deleteBillingItems } from "../lib/billingItemDelete.ts";
+import { SUMMARY_SELECT, toInvoiceSummary } from "../lib/invoiceSummary.ts";
 import { deleteDraftInvoice } from "../lib/invoiceDraft.ts";
 import { buildInvoiceLines, planLineEdit, type BuiltLine, type ItemForLine } from "../lib/invoiceLines.ts";
 import { settings } from "./accounting.ts";
@@ -61,8 +62,11 @@ invoicingRoutes.get("/billing-items", requirePermission("accounting.approvals.vi
   const status = c.req.query("status") ?? "pending";
   const client = c.req.query("client");
   const r = await pool.query(
-    `select b.*, cl.name as client_name, u.name as created_by_name, k.name as contract_name, t.id as task_id, t.title as task_title, tt.task_type
-       from billing_items b join clients cl on cl.id = b.client_id left join users u on u.id = b.created_by left join client_contracts k on k.id = b.contract_id
+    `select b.*, cl.name as client_name, u.name as created_by_name, k.name as contract_name, t.id as task_id, t.title as task_title, tt.task_type,
+            inv.id as invoice_id, inv.number as invoice_number, inv.status as invoice_status, inv.quickbooks_id as invoice_qb_id, inv.quickbooks_error as invoice_qb_error,
+            inv.total as invoice_total, inv.due_date as invoice_due_date, inv.paid_cents as invoice_paid_cents
+       from billing_items b left join lateral (select i.id, i.number, i.status, i.quickbooks_id, i.quickbooks_error, i.total, i.due_date, (select coalesce(sum(p.amount_cents), 0) from invoice_payments p where p.invoice_id = i.id) as paid_cents from invoice_line_items li join invoice_lines l on l.id = li.line_id join invoices i on i.id = l.invoice_id
+                                                where li.billing_item_id = b.id and b.status = 'invoiced' and i.status <> 'void' order by i.created_at desc limit 1) inv on true join clients cl on cl.id = b.client_id left join users u on u.id = b.created_by left join client_contracts k on k.id = b.contract_id
        ${TASK_JOIN("$5")}
        left join tasks tt on tt.id = te.task_id
       where ($1 = 'all' and b.status <> 'deleted' or b.status = $1) and ($2::uuid is null or b.client_id = $2) and ${FRAME}
@@ -108,9 +112,24 @@ invoicingRoutes.patch("/billing-items/:id", requirePermission("accounting.approv
  * to an invoice (draft included) is refused: remove it from the invoice or delete the draft first.
  */
 invoicingRoutes.delete("/billing-items", requirePermission("accounting.approvals.manage"), async (c) => {
-  const d = await body(c, z.object({ ids: z.array(z.string().uuid()).min(1).max(1000) }));
+  const d = await body(c, z.object({ ids: z.array(z.string().uuid()).min(1).max(1000), partial: z.boolean().optional() }));
   const db = await pool.connect();
   try {
+    if (d.partial) {
+      // Several lines at once: what can go is deleted, the rest is listed with the reason (already invoiced / linked to an invoice, or not found).
+      const ids = [...new Set(d.ids)];
+      const found = (await pool.query("select b.id, (b.status = 'invoiced' or b.invoice_id is not null or exists (select 1 from invoice_line_items li where li.billing_item_id = b.id)) as locked from billing_items b where b.id = any($1::uuid[]) and b.status <> 'deleted'", [ids])).rows as { id: string; locked: boolean }[];
+      const known = new Map(found.map((x) => [x.id, x.locked]));
+      const refused = ids.filter((id) => known.get(id) !== false).map((id) => ({ id, reason: known.has(id) ? "billing_item_invoiced" : "not_found" }));
+      const ok = ids.filter((id) => known.get(id) === false);
+      let deleted = 0;
+      if (ok.length) {
+        const r = await deleteBillingItems(db, ok, auth(c).user.id);
+        if (r.ok) { deleted = r.items.length; await audit("billing_item.deleted", { userId: auth(c).user.id, target: r.items.length === 1 ? r.items[0]!.id : undefined, detail: { count: r.items.length, items: r.items } }); }
+        else refused.push(...ok.map((id) => ({ id, reason: r.error as string })));
+      }
+      return c.json({ deleted, refused });
+    }
     const r = await deleteBillingItems(db, d.ids, auth(c).user.id);
     if (!r.ok) throw new Fail(r.status, r.error);
     await audit("billing_item.deleted", { userId: auth(c).user.id, target: r.items.length === 1 ? r.items[0]!.id : undefined, detail: { count: r.items.length, items: r.items } });
@@ -255,14 +274,15 @@ invoicingRoutes.get("/invoices", requirePermission(...INV_VIEW), async (c) => {
   // "open" = every sent invoice that still has a balance (open, overdue, partial); "due" = due today.
   const where = `where ($2::text = '' or ($2 = 'open' and view in ('open','overdue','partial')) or ($2 = 'due' and view in ('open','partial') and due_date = $1::date) or view = $2)
     and ($3::uuid is null or client_id = $3) and ($4::date is null or issue_date >= $4) and ($5::date is null or issue_date <= $5)
-    and ($6 = '' or number ilike '%' || $6 || '%' or po_number ilike '%' || $6 || '%')
+    and ($6 = '' or number ilike '%' || $6 || '%' or po_number ilike '%' || $6 || '%' or client_name ilike '%' || $6 || '%')
     and ($7 = '' or ($7 = 'yes' and emailed_at is not null) or ($7 = 'no' and emailed_at is null))`;
   const params = [today, ["open", "due", "overdue", "partial", "paid", "voided", "draft"].includes(status) ? status : "", client && isUuid(client) ? client : null, dayOrNull(c.req.query("from")), dayOrNull(c.req.query("to")), q, emailed === "yes" || emailed === "no" ? emailed : ""];
   const r = await pool.query(`${WITH_PAID} select * from v ${where} order by ${sort} ${dir}${paged ? ` limit ${size} offset ${(page - 1) * size}` : " limit 500"}`, params);
   const rows = camelRows<{ total: number; paidCents: number }>(r).map((x: any) => ({ ...x, paid: dollars(x.paidCents), balance: roundCents(Number(x.total) - dollars(x.paidCents)) }));
   if (!paged) return c.json(rows);
   const t = (await pool.query(`${WITH_PAID} select count(*)::int as n, coalesce(sum(total),0) as total, coalesce(sum(round(total*100) - paid_cents) filter (where view in ('open','overdue','partial')),0) as balance from v ${where}`, params)).rows[0];
-  return c.json({ rows, total: t.n, page, size, totals: { amount: roundCents(Number(t.total)), balance: dollars(Number(t.balance)) } });
+  const sm = (await pool.query(`${WITH_PAID} ${SUMMARY_SELECT} from v ${where}`, params)).rows[0];
+  return c.json({ rows, total: t.n, page, size, totals: { amount: roundCents(Number(t.total)), balance: dollars(Number(t.balance)) }, summary: toInvoiceSummary(sm) });
 });
 
 /**
