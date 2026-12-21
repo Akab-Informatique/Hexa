@@ -11,7 +11,7 @@ import { Modal } from "../../components/ui";
 import FilePreview from "../../components/FilePreview";
 import MergeTasksDialog from "./MergeTasksDialog";
 import { TaskTypeBadge, type TaskRow } from "./TasksPage";
-import { AddTimeDialog, autoStartPref, clock, EditTimeDialog, LogTimeDialog, minLabel, setAutoStartPref, useElapsed, useTimerActions, useTimerState, SHORT_NOTICE, type Stopped, type TaskTimeEntry } from "./timer";
+import { AddTimeDialog, autoStartPref, clock, EditTimeDialog, LogTimeDialog, minLabel, setAutoStartPref, useElapsed, useTimerActions, useTimerState, timerLostMsg, SHORT_NOTICE, type Stopped, type TaskTimeEntry } from "./timer";
 
 interface Full extends TaskRow {
   description: string; startDate: string | null; estimateMinutes: number | null; visibility: string; waitsForId: string | null; waitsForTitle: string | null;
@@ -96,7 +96,7 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
   const defaultsGive = Boolean(defaults && ("assigneeIds" in defaults || "assigneeId" in defaults));
   const resourceId = !defaultsGive && assigneeIds === null && newClientId ? resourceQ.data?.resource?.id ?? null : null;
   const selAssignees = assigneeIds ?? (t ? (t.assignees ?? []).map((a) => a.id) : resourceId ? [resourceId] : defaultAssignees(defaults, me.user?.id));
-  const refresh = async () => { await qc.invalidateQueries({ queryKey: ["task", taskId] }); await qc.invalidateQueries({ queryKey: ["tasks"] }); await qc.invalidateQueries({ queryKey: ["tasks-counts"] }); await qc.invalidateQueries({ queryKey: ["pipeline"] }); await qc.invalidateQueries({ queryKey: ["tasks-open-list"] }); };
+  const refresh = async () => { await qc.invalidateQueries({ queryKey: ["task", taskId] }); await qc.invalidateQueries({ queryKey: ["tasks"] }); await qc.invalidateQueries({ queryKey: ["tasks-counts"] }); await qc.invalidateQueries({ queryKey: ["pipeline"] }); await qc.invalidateQueries({ queryKey: ["tasks-open-list"] }); await qc.invalidateQueries({ queryKey: ["task-timer"] }); await qc.invalidateQueries({ queryKey: ["task-segments"] }); };
 
   const fields: FieldDef[] = [
     { name: "title", label: ["Titre", "Title"], required: true, span: 2 },
@@ -156,8 +156,9 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
     };
     try {
       if (taskId) {
-        const res = await api<{ warning?: { code: string; count: number } }>(`/api/tasks/${taskId}`, { method: "PATCH", body });
-        if (res?.warning?.code === "billed_time_not_moved") window.alert(l(`${res.warning.count} entrée(s) de temps déjà facturée(s) sont restées sur l'ancien client.`, `${res.warning.count} time entr${res.warning.count > 1 ? "ies" : "y"} already invoiced stayed with the previous client.`));
+        const res = await api<{ warning?: { code: string; count?: number; minutes?: number } }>(`/api/tasks/${taskId}`, { method: "PATCH", body });
+        if (res?.warning?.code === "timer_stopped_not_saved") window.alert(timerLostMsg(res.warning.minutes ?? 0, l));
+        if (res?.warning?.code === "billed_time_not_moved") window.alert(l(`${(res.warning.count ?? 0)} entrée(s) de temps déjà facturée(s) sont restées sur l'ancien client.`, `${(res.warning.count ?? 0)} time entr${(res.warning.count ?? 0) > 1 ? "ies" : "y"} already invoiced stayed with the previous client.`));
       } else {
         const made = await api<{ id: string }>("/api/tasks", { body });
         if (mail) {

@@ -115,13 +115,21 @@ export const clock = (sec: number) => {
   const s = Math.max(0, Math.floor(sec));
   return `${String(Math.floor(s / 3600)).padStart(2, "0")}:${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 };
+/** Message when closing a task stopped a timer whose time could not be saved (the task closes anyway). */
+export const timerLostMsg = (minutes: number, l: (fr: string, en: string) => string) =>
+  l(`Le chrono a été arrêté ; ${minutes} min n'ont pas pu être enregistrées (semaine envoyée).`, `The timer was stopped; ${minutes} min could not be saved (week already sent).`);
+/** After a task PATCH: the bottom bar must drop a stopped timer at once, and a lost-time warning is shown. */
+export async function afterTaskPatch(qc: { invalidateQueries: (o: { queryKey: unknown[] }) => Promise<unknown> }, res: { warning?: { code: string; minutes?: number } } | null | undefined, l: (fr: string, en: string) => string) {
+  await qc.invalidateQueries({ queryKey: ["task-timer"] });
+  if (res?.warning?.code === "timer_stopped_not_saved") window.alert(timerLostMsg(res.warning.minutes ?? 0, l));
+}
 export const minLabel = (m: number) => (m >= 60 ? `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, "0")}` : `${m} min`);
 
 /** The server owns the timer (it survives closing a task or leaving the page); this reads it and keeps a ticking clock. */
 export function useTimerState() {
   const { can } = useAuth();
   const enabled = can("mytools.timesheet.use", "mytools.timesheet.manage") && can("tasks.view", "command.pipeline.view");
-  const q = useQuery({ queryKey: ["task-timer"], queryFn: () => api<TimerState>("/api/tasks/timer"), enabled, refetchInterval: 60_000, staleTime: 15_000 });
+  const q = useQuery({ queryKey: ["task-timer"], queryFn: () => api<TimerState>("/api/tasks/timer"), enabled, refetchInterval: 30_000, refetchOnWindowFocus: "always", staleTime: 5_000 }); // catches a task closed by someone else / in another tab
   const skew = useMemo(() => (q.data ? Date.parse(q.data.now) - Date.now() : 0), [q.data, q.dataUpdatedAt]); // eslint-disable-line react-hooks/exhaustive-deps
   return { enabled, state: q.data, loaded: q.isSuccess, skew };
 }

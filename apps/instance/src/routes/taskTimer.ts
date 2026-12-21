@@ -55,6 +55,7 @@ taskTimerRoutes.post("/timer/start", VIEW, USE, async (c) => {
   const d = await body(c, z.object({ taskId: z.string().uuid() }));
   const t = (await pool.query(`select t.id, t.status from tasks t where t.id = $2 and ${VISIBLE}`, [me, d.taskId])).rows[0];
   if (!t) throw new Fail(404, "not_found");
+  if (t.status === "done") throw new Fail(409, "task_closed_no_timer"); // a closed task has no timer
   const cur = await running(me);
   if (cur) {
     if ((cur as { taskId: string }).taskId === d.taskId) return c.json({ running: cur, already: true });
@@ -144,6 +145,27 @@ export async function stopTimer(userId: string, discardUnder = MIN_TIMER_SECONDS
     await db.query("rollback").catch(() => undefined);
     throw e;
   } finally { db.release(); }
+}
+
+export interface TimerStopWarning { code: "timer_stopped_not_saved"; minutes: number }
+
+/**
+ * Closing a task ends EVERY timer (running or paused, any user) on it, exactly like Stop (stopTimer: same minutes, rounding,
+ * minimum and week carry-over). If the entry cannot be written (e.g. no open week), the timer is still removed so it never
+ * lingers, and a warning with the lost minutes is returned: closing the task is never blocked.
+ */
+export async function stopTimersForTask(taskId: string): Promise<TimerStopWarning | null> {
+  let lost = 0, failed = false;
+  for (const r of (await pool.query("select user_id from task_timers where task_id = $1", [taskId])).rows) {
+    const uid = r.user_id as string;
+    try { await stopTimer(uid); }
+    catch {
+      failed = true;
+      const gone = (await pool.query("delete from task_timers where user_id = $1 and task_id = $2 returning started_at, coalesce(paused_at, clock_timestamp()) as stopped_at", [uid, taskId])).rows[0];
+      if (gone) { const sec = Math.floor((new Date(gone.stopped_at).getTime() - new Date(gone.started_at).getTime()) / 1000); if (sec >= MIN_TIMER_SECONDS) lost += Math.max(1, Math.ceil(sec / 60)); }
+    }
+  }
+  return failed && lost > 0 ? { code: "timer_stopped_not_saved", minutes: lost } : null;
 }
 
 /** Stops the timer; the time is already a draft timesheet entry when this answers. */

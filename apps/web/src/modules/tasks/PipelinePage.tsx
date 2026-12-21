@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CalendarOff, ChevronLeft, ChevronRight, GripVertical, Lock, Plus, Repeat, RotateCcw, Star } from "lucide-react";
 import { api } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
+import { afterTaskPatch } from "./timer";
 import { addDays, fmtDate, hours, todayISO, useL, useLocale } from "../../lib/l";
 import { Chip, Empty, errMsg, Tabs } from "../../components/kit";
 import { Modal, PageHeader } from "../../components/ui";
@@ -143,7 +144,7 @@ function MyDay({ onOpen, onNew }: { onOpen: (id: string) => void; onNew: (defaul
   const refresh = async () => { await qc.invalidateQueries({ queryKey: ["pipeline"] }); await qc.invalidateQueries({ queryKey: ["tasks"] }); await qc.invalidateQueries({ queryKey: ["w-open-tasks"] }); };
   const act = async (fn: () => Promise<unknown>) => { try { setError(""); await fn(); await refresh(); } catch (e) { setError(errMsg(e)); } };
   const act2 = act;
-  const done = (id: string) => act(() => api(`/api/tasks/${id}`, { method: "PATCH", body: { status: "done" } }));
+  const done = (id: string) => act(async () => afterTaskPatch(qc, await api(`/api/tasks/${id}`, { method: "PATCH", body: { status: "done" } }), l));
   const start = (id: string) => act(() => api(`/api/tasks/${id}`, { method: "PATCH", body: { status: "doing" } }));
   const check = (id: string) => act(() => api(`/api/pipeline/tasks/${id}/check`, { body: { date } }));
 
@@ -311,7 +312,7 @@ function Board({ onOpen }: { onOpen: (id: string) => void }) {
   const [dragId, setDragId] = useState<string | null>(null);
   const board = useQuery({ queryKey: ["pipeline", "board", scope], queryFn: () => api<TaskRow[]>(`/api/tasks?${scope === "me" ? "assignee=me&" : ""}parent=none&status=all`) });
   const move = async (id: string, status: string) => {
-    try { await api(`/api/tasks/${id}`, { method: "PATCH", body: { status } }); await qc.invalidateQueries({ queryKey: ["pipeline"] }); await qc.invalidateQueries({ queryKey: ["tasks"] }); }
+    try { await afterTaskPatch(qc, await api(`/api/tasks/${id}`, { method: "PATCH", body: { status } }), l); await qc.invalidateQueries({ queryKey: ["pipeline"] }); await qc.invalidateQueries({ queryKey: ["tasks"] }); }
     catch (e) { alert(errMsg(e)); }
   };
   return (

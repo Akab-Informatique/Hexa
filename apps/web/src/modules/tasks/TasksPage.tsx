@@ -11,7 +11,7 @@ import { Modal, PageHeader } from "../../components/ui";
 import TaskDialog from "./TaskDialog";
 import AutoTaskRules from "./AutoTaskRules";
 import MergeTasksDialog from "./MergeTasksDialog";
-import { minLabel } from "./timer";
+import { afterTaskPatch, minLabel } from "./timer";
 
 export interface TaskRow {
   id: string; title: string; status: "todo" | "taken" | "doing" | "blocked" | "done"; priority: "low" | "normal" | "high" | "urgent"; assigneeId: string | null; assigneeName: string | null;
@@ -108,7 +108,7 @@ export default function TasksPage() {
   const counts = useQuery({ queryKey: ["tasks-counts"], queryFn: () => api<Record<"standard" | "impot", { open: number; overdue: number; dueWeek: number }>>("/api/tasks/counts") });
   const today = todayISO();
   const toggle = async (t: TaskRow) => {
-    try { await api(`/api/tasks/${t.id}`, { method: "PATCH", body: { status: t.status === "done" ? "todo" : "done" } }); await qc.invalidateQueries({ queryKey: ["tasks"] }); await qc.invalidateQueries({ queryKey: ["tasks-counts"] }); }
+    try { await afterTaskPatch(qc, await api(`/api/tasks/${t.id}`, { method: "PATCH", body: { status: t.status === "done" ? "todo" : "done" } }), l); await qc.invalidateQueries({ queryKey: ["tasks"] }); await qc.invalidateQueries({ queryKey: ["tasks-counts"] }); }
     catch (e) { alert(errMsg(e)); }
   };
 
