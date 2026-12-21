@@ -1,22 +1,23 @@
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronDown, CircleDot, Plus, Search, Zap } from "lucide-react";
+import { Check, ChevronDown, CircleDot, Merge, Plus, Search, Zap } from "lucide-react";
 import { useDebounced } from "../../lib/useDebounced";
 import { api } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { fmtDate, todayISO, useL, useLocale } from "../../lib/l";
 import { Chip, Empty, errMsg, Toolbar, useClients, useUsers } from "../../components/kit";
-import { PageHeader } from "../../components/ui";
+import { Modal, PageHeader } from "../../components/ui";
 import TaskDialog from "./TaskDialog";
 import AutoTaskRules from "./AutoTaskRules";
+import MergeTasksDialog from "./MergeTasksDialog";
 import { minLabel } from "./timer";
 
 export interface TaskRow {
   id: string; title: string; status: "todo" | "taken" | "doing" | "blocked" | "done"; priority: "low" | "normal" | "high" | "urgent"; assigneeId: string | null; assigneeName: string | null;
   clientId: string | null; clientName: string | null; dueDate: string | null; checklistTotal: number; checklistDone: number; subtaskTotal: number; isWaiting: boolean; visibility: string; recurrence: unknown;
   loggedMinutes?: number; estimateMinutes?: number | null; assignees?: { id: string; name: string }[];
-  number?: number | null; taskType?: "standard" | "impot"; hourlyRate?: number | null;
+  number?: number | null; taskType?: "standard" | "impot"; hourlyRate?: number | null; createdAt?: string; mergedInto?: { id: string; number: number | null; title: string } | null;
 }
 
 /** "Impôt" badge shown next to the title of a tax task. */
@@ -92,6 +93,8 @@ export default function TasksPage() {
   const [f, setF] = useState({ q: "", assignee: params.get("assignee") ?? "", status: params.get("status") ?? "open", client: params.get("client") ?? "", priority: "", due: params.get("due") ?? "", type: params.get("type") === "impot" ? "impot" : "standard" });
   const [dialog, setDialog] = useState<{ id: string | null } | null>(null);
   const [rules, setRules] = useState(false);
+  const [sel, setSel] = useState<string[]>([]); // ticked tasks (for merging)
+  const [merge, setMerge] = useState(false);
   const set = (k: keyof typeof f, v: string) => {
     setF((x) => ({ ...x, [k]: v }));
     if (k === "assignee") setParams((p) => { const n = new URLSearchParams(p); if (v) n.set("assignee", v); else n.delete("assignee"); return n; }, { replace: true });
@@ -134,12 +137,19 @@ export default function TasksPage() {
         <select className="input !w-auto" value={f.due} onChange={(e) => set("due", e.target.value)} aria-label="due"><option value="">{l("Échéance", "Due")}</option><option value="overdue">{l("En retard", "Overdue")}</option><option value="today">{l("Aujourd'hui", "Today")}</option><option value="week">{l("Cette semaine", "This week")}</option><option value="month">{l("Mensuel", "This month")}</option>{f.due === "friday" && <option value="friday">{l("D'ici vendredi", "By Friday")}</option>}</select>
       </Toolbar>
 
+      {sel.length > 0 && (
+        <div className="glass-flat mb-3 flex flex-wrap items-center gap-2 p-2.5 text-sm" role="region" aria-label={l("Sélection", "Selection")}>
+          <span>{l(`${sel.length} tâche(s) sélectionnée(s)`, `${sel.length} task(s) selected`)}</span>
+          {can("tasks.edit", "tasks.manage", "command.pipeline.edit") && <button className="btn btn-primary !py-1" disabled={sel.length < 2} title={sel.length < 2 ? l("Cochez au moins 2 tâches", "Tick at least 2 tasks") : undefined} onClick={() => setMerge(true)}><Merge size={15} />{l("Fusionner", "Merge")}</button>}
+          <button className="btn !py-1" onClick={() => setSel([])}>{l("Désélectionner", "Clear")}</button>
+        </div>)}
       <div className="glass overflow-x-auto p-2">
         {list.isError ? <p role="alert" className="p-4 text-sm text-danger">{l("Impossible de charger les tâches.", "Could not load the tasks.")}</p> : list.isLoading ? <p className="p-4 text-sm text-muted">…</p> : list.data?.length === 0 ? <Empty>{f.type === "impot" ? l("Aucune tâche impôt.", "No tax tasks.") : l("Aucune tâche standard.", "No standard tasks.")}</Empty> : (
           <table className="grid">
-            <thead><tr><th style={{ width: 40 }} /><th>{l("Tâche", "Task")}</th><th>{l("Client", "Client")}</th><th>{l("Assignée à", "Assignee")}</th><th>{l("Échéance", "Due")}</th><th className="text-right">{l("Temps", "Time")}</th><th>{l("Priorité", "Priority")}</th><th>{l("Statut", "Status")}</th></tr></thead>
+            <thead><tr><th style={{ width: 32 }} aria-label={l("Sélection", "Selection")} /><th style={{ width: 40 }} /><th>{l("Tâche", "Task")}</th><th>{l("Client", "Client")}</th><th>{l("Assignée à", "Assignee")}</th><th>{l("Échéance", "Due")}</th><th className="text-right">{l("Temps", "Time")}</th><th>{l("Priorité", "Priority")}</th><th>{l("Statut", "Status")}</th></tr></thead>
             <tbody>{list.data?.map((t) => (
               <tr key={t.id} className="cursor-pointer" onClick={() => setDialog({ id: t.id })}>
+                <td onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={sel.includes(t.id)} onChange={() => setSel((s) => (s.includes(t.id) ? s.filter((x) => x !== t.id) : [...s, t.id]))} aria-label={l("Sélectionner la tâche", "Select task")} /></td>
                 <td onClick={(e) => { e.stopPropagation(); void toggle(t); }}><span className="grid h-5 w-5 place-items-center rounded-md border border-white/30" style={t.status === "done" ? { background: "var(--ok)", borderColor: "transparent" } : undefined}>{t.status === "done" && <Check size={13} color="#000" />}</span></td>
                 <td><div className={`font-medium ${t.status === "done" ? "text-muted line-through" : ""}`}>{t.number != null && <span className="mr-1.5 text-xs font-normal text-muted">#{t.number}</span>}{t.title}<TaskTypeBadge type={t.taskType} />{t.isWaiting && " ⏳"}{t.recurrence ? " ↻" : ""}{t.visibility === "private" ? " 🔒" : ""}</div>
                   {(t.checklistTotal > 0 || t.subtaskTotal > 0) && <div className="text-xs text-muted">{t.checklistTotal > 0 && `☑ ${t.checklistDone}/${t.checklistTotal}`} {t.subtaskTotal > 0 && `· ${t.subtaskTotal} ${l("sous-tâches", "sub-tasks")}`}</div>}</td>
@@ -154,6 +164,12 @@ export default function TasksPage() {
           </table>
         )}
       </div>
+      {merge && (() => {
+        const chosen = (list.data ?? []).filter((t) => sel.includes(t.id));
+        const same = chosen.length > 0 && chosen.every((t) => t.clientId && t.clientId === chosen[0]?.clientId);
+        return same ? <MergeTasksDialog initial={chosen} onClose={() => setMerge(false)} onDone={() => { setMerge(false); setSel([]); }} /> : (
+          <Modal title={l("Fusionner des tâches", "Merge tasks")} onClose={() => setMerge(false)}><p className="mb-4 text-sm text-danger" role="alert">{l("Les tâches à fusionner doivent appartenir au même client.", "Tasks to merge must belong to the same client.")}</p><div className="flex justify-end"><button className="btn" onClick={() => setMerge(false)}>{l("Fermer", "Close")}</button></div></Modal>);
+      })()}
       {rules && <AutoTaskRules onClose={() => setRules(false)} />}
       {dialog && <TaskDialog taskId={dialog.id} defaults={dialog.id ? undefined : { taskType: f.type }} onClose={() => setDialog(null)} />}
     </>

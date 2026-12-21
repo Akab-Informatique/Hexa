@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Clock, Download, Eye, FileText, Mail, Pause, Pencil, Play, Plus, Square, Trash2 } from "lucide-react";
+import { Link } from "react-router-dom";
+import { Clock, Download, Merge, Eye, FileText, Mail, Pause, Pencil, Play, Plus, Square, Trash2 } from "lucide-react";
 import { MIN_TIMER_SECONDS } from "@hexa/shared";
 import { api } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
@@ -8,6 +9,7 @@ import { fmtDate, useL, useLocale } from "../../lib/l";
 import { Chip, errMsg, FormFields, useClients, useFieldErrors, useUsers, validateRequired, type FieldDef } from "../../components/kit";
 import { Modal } from "../../components/ui";
 import FilePreview from "../../components/FilePreview";
+import MergeTasksDialog from "./MergeTasksDialog";
 import { TaskTypeBadge, type TaskRow } from "./TasksPage";
 import { AddTimeDialog, autoStartPref, clock, EditTimeDialog, LogTimeDialog, minLabel, setAutoStartPref, useElapsed, useTimerActions, useTimerState, SHORT_NOTICE, type Stopped, type TaskTimeEntry } from "./timer";
 
@@ -53,6 +55,7 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
   const [log, setLog] = useState<Stopped | null>(null);
   const [editEntry, setEditEntry] = useState<TaskTimeEntry | null>(null);
   const [changeClient, setChangeClient] = useState(false);
+  const [mergeOpen, setMergeOpen] = useState(false);
   const [pickEntry, setPickEntry] = useState<TaskTimeEntry | null>(null); // administrator: one entry picked, to edit or delete
   const isTimeAdmin = can("mytools.timesheet.adminedit");
   const [addTime, setAddTime] = useState(false);
@@ -83,7 +86,7 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
   const form = values ?? (t
     ? { ...t, assigneeId: t.assigneeId ?? "", clientId: t.clientId ?? "", dueDate: t.dueDate ?? "", startDate: t.startDate ?? "", startTime: t.startTime ?? "", dueTime: t.dueTime ?? "", remindEveryDays: t.remindEveryDays ?? "", estimateMinutes: t.estimateMinutes ?? "", waitsForId: t.waitsForId ?? "", tags: t.tags.join(", "), taskType: t.taskType ?? "standard", hourlyRate: t.hourlyRate ?? "", recEvery: t.recurrence?.every ?? "", recUnit: t.recurrence?.unit ?? "week", recUntil: t.recurrence?.until ?? "" }
     : { status: "todo", priority: "normal", kind: "normal", visibility: "team", assigneeId: me.user?.id, recUnit: "week", ...defaults });
-  const editable = !t || can("tasks.manage", "command.pipeline.manage") || t.createdBy === me.user?.id || Boolean(t.assignees?.some((a) => a.id === me.user?.id)) || t.assigneeId === me.user?.id;
+  const editable = !t || !t.mergedInto && (can("tasks.manage", "command.pipeline.manage") || t.createdBy === me.user?.id || Boolean(t.assignees?.some((a) => a.id === me.user?.id)) || t.assigneeId === me.user?.id);
   const canRate = can("clients.billing.manage", "accounting.approvals.manage", "accounting.invoices.manage");
   const links = useQuery({ queryKey: ["task-client-links", form.clientId], queryFn: () => api<{ id: string; clientId: string; name: string; kind: string; label: string }[]>(`/api/tasks/client-links/${form.clientId}`), enabled: Boolean(form.clientId) && (editable || form.taskType === "impot") });
   if (taskId && !t) return null; // after every hook (rules of hooks)
@@ -176,7 +179,9 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
             <span className="mt-0.5 block text-xs text-muted">{l("La description ci-dessous n'est qu'un résumé : le courriel complet est dans les fichiers de la tâche.", "The description below is only a summary: the whole e-mail is in the task's files.")}</span></span></div>)}
       {t?.taskType === "impot" && <p className="mb-2"><TaskTypeBadge type="impot" /></p>}
       {taskId && t && editable && <p className="mb-3 flex flex-wrap items-center gap-2 text-sm"><span className="text-muted">{l("Client :", "Client:")}</span><b>{t.clientName ?? l("aucun", "none")}</b>
-        <button type="button" className="btn !py-1 text-xs" onClick={() => setChangeClient(true)}>{l("Changer de client", "Change client")}</button></p>}
+        <button type="button" className="btn !py-1 text-xs" onClick={() => setChangeClient(true)}>{l("Changer de client", "Change client")}</button>
+        {t.clientId && !t.mergedInto && can("tasks.edit", "tasks.manage", "command.pipeline.edit") && <button type="button" className="btn !py-1 text-xs" onClick={() => setMergeOpen(true)}><Merge size={13} />{l("Fusionner avec…", "Merge with…")}</button>}</p>}
+      {t?.mergedInto && <p role="status" className="mb-3 rounded-lg border border-warn/40 p-3 text-sm text-warn">{l("Fusionnée dans", "Merged into")} <Link className="font-semibold underline" to={`/tasks?open=${t.mergedInto.id}`} onClick={onClose}>{t.mergedInto.number != null ? `#${t.mergedInto.number} ` : ""}{t.mergedInto.title}</Link></p>}
       {t?.isWaiting && <p className="mb-3 text-sm text-warn">⏳ {l("En attente de", "Waiting for")}: {t.waitsForTitle}</p>}
       {taskId && timer.enabled && t && (
         <div className="glass-flat mb-4 flex flex-wrap items-center gap-3 p-3 text-sm">
@@ -314,6 +319,7 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
           {impact.billed > 0 && <p role="alert" className="mb-3 text-sm text-warn">{l(`Attention : ${impact.billed} entrée(s) déjà sur une facture (brouillon ou envoyée) ne seront pas déplacées et resteront sur l'ancien client.`, `Warning: ${impact.billed} entr${impact.billed === 1 ? "y" : "ies"} already on an invoice (draft or sent) will not be moved and stay with the previous client.`)}</p>}
           <div className="flex justify-end gap-2"><button className="btn" onClick={() => setImpact(null)}>{l("Annuler", "Cancel")}</button><button className="btn btn-primary" onClick={() => { clientOk.current = true; setImpact(null); void save(); }}>{l("Confirmer le changement", "Confirm the change")}</button></div>
         </Modal>)}
+      {mergeOpen && taskId && t && <MergeTasksDialog initial={[t]} keepId={t.id} search onClose={() => setMergeOpen(false)} onDone={async () => { setMergeOpen(false); await refresh(); }} />}
       {changeClient && taskId && t && <ChangeClientDialog taskId={taskId} fromId={t.clientId} fromName={t.clientName} onClose={() => setChangeClient(false)} onDone={async () => { setChangeClient(false); await refresh(); }} />}
       {pickEntry && <AdminEntryDialog entry={pickEntry} onClose={() => setPickEntry(null)} onEdit={() => { setEditEntry(pickEntry); setPickEntry(null); }} onDeleted={async () => { setPickEntry(null); await refresh(); }} />}
       {editEntry && <EditTimeDialog entry={editEntry} onClose={() => { setEditEntry(null); void detail.refetch(); }} />}
