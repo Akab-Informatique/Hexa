@@ -43,6 +43,19 @@ export function BillingSettings({ onClose }: { onClose: () => void }) {
       setMsg(l("Numérotation mise à jour.", "Numbering updated."));
     } catch (e) { const c = errCode(e); setError(c === "number_not_forward" ? l("Le prochain numéro doit être supérieur au dernier numéro utilisé.", "The next number must be higher than the last number used.") : codeText(c, l)); }
   };
+  // Reads the highest numbers in QuickBooks and, after a confirmation, moves the portal numbering just after them (forward only).
+  const alignQb = async (kind: "invoice" | "credit") => {
+    setError(""); setMsg("");
+    try {
+      const r = await api<{ invoice: { max: number; suggested: number }; credit: { max: number; suggested: number } }>("/api/accounting/quickbooks/numbering");
+      const h = r[kind];
+      if (!h.max) { setMsg(l("Aucun numéro correspondant trouvé dans QuickBooks.", "No matching number found in QuickBooks.")); return; }
+      if (!window.confirm(l(`Le plus grand numéro dans QuickBooks est ${h.max}. Prochain numéro du portail : ${h.suggested}. Continuer ?`, `The highest number in QuickBooks is ${h.max}. Next portal number: ${h.suggested}. Continue?`))) return;
+      await api("/api/accounting/numbering", { body: { kind, next: h.suggested } });
+      await qc.invalidateQueries({ queryKey: ["acct-settings-full"] });
+      setMsg(l("Numérotation alignée sur QuickBooks.", "Numbering aligned with QuickBooks."));
+    } catch (e) { const c = errCode(e); setError(c === "number_not_forward" ? l("Le portail est déjà au-delà du numéro de QuickBooks.", "The portal is already past the QuickBooks number.") : codeText(c, l)); }
+  };
   const [logoV, setLogoV] = useState(Date.now());
   const [hasLogo, setHasLogo] = useState(true);
   const upload = async (f: File | undefined) => {
@@ -66,7 +79,7 @@ export function BillingSettings({ onClose }: { onClose: () => void }) {
             <label className="mb-3 block"><span className="label">{l("Langue par défaut des clients", "Default client language")}</span><select className="input" value={v.defaultLang ?? "fr"} onChange={(e) => set("defaultLang", e.target.value)}><option value="fr">Français</option><option value="en">English</option></select></label><div />
             {(["invoice", "credit"] as const).map((k) => <div key={k} className="mb-3 sm:col-span-3">
               <span className="label">{k === "invoice" ? l("Prochain numéro de facture", "Next invoice number") : l("Prochain numéro de note de crédit", "Next credit note number")} : <b>{(k === "invoice" ? q.data?.nextInvoiceNumber : q.data?.nextCreditNumber) ?? ""}</b></span>
-              <div className="flex gap-2"><input className="input max-w-40" type="number" min="1" placeholder={l("Nouveau numéro", "New number")} value={nextNo[k]} onChange={(e) => setNextNo((p) => ({ ...p, [k]: e.target.value }))} /><button className="btn" type="button" disabled={!nextNo[k]} onClick={() => void setNext(k)}>{l("Définir", "Set")}</button></div>
+              <div className="flex gap-2"><input className="input max-w-40" type="number" min="1" placeholder={l("Nouveau numéro", "New number")} value={nextNo[k]} onChange={(e) => setNextNo((p) => ({ ...p, [k]: e.target.value }))} /><button className="btn" type="button" disabled={!nextNo[k]} onClick={() => void setNext(k)}>{l("Définir", "Set")}</button><button className="btn" type="button" onClick={() => void alignQb(k)}>{l("Aligner sur QuickBooks", "Align with QuickBooks")}</button></div>
               <span className="mt-1 block text-xs text-muted">{l("On ne peut que avancer. Les zéros et le préfixe ne touchent que les nouveaux numéros.", "Forward only. Padding and prefix only affect new numbers.")}</span>
             </div>)}
             <p className="mb-3 text-xs text-muted sm:col-span-3">{l("Le taux horaire de base et les frais d'administration se règlent dans Administration › Facturation.", "The base hourly rate and the administration fee are set in Administration › Billing.")}</p>

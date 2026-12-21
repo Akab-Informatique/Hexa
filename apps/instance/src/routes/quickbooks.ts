@@ -5,6 +5,8 @@ import { pool } from "../db.ts";
 import { audit } from "../auth/access.ts";
 import { requirePermission, requireReady, type Env } from "../auth/session.ts";
 import { config } from "../config.ts";
+import { highestInQb } from "../lib/qbNumber.ts";
+import { settings } from "./accounting.ts";
 import { allCustomers, authorizeUrl, completeConnect, createCustomer, createItem, customerHash, detectedCodes, disconnect, invoiceBalance, listItems, normName, QB_CALLBACK, qbConn, qbSettings, qbState, taxCodes } from "../lib/quickbooks.ts";
 import { loadIntegration, patchIntegration, redirectUri, ServiceError } from "../lib/services.ts";
 import { pushPendingPayments, retryPendingSyncs, syncCreditNote, syncInvoice } from "../lib/qbSync.ts";
@@ -54,6 +56,13 @@ quickbooksRoutes.post("/disconnect", ADMIN, async (c) => {
   await disconnect();
   await audit("quickbooks.disconnected", { userId: auth(c).user.id });
   return c.json({ ok: true });
+});
+
+/** Highest invoice / credit note numbers found in QuickBooks (same prefix, purely numeric), so the portal numbering can be moved after them. */
+quickbooksRoutes.get("/numbering", ADMIN, async (c) => {
+  const s = await settings();
+  const h = await highestInQb(s.invoicePrefix, s.creditPrefix);
+  return c.json({ invoice: { max: h.invoice, suggested: h.invoice + 1 }, credit: { max: h.credit, suggested: h.credit + 1 } });
 });
 
 /** The company's tax codes, to pick the GST/QST one for the integration ("Tax code id"). */

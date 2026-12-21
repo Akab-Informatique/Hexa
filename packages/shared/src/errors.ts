@@ -131,6 +131,7 @@ const T: Record<string, Pair> = {
   qb_link_failed: ["Le lien avec QuickBooks a échoué.", "The QuickBooks link failed."],
   qb_no_income_account: ["Aucun compte de revenus dans QuickBooks.", "No income account in QuickBooks."],
   qb_docnumber_taken: ["Ce numéro de document existe déjà dans QuickBooks pour un autre client.", "This document number already exists in QuickBooks for another customer."],
+  number_all_taken_in_qb: ["Trop de numéros consécutifs sont déjà utilisés dans QuickBooks. Utilisez « Aligner sur QuickBooks » dans les paramètres de facturation.", "Too many consecutive numbers are already used in QuickBooks. Use \"Align with QuickBooks\" in billing settings."],
   qb_customer_not_linked: ["Ce client n'est pas lié à QuickBooks (synchronisation des clients désactivée).", "This client is not linked to QuickBooks (customer sync is off)."],
   intuit_refused: ["Intuit a refusé la connexion (vérifiez l'ID et le secret).", "Intuit refused the connection (check the ID and secret)."],
   item_not_found: ["Article introuvable : synchronisez les articles d'abord.", "Item not found: sync the items first."],

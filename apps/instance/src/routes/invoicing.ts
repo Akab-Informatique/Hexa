@@ -11,6 +11,7 @@ import { voidInvoice } from "../lib/quickbooks.ts";
 import { autoPushDraft, autoSyncInvoice, autoSyncPayment, voidPaymentInQb } from "../lib/qbSync.ts";
 import { canDeliver, emailInvoice } from "../lib/invoiceDelivery.ts";
 import { allocateNumber } from "../lib/numberingDb.ts";
+import { skipNumbersTakenInQb } from "../lib/qbNumber.ts";
 import { billingRecipient } from "../lib/billingContact.ts";
 import { invoicePdf, pdfHeaders, previewInvoicePdf } from "../lib/documentPdf.ts";
 import { onInvoiceSent } from "../lib/firmPayTask.ts";
@@ -352,6 +353,8 @@ invoicingRoutes.post("/invoices/send", requirePermission("accounting.invoices.ma
 export const InvoiceCreateInput = z.object({ clientId: z.string().uuid(), lines: z.array(LineInput).min(1).max(200), issueDate: Day.optional(), dueDate: Day.optional(), poNumber: z.string().max(60).optional(), notes: z.string().max(2000).optional() });
 invoicingRoutes.post("/invoices", requirePermission("accounting.invoices.edit", "accounting.invoices.manage"), async (c) => {
   const d = await body(c, InvoiceCreateInput);
+  const s0 = await settings();
+  await skipNumbersTakenInQb("invoice", s0.invoicePrefix, s0.invoiceDigits); // same number as QuickBooks; never blocks when it is off or unreachable
   const id = await newInvoice(d.clientId, auth(c).user.id, d.lines, d);
   await autoPushDraft(id, auth(c).user.id); // only when QuickBooks is set to "push at creation"
   return c.json({ id }, 201);
@@ -403,6 +406,7 @@ invoicingRoutes.post("/invoices/from-items", requirePermission("accounting.invoi
     }
     // Claim, invoice and mark in one transaction on one connection. The conditional update takes the row locks: a concurrent
     // request waits, then finds the items no longer 'approved', claims nothing and skips. Any failure rolls everything back.
+    await skipNumbersTakenInQb("invoice", s.invoicePrefix, s.invoiceDigits); // outside the transaction: no outside call while locks are held
     const db = await pool.connect();
     let newId = "";
     try {

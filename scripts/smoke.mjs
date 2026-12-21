@@ -828,6 +828,12 @@ await mockPost("/_mock/revoke");
 ok("a refused QuickBooks token asks to connect again", (await post(`/api/accounting/quickbooks/invoices/${qbInv}`, {})).body?.error === "qb_reauth" && (await call("GET", "/api/accounting/quickbooks/status")).body.needsReauth === true);
 await dance("/api/accounting/quickbooks/connect");
 ok("connecting again fixes it", (await call("GET", "/api/accounting/quickbooks/status")).body.needsReauth === false);
+// A number already taken in QuickBooks (here as a SalesReceipt: the types share one numbering) is skipped when the invoice is created.
+const takenNo = (await call("GET", "/api/accounting/settings")).body.nextInvoiceNumber;
+await mockPost("/_mock/qbo/seed", { type: "SalesReceipt", docNumbers: [takenNo] });
+const skipInv = (await post("/api/accounting/invoices", { clientId: bid, lines: [{ description: "SMOKE QB number skip", quantity: 1, unitPrice: 10 }] })).body.id;
+const skipNo = (await call("GET", `/api/accounting/invoices/${skipInv}`)).body.number;
+ok("a number already taken in QuickBooks is skipped at creation", skipNo !== takenNo && /\d+$/.test(skipNo) && /\d+$/.test(takenNo) && Number(skipNo.match(/\d+$/)[0]) > Number(takenNo.match(/\d+$/)[0]));
 const roundTo = (n) => Math.round(n * 100) / 100;
 
 // ---- Credit notes (notes de crédit), mirrored to QuickBooks (connected here) ----
