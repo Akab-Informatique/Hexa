@@ -232,7 +232,7 @@ export function InvoiceDialog({ id, onClose, onChanged, onStatement }: { id: str
           {d && <button className="btn" disabled={pdfBusy} onClick={() => void downloadPdf()}><Download size={15} />{l("Télécharger le PDF", "Download PDF")}</button>}
           {d && <button className="btn" onClick={() => window.print()}><Printer size={15} />{l("Imprimer", "Print")}</button>}
           {d && manage && d.status === "draft" && <button className="btn btn-danger" onClick={deleteDraft}><Trash2 size={15} />{l("Supprimer le brouillon", "Delete the draft")}</button>}
-          {d && manage && d.paid === 0 && (d.status === "draft" || d.status === "sent") && <button className="btn btn-danger" onClick={() => { if (window.confirm(l("Annuler cette facture ? Le travail sera remis à facturer.", "Void this invoice? The work goes back to be billed."))) void action("void"); }}>{l("Annuler la facture", "Void")}</button>}
+          {d && manage && d.paid === 0 && (d.status === "draft" || d.status === "sent") && <button className="btn btn-danger" onClick={() => { if (window.confirm(l("Annuler cette facture ? Le travail retournera dans À approuver.", "Void this invoice? The work goes back to approval."))) void action("void"); }}>{l("Annuler la facture", "Void")}</button>}
         </div>
         <div className="flex gap-2"><button className="btn" onClick={onClose}>{l("Fermer", "Close")}</button>
           {draft && !sheet && <button className="btn" onClick={() => void save()}>{l("Enregistrer", "Save")}</button>}

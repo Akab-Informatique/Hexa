@@ -585,8 +585,8 @@ invoicingRoutes.post("/invoices/:id/action", requirePermission("accounting.invoi
       }
     }
     await pool.query("update invoices set status = 'void' where id = $1", [id]);
-    // Voiding releases the work so it can be billed again.
-    await pool.query("update billing_items set status = 'approved', invoice_id = null where invoice_id = $1", [id]);
+    // Voiding sends the work back to approval (À approuver): it is reviewed again before it can be billed.
+    await pool.query("update billing_items set status = 'pending', invoice_id = null, decided_at = null, decided_by = null where invoice_id = $1", [id]);
   }
   await audit(`invoice.${action}`, { userId: auth(c).user.id, target: id });
   return c.json({ ok: true });
