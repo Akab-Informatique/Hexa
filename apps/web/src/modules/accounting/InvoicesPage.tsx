@@ -94,13 +94,13 @@ function InvoicesList() {
     setErr("");
     void api(`/api/accounting/invoices/${i.id}/action`, { body: { action: "void" } }).then(async () => { await refresh(); await qc.invalidateQueries({ queryKey: ["billing-items"] }); await qc.invalidateQueries({ queryKey: ["billing-summary"] }); }).catch((e) => setErr(errMsg(e)));
   };
-  const card = (label: string, value: string, tone?: Tone, sub?: string) => <div className="glass min-w-0 p-4"><div className="text-xs text-muted">{label}</div><div className="mt-1 truncate whitespace-nowrap text-lg font-semibold sm:text-xl 2xl:text-2xl" style={{ ...mono, fontFamily: "ui-monospace, monospace", color: tone ? TONE[tone] : undefined }}>{value}</div>{sub && <div className="mt-0.5 text-xs text-muted">{sub}</div>}</div>;
+  const card = (label: string, value: string, tone?: Tone, sub?: string) => <div className="glass min-w-0 p-4"><div className="text-xs text-muted">{label}</div><div className="mt-1 truncate whitespace-nowrap text-xl font-semibold 2xl:text-2xl" style={{ ...mono, fontFamily: "ui-monospace, monospace", color: tone ? TONE[tone] : undefined }}>{value}</div>{sub && <div className="mt-0.5 text-xs text-muted">{sub}</div>}</div>;
 
   return (
     <>
       <PageHeader title={l("Factures", "Invoices")} subtitle={l("Toutes les factures aux clients", "All customer invoices")}
         actions={<div className="flex flex-wrap gap-2">{manage && <button className="btn" onClick={() => setSettings(true)}>{l("Paramètres de facturation", "Billing settings")}</button>}{manage && <button className="btn" onClick={() => setReminders(true)}><BellRing size={15} />{l("Rappels automatiques", "Automatic reminders")}</button>}{client && <button className="btn" onClick={() => setStatementFor(client)}>{l("Relevé de compte", "Account statement")}</button>}{can("accounting.invoices.edit", "accounting.invoices.manage") && <button className="btn btn-primary" onClick={() => setOpen("new")}><Plus size={16} />{l("Nouvelle facture", "New invoice")}</button>}</div>} />
-      <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
+      <div className="mb-4 grid grid-cols-2 gap-3 xl:grid-cols-4">
         {card(l(`${sm?.count ?? 0} facture(s)`, `${sm?.count ?? 0} invoice(s)`), money(sm?.amount, loc), undefined, l("Total du filtre", "Filter total"))}
         {card(l("Encaissé", "Collected"), money(sm?.collected, loc), "green")}
         {card(l("À recevoir", "To collect"), money(sm?.receivable, loc), "blue")}
