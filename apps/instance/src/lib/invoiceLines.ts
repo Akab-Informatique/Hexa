@@ -27,7 +27,8 @@ export function taskLineDescription(number: number | null | undefined, title: st
  * Time items of a task are grouped by (task, unit price, taxable) into one line: quantity = total hours (2 decimals), amount = quantity x rate.
  * Items without a task (manual, contract, time without a task) stay one line each. Lines keep the order of their first item.
  */
-export function buildInvoiceLines(items: ItemForLine[]): BuiltLine[] {
+export function buildInvoiceLines(items: ItemForLine[], mode: TimeLinesMode = "detailed"): BuiltLine[] {
+  if (mode === "grouped") return buildGroupedLines(items);
   const sorted = [...items].sort((a, b) => (day(a.workDate) || "9999").localeCompare(day(b.workDate) || "9999"));
   const out: BuiltLine[] = [];
   const groups = new Map<string, { at: number; items: ItemForLine[] }>();
@@ -47,6 +48,47 @@ export function buildInvoiceLines(items: ItemForLine[]): BuiltLine[] {
     };
   }
   return out;
+}
+
+/** `grouped` (default setting): all the time of a client on one line per rate. `detailed`: one line per task and rate (the previous behaviour). */
+export type TimeLinesMode = "grouped" | "detailed";
+export const GROUPED_LABEL = "Services professionnels";
+const MAX_TITLES = 380;
+
+/** « Services professionnels · Tâches : A, B, C »: distinct titles in order, cut cleanly (« … +2 ») when too long for a line. */
+export function groupedDescription(titles: string[], label = GROUPED_LABEL): string {
+  const uniq = [...new Set(titles.map((t) => t.trim()).filter(Boolean))];
+  if (!uniq.length) return label;
+  const kept: string[] = [];
+  let len = 0;
+  for (const t of uniq) {
+    const add = (kept.length ? 2 : 0) + t.length;
+    if (kept.length && len + add > MAX_TITLES) break;
+    kept.push(kept.length || t.length <= MAX_TITLES ? t : t.slice(0, MAX_TITLES - 1) + "…"); len += add;
+  }
+  const more = uniq.length - kept.length;
+  return `${label} · Tâches : ${kept.join(", ")}${more > 0 ? ` … +${more}` : ""}`;
+}
+
+/**
+ * Grouped mode: every time item (source 'time', with or without a task) becomes ONE line per (unit price, taxable): quantity = total hours
+ * (2 decimals), description = label + task titles (chronological, distinct). Contract, manual and expense items stay one line each, as before.
+ * The line covers ALL its billing items (billingItemIds). Several hourly rates make several lines. The time line comes first.
+ */
+function buildGroupedLines(items: ItemForLine[]): BuiltLine[] {
+  const sorted = [...items].sort((a, b) => (day(a.workDate) || "9999").localeCompare(day(b.workDate) || "9999"));
+  const groups = new Map<string, ItemForLine[]>();
+  const others: BuiltLine[] = [];
+  for (const it of sorted) {
+    if (it.source !== "time") { others.push(singleLine(it)); continue; }
+    const key = `${Number(it.unitPrice)}|${it.taxable !== false}`;
+    groups.set(key, [...(groups.get(key) ?? []), it]);
+  }
+  const lines: BuiltLine[] = [...groups.values()].map((g) => ({
+    description: groupedDescription(g.map((i) => i.taskTitle ?? "")),
+    quantity: round2(g.reduce((a, i) => a + Number(i.quantity), 0)), unitPrice: Number(g[0]!.unitPrice), taxable: g[0]!.taxable !== false, billingItemIds: g.map((i) => i.id), unit: "h" as const,
+  }));
+  return [...lines, ...others];
 }
 
 /** Hours worked on a line (real timesheet minutes) against hours billed: the gap an administrator sees. */

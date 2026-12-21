@@ -316,7 +316,7 @@ invoicingRoutes.post("/invoices/preview-pdf", requirePermission("accounting.invo
     if (!d.itemIds?.length) throw new Fail(400, "no_items");
     const rows = (await pool.query(`${ITEM_SQL} where b.status = 'approved' and b.client_id = $1 and b.id = any($2::uuid[]) order by b.work_date nulls last, b.created_at`, [d.clientId, d.itemIds])).rows;
     if (!rows.length) throw new Fail(404, "no_items");
-    lines = buildInvoiceLines(rows.map(toItem));
+    lines = buildInvoiceLines(rows.map(toItem), (await settings()).timeLines);
   }
   let number: string | undefined, adminFee: boolean | undefined, mode: "line" | "included" | undefined;
   if (d.invoiceId) {
@@ -389,8 +389,8 @@ invoicingRoutes.post("/invoices/from-items", requirePermission("accounting.invoi
     const cl = (await pool.query("select name, po_required, invoice_notes from clients where id = $1", [clientId])).rows[0];
     const o = d.clients?.find((x) => x.clientId === clientId) ?? { clientId };
     if (cl.po_required && !o.poNumber?.trim()) { skipped.push({ clientId, name: cl.name, reason: "po_required" }); continue; }
-    // One line per task (time grouped by task and rate); other items one line each.
-    const toLines = (rs: typeof rows) => buildInvoiceLines(rs.map(toItem));
+    // Grouped (default): one line per rate with the total hours and the task titles; detailed: one line per task and rate. Other items one line each.
+    const toLines = (rs: typeof rows) => buildInvoiceLines(rs.map(toItem), s.timeLines);
     const terms = await termsOf(clientId);
     // Sending needs somewhere to send to: checked before anything is claimed, so a skipped client keeps its approved work.
     const can = d.preview || send ? await canDeliver(clientId) : { ok: true as const };

@@ -28,6 +28,8 @@ ok("login", login.status === 200 && login.body.stage === "ready", JSON.stringify
 // Lot B: the administration fee (on by default for new invoices) is switched off for the older sections, whose totals assume no fee; the "Lot B facturation" section turns it on.
 const setAdminFee = async (enabled, mode = "line") => { const s0 = (await call("GET", "/api/accounting/settings")).body; return call("PUT", "/api/accounting/settings", { gst: s0.gst, qst: s0.qst, paymentTermsDays: s0.paymentTermsDays, invoicePrefix: s0.invoicePrefix, adminFee: { enabled, percent: 5, mode } }); };
 await setAdminFee(false);
+const setTimeLines = async (timeLines) => { const s0 = (await call("GET", "/api/accounting/settings")).body; return call("PUT", "/api/accounting/settings", { gst: s0.gst, qst: s0.qst, paymentTermsDays: s0.paymentTermsDays, invoicePrefix: s0.invoicePrefix, timeLines }); };
+await setTimeLines("detailed"); // the cases below assume one line per task; the grouped default has its own case (« lignes de temps regroupées »)
 
 // ---- Clients ----
 const client = await call("POST", "/api/clients", { name: "SMOKE Client Inc." });
@@ -1590,6 +1592,34 @@ ok("assignee filter accepts several people", (await call("GET", `/api/tasks?assi
   ok("lot D: a non-admin only gets their personal dashboard", Array.isArray(ucDash) && ucDash.length >= 1 && ucDash.every((d) => !d.builtin));
   const adDash = (await call("GET", "/api/team/dashboards")).body;
   ok("lot D: an admin still gets the team dashboard", adDash.some((d) => d.builtin));
+}
+
+// ---- Lignes de temps regroupées (défaut) : une ligne, total des heures, titres des tâches ----
+{
+  ok("grouped: setting saved", (await setTimeLines("grouped")).status === 200 && (await call("GET", "/api/accounting/settings")).body.timeLines === "grouped");
+  const gc = (await post("/api/clients", { name: "SMOKE Grouped Client" })).body.id;
+  const gTitles = ["SMOKE grp Tenue de livres", "SMOKE grp TPS/TVQ", "SMOKE grp Paie"];
+  const gIds = [];
+  for (const [i, m] of [90, 165, 120].entries()) {
+    const gt = (await post("/api/tasks", { title: gTitles[i], clientId: gc })).body.id;
+    await post("/api/time/entries", { workDate: `2026-09-0${i + 1}`, typeKey: "work", minutes: m, clientId: gc, taskId: gt, description: "SMOKE grp détail", billable: true });
+    await call("PATCH", `/api/tasks/${gt}`, { status: "done" });
+  }
+  const gItems = (await call("GET", `/api/accounting/billing-items?status=pending&client=${gc}`)).body;
+  gIds.push(...gItems.map((x) => x.id));
+  await post("/api/accounting/billing-items/decision", { ids: gIds, decision: "approve" });
+  const gpv = (await post("/api/accounting/invoices/from-items", { clientId: gc, preview: true })).body.clients[0];
+  ok("grouped: 3 tasks of one rate preview as one line", gIds.length === 3 && gpv.lines === 1, JSON.stringify(gpv));
+  const gMade = (await post("/api/accounting/invoices/from-items", { clientId: gc, mode: "draft" })).body.created[0];
+  const gDet = (await call("GET", `/api/accounting/invoices/${gMade}`)).body;
+  const gl = gDet.lines.find((x) => x.kind !== "admin_fee");
+  ok("grouped: one line, total hours 6.25, the 3 task titles, no entry detail", gDet.lines.filter((x) => x.kind !== "admin_fee").length === 1 && Number(gl.quantity) === 6.25 && gTitles.every((t) => gl.description.includes(t)) && !gl.description.includes("détail"), JSON.stringify(gDet.lines));
+  ok("grouped: the line covers all 3 billing items (all invoiced to this draft)", (await call("GET", `/api/accounting/billing-items?status=invoiced&client=${gc}`)).body.filter((x) => gIds.includes(x.id) && x.invoiceId === gMade).length === 3);
+  ok("grouped: deleting the draft releases all 3 items", (await call("DELETE", `/api/accounting/invoices/${gMade}`)).status === 200 && (await call("GET", `/api/accounting/billing-items?status=approved&client=${gc}`)).body.filter((x) => gIds.includes(x.id) && !x.invoiceId).length === 3);
+  await setTimeLines("detailed");
+  const dMade = (await post("/api/accounting/invoices/from-items", { clientId: gc, mode: "draft" })).body.created[0];
+  ok("grouped: detailed mode gives one line per task", (await call("GET", `/api/accounting/invoices/${dMade}`)).body.lines.filter((x) => x.kind !== "admin_fee").length === 3);
+  await call("DELETE", `/api/accounting/invoices/${dMade}`);
 }
 
 // ---- Lot B facturation: admin fee, one line per task, edit/delete drafts, worked hours, task type filter ----

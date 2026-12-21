@@ -8,7 +8,7 @@ import { PageHeader } from "../components/ui";
 import { HourlyRate } from "./TimeTypesPage";
 import { BillingSettings } from "../modules/accounting/BillingSettings";
 
-interface Settings { adminFee?: { enabled: boolean; percent: number; mode?: "included" | "line" }; gst: number; qst: number; paymentTermsDays: number; invoicePrefix: string }
+interface Settings { adminFee?: { enabled: boolean; percent: number; mode?: "included" | "line" }; timeLines?: "grouped" | "detailed"; gst: number; qst: number; paymentTermsDays: number; invoicePrefix: string }
 
 /** Administration › Facturation: everything that sets how work is priced and invoiced, in one place. */
 export default function BillingAdminPage() {
@@ -52,10 +52,12 @@ function AdminFee() {
   const [on, setOn] = useState<boolean | null>(null);
   const [pct, setPct] = useState<string | null>(null);
   const [md, setMd] = useState<"included" | "line" | null>(null);
+  const [tl, setTl] = useState<"grouped" | "detailed" | null>(null);
   const [msg, setMsg] = useState(""), [error, setError] = useState("");
   const s = q.data;
   const enabled = on ?? s?.adminFee?.enabled ?? true;
   const mode = md ?? s?.adminFee?.mode ?? "included";
+  const timeLines = tl ?? s?.timeLines ?? "grouped";
   const shown = pct ?? String(s?.adminFee?.percent ?? 5);
   const n = Number(shown.replace(",", "."));
   const valid = shown.trim() !== "" && Number.isFinite(n) && n >= 0 && n <= 50 && Math.abs(Math.round(n * 1000) - n * 1000) < 1e-6;
@@ -63,8 +65,8 @@ function AdminFee() {
     if (!s) return;
     setError(""); setMsg("");
     try {
-      await api("/api/accounting/settings", { method: "PUT", body: { gst: s.gst, qst: s.qst, paymentTermsDays: s.paymentTermsDays, invoicePrefix: s.invoicePrefix, adminFee: { enabled, percent: n, mode } } });
-      setOn(null); setPct(null); setMd(null); setMsg(l("Enregistré. S'applique aux factures créées à partir de maintenant.", "Saved. Applies to invoices created from now on."));
+      await api("/api/accounting/settings", { method: "PUT", body: { gst: s.gst, qst: s.qst, paymentTermsDays: s.paymentTermsDays, invoicePrefix: s.invoicePrefix, adminFee: { enabled, percent: n, mode }, timeLines } });
+      setOn(null); setPct(null); setMd(null); setTl(null); setMsg(l("Enregistré. S'applique aux factures créées à partir de maintenant.", "Saved. Applies to invoices created from now on."));
       await qc.invalidateQueries({ queryKey: ["acct-settings-full"] }); await qc.invalidateQueries({ queryKey: ["acct-settings"] });
     } catch (e) { setError(errMsg(e)); }
   };
@@ -78,8 +80,14 @@ function AdminFee() {
         <label className="flex items-center gap-2"><input type="radio" name="fee-mode" checked={mode === "included"} onChange={() => setMd("included")} />{l("Inclus dans les tarifs (défaut) : le pourcentage est ajouté à chaque prix unitaire, aucune ligne de frais", "Included in the rates (default): the percent is added to each unit price, no fee line")}</label>
         <label className="flex items-center gap-2"><input type="radio" name="fee-mode" checked={mode === "line"} onChange={() => setMd("line")} />{l("Ligne séparée sur la facture", "Separate line on the invoice")}</label>
       </fieldset>
+      <fieldset className="mt-4 space-y-1 text-sm">
+        <legend className="mb-1 text-xs font-medium">{l("Lignes de temps sur la facture", "Time lines on the invoice")}</legend>
+        <label className="flex items-center gap-2"><input type="radio" name="time-lines" checked={timeLines === "grouped"} onChange={() => setTl("grouped")} />{l("Regroupées (défaut) : une ligne par taux horaire avec le total des heures et la liste des tâches", "Grouped (default): one line per hourly rate with the total hours and the list of tasks")}</label>
+        <label className="flex items-center gap-2"><input type="radio" name="time-lines" checked={timeLines === "detailed"} onChange={() => setTl("detailed")} />{l("Détaillées : une ligne par tâche", "Detailed: one line per task")}</label>
+        <p className="text-xs text-muted">{l("Le détail des heures reste dans les feuilles de temps et le travail facturé. S'applique aux factures créées à partir de maintenant.", "The hours stay in the timesheets and billed work. Applies to invoices created from now on.")}</p>
+      </fieldset>
       <p className="mt-2 text-xs text-muted">{l("Ligne « Frais d'administration (5 %) » taxable (TPS/TVQ), calculée sur le total des autres lignes. Elle ne s'ajoute qu'aux factures créées après l'activation; les factures existantes ne changent pas. Un client peut être exempté dans sa fiche (onglet Facturation). Article QuickBooks dédié : Administration › QuickBooks.", "A taxable line (GST/QST) computed on the total of the other lines. Only invoices created after it is switched on get it; existing invoices do not change. A client can be exempt in its file (Billing tab). Dedicated QuickBooks item: Administration › QuickBooks.")}</p>
-      <button className="btn btn-primary mt-3" disabled={!s || !valid || (on === null && pct === null && md === null)} onClick={() => void save()}>{l("Enregistrer", "Save")}</button>
+      <button className="btn btn-primary mt-3" disabled={!s || !valid || (on === null && pct === null && md === null && tl === null)} onClick={() => void save()}>{l("Enregistrer", "Save")}</button>
       {msg && <p className="mt-2 text-sm">{msg}</p>}
       {error && <p role="alert" className="mt-2 text-sm text-danger">{error}</p>}
     </section>

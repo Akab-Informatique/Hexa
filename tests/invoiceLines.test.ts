@@ -122,3 +122,41 @@ describe("administration fee included in the rates (default mode)", () => {
     expect(computeWithAdminFee(once, DEFAULT_RATES, null).lines[0]!.unitPrice).toBe(105); // recomputing a draft's lines: still 105
   });
 });
+
+describe("grouped time lines (default)", () => {
+  const g = (items: ItemForLine[]) => buildInvoiceLines(items, "grouped");
+  it("3 tasks, same rate: one line with the total hours and the 3 titles, covering all items", () => {
+    const lines = g([t("a", { quantity: 1.5, taskId: "T1", taskTitle: "Tenue de livres – mars" }), t("b", { quantity: 2.75, taskId: "T2", taskTitle: "TPS/TVQ T1", workDate: "2026-12-02" }), t("c", { quantity: 2, taskId: "T3", taskTitle: "Paie décembre", workDate: "2026-12-03" })]);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({ description: "Services professionnels · Tâches : Tenue de livres – mars, TPS/TVQ T1, Paie décembre", quantity: 6.25, unitPrice: 100, unit: "h", billingItemIds: ["a", "b", "c"] });
+  });
+  it("titles are distinct and chronological; no employee or date detail", () => {
+    const l = g([t("late", { taskTitle: "B", workDate: "2026-12-09" }), t("early", { taskTitle: "A", workDate: "2026-12-01" }), t("again", { taskTitle: "A", workDate: "2026-12-10" })])[0]!;
+    expect(l.description).toBe("Services professionnels · Tâches : A, B");
+  });
+  it("two rates make two lines", () => {
+    expect(g([t("a"), t("b", { unitPrice: 120, taskId: "T2" })]).map((l) => l.unitPrice)).toEqual([100, 120]);
+  });
+  it("contract and manual items stay separate and detailed", () => {
+    const lines = g([t("a"), t("m", { source: "manual", taskId: null, description: "Frais", workDate: null }), t("k", { source: "contract", taskId: null, description: "Mensuel", contractName: "Tenue", workDate: "2026-12-05" })]);
+    expect(lines).toHaveLength(3);
+    expect(lines[0]!.billingItemIds).toEqual(["a"]);
+    expect(lines.map((l) => l.description)).toContain("Tenue · Mensuel (2026-12-05)");
+  });
+  it("time without a task joins the line; no titles gives the label alone; long lists are cut cleanly", () => {
+    expect(g([t("n", { taskId: null, taskTitle: null })])[0]!.description).toBe("Services professionnels");
+    const many = Array.from({ length: 60 }, (_, i) => t(`x${i}`, { taskId: `T${i}`, taskTitle: `Tâche numéro ${i}` }));
+    const d = g(many)[0]!.description;
+    expect(d.length).toBeLessThanOrEqual(500);
+    expect(d).toMatch(/ … \+\d+$/);
+  });
+  it("detailed mode is unchanged (one line per task)", () => {
+    expect(buildInvoiceLines([t("a"), t("b", { taskId: "T2", taskTitle: "TPS" })], "detailed")).toHaveLength(2);
+  });
+  it("included fee is applied once on the grouped unit price", () => {
+    const l = markupLines(g([t("a", { quantity: 1.5 }), t("b", { quantity: 2.75 }), t("c", { quantity: 2 })]), 5);
+    expect(l).toHaveLength(1);
+    expect(l[0]!.unitPrice).toBe(105);
+    expect(computeInvoice(l, DEFAULT_RATES).subtotal).toBe(656.25);
+  });
+});
