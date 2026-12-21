@@ -199,6 +199,7 @@ const T: Record<string, Pair> = {
   // ---- Time, timesheets, payroll ----
   timesheet_locked: ["La semaine est envoyée : elle ne peut plus être modifiée.", "The week is sent: it can no longer be changed."],
   timer_entry_locked: ["Cette entrée n'est plus modifiable (semaine envoyée ou approuvée).", "This entry can no longer be changed (week sent or approved)."],
+  billing_item_invoiced: ["Une des lignes est déjà facturée ou liée à une facture (même brouillon) : retirez-la de la facture ou supprimez le brouillon d'abord. Rien n'a été supprimé.", "One of the lines is already invoiced or linked to an invoice (even a draft): remove it from the invoice or delete the draft first. Nothing was deleted."],
   entry_invoiced: ["Ce temps est déjà facturé : il ne peut plus être modifié.", "This time is already invoiced and can no longer be changed."],
   entry_billed: ["Ce temps est déjà approuvé ou exclu dans les éléments à facturer : il ne peut plus être modifié.", "This time was already approved or excluded in the items to bill and can no longer be changed."],
   day_total_exceeded: ["Le total de cette journée dépasserait 24 h.", "The total for this day would exceed 24 h."],

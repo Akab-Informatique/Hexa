@@ -85,10 +85,17 @@ ok("approve billing item", (await call("POST", "/api/accounting/billing-items/de
 const inv = await call("POST", "/api/accounting/invoices/from-items", { clientId: cid });
 ok("invoice from approved items", inv.status === 200 && inv.body.created.length === 1);
 const invoice = (await call("GET", `/api/accounting/invoices/${inv.body.created[0]}`)).body;
+ok("an invoiced line cannot be deleted (409)", (await call("DELETE", "/api/accounting/billing-items", { ids: [item.body.id] })).status === 409 && (await call("GET", "/api/accounting/billing-items?status=invoiced")).body.some((x) => x.id === item.body.id));
 ok("invoice totals (2 x 100.50 = 201.00; GST 10.05; QST 20.05; total 231.10)", invoice.subtotal === 201 && invoice.gst === 10.05 && invoice.qst === 20.05 && invoice.total === 231.1, JSON.stringify([invoice.subtotal, invoice.gst, invoice.qst, invoice.total]));
 ok("send invoice", (await call("POST", `/api/accounting/invoices/${invoice.id}/action`, { action: "send" })).status === 200);
 ok("sent invoice cannot be edited", (await call("PUT", `/api/accounting/invoices/${invoice.id}`, { lines: [{ description: "x", quantity: 1, unitPrice: 1 }] })).status === 409);
 ok("void releases work to bill", (await call("POST", `/api/accounting/invoices/${invoice.id}/action`, { action: "void" })).status === 200 && (await call("GET", "/api/accounting/billing-items?status=approved")).body.some((x) => x.id === item.body.id));
+// ---- Delete lines of work to bill ----
+const delItem = await call("POST", "/api/accounting/billing-items", { clientId: cid, description: "SMOKE à supprimer", quantity: 1, unitPrice: 10 });
+ok("delete a manual unbilled line", (await call("DELETE", "/api/accounting/billing-items", { ids: [delItem.body.id] })).body.deleted === 1);
+ok("deleted line is no longer listed", !(await call("GET", "/api/accounting/billing-items?status=all")).body.some((x) => x.id === delItem.body.id) && !(await call("GET", "/api/accounting/billing-items?status=pending")).body.some((x) => x.id === delItem.body.id));
+ok("deleted line cannot be approved back", (await call("POST", "/api/accounting/billing-items/decision", { ids: [delItem.body.id], decision: "approve" })).body.updated === 0);
+ok("deleting an unknown line is 404", (await call("DELETE", "/api/accounting/billing-items", { ids: [delItem.body.id] })).status === 404);
 ok("client with history cannot be deleted", (await call("DELETE", `/api/clients/${cid}`)).status === 409);
 
 // ---- Vendors ----

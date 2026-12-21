@@ -2,7 +2,7 @@ import { useState } from "react";
 import { InvoiceSendPreview } from "./PdfPreview";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, FileText, Pencil, Plus, RefreshCw, RotateCcw, X } from "lucide-react";
+import { Check, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, FileText, Pencil, Plus, RefreshCw, RotateCcw, Trash2, X } from "lucide-react";
 import { api } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { addDays, fmtDate, money, mondayOf, todayISO, useL, useLocale } from "../../lib/l";
@@ -56,6 +56,13 @@ export default function ApprovalsPage() {
   const refresh = async () => { await qc.invalidateQueries({ queryKey: ["billing-items"] }); await qc.invalidateQueries({ queryKey: ["billing-summary"] }); setSel([]); };
   const run = async (fn: () => Promise<unknown>) => { try { setError(""); await fn(); await refresh(); } catch (e) { setError(errMsg(e)); } };
   const decide = (ids: string[], decision: "approve" | "exclude" | "restore", reason?: "billed" | "aside") => run(() => api("/api/accounting/billing-items/decision", { body: { ids, decision, reason } }));
+  /** Deletes unbilled lines after a confirmation (the time itself stays in the timesheet). Invoiced lines are refused by the server. */
+  const remove = async (ids: string[]) => {
+    if (!ids.length) return;
+    const hasTime = rows.some((r) => ids.includes(r.id) && r.source === "time");
+    if (!window.confirm(l(`Supprimer ${ids.length} ligne(s) à facturer ? Elles ne réapparaîtront pas.${hasTime ? " Le temps saisi n'est pas supprimé : il reste dans la feuille de temps et les rapports." : ""}`, `Delete ${ids.length} line(s) to bill? They will not come back.${hasTime ? " The logged time is not deleted: it stays in the timesheet and in the reports." : ""}`))) return;
+    setMsg(""); await run(async () => { const r = await api<{ deleted: number }>("/api/accounting/billing-items", { method: "DELETE", body: { ids } }); setMsg(l(`${r.deleted} ligne(s) supprimée(s).`, `${r.deleted} line(s) deleted.`)); });
+  };
   const patch = (id: string, body: object) => run(() => api(`/api/accounting/billing-items/${id}`, { method: "PATCH", body }));
   const tot = (x: Item) => x.quantity * x.unitPrice;
 
@@ -94,7 +101,7 @@ export default function ApprovalsPage() {
         {msg && <p role="status" className="mb-3 text-sm text-muted">{msg}</p>}
         {error && <p role="alert" className="mb-3 text-sm text-danger">{error}</p>}
         <DraftInvoices onChanged={refresh} />
-        <ToInvoice rows={rows} from={from} to={to} manage={manage} canInvoice={can("accounting.invoices.edit", "accounting.invoices.manage")} onBulk={() => setInvoicing({ mode: "send" })} onDone={refresh} />
+        <ToInvoice rows={rows} from={from} to={to} manage={manage} onDelete={remove} canInvoice={can("accounting.invoices.edit", "accounting.invoices.manage")} onBulk={() => setInvoicing({ mode: "send" })} onDone={refresh} />
       </>) : (<>
       <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
         <span className="text-muted">{l("Total de l'onglet", "Tab total")}: <b className="text-white">{money(sum.data?.[f.tab].total, loc)}</b></span><div className="flex-1" />
@@ -106,7 +113,8 @@ export default function ApprovalsPage() {
       {manage && sel.length > 0 && f.tab !== "invoiced" && (
         <div className="glass mb-3 flex flex-wrap items-center gap-2 p-3 text-sm"><span>{sel.length} {l("sélectionné(s)", "selected")} · {money(selTotal, loc)}</span>
           {<button className="btn" onClick={() => void decide(sel, "approve")}><Check size={14} color="var(--ok)" />{l("Approuver", "Approve")}</button>}
-          {f.tab !== "pending" && <button className="btn" onClick={() => void decide(sel, "restore")}><RotateCcw size={14} />{l("Remettre à approuver", "Back to approve")}</button>}</div>)}
+          {f.tab !== "pending" && <button className="btn" onClick={() => void decide(sel, "restore")}><RotateCcw size={14} />{l("Remettre à approuver", "Back to approve")}</button>}
+          <button className="btn btn-danger" onClick={() => void remove(sel)}><Trash2 size={14} />{l("Supprimer", "Delete")}</button></div>)}
 
       {!clients.length ? <div className="glass"><Empty>{l("Rien dans cette période.", "Nothing in this period.")}</Empty></div> : (
         <div className="space-y-3">{clients.map((c) => {
@@ -140,7 +148,8 @@ export default function ApprovalsPage() {
                               <td className="whitespace-nowrap text-right">{editable && <>
                                 {f.tab === "pending" && <button className="btn !p-1.5" onClick={() => void decide([i.id], "approve")} aria-label="approve"><Check size={14} color="var(--ok)" /></button>}{" "}
                                 
-                                {f.tab !== "pending" && <button className="btn !p-1.5" onClick={() => void decide([i.id], "restore")} aria-label="restore"><RotateCcw size={14} /></button>}</>}</td></tr>);
+                                {f.tab !== "pending" && <button className="btn !p-1.5" onClick={() => void decide([i.id], "restore")} aria-label="restore"><RotateCcw size={14} /></button>}{" "}
+                                <button className="btn btn-danger !p-1.5" onClick={() => void remove([i.id])} aria-label={l("Supprimer", "Delete")} title={l("Supprimer", "Delete")}><Trash2 size={14} /></button></>}</td></tr>);
                         })}</tbody></table>)}
                   </div>);
               })}

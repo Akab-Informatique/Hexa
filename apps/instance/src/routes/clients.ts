@@ -412,7 +412,7 @@ clientRoutes.get("/:id/products", requirePermission("clients.billing.manage", "c
   const r = await pool.query(
     `select b.id, b.service_id, b.description, b.quantity, b.unit_price, b.status, b.work_date, b.created_at, b.invoice_id, u.name as sold_by, i.number as invoice_number
        from billing_items b left join users u on u.id = b.created_by left join invoices i on i.id = b.invoice_id
-      where b.client_id = $1 and b.service_id is not null order by b.created_at desc limit 200`, [clientId]);
+      where b.client_id = $1 and b.service_id is not null and b.status <> 'deleted' order by b.created_at desc limit 200`, [clientId]);
   return c.json(r.rows.map((x) => {
     const unit = Math.round(Number(x.unit_price) * 100);
     return { id: x.id, serviceId: x.service_id, description: x.description, quantity: Number(x.quantity), unitPriceCents: unit, totalCents: Math.round((Math.round(Number(x.quantity) * 100) * unit) / 100),
