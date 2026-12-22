@@ -43,7 +43,7 @@ export default function ClientShell() {
       </nav>
       <div className="mt-3 space-y-2 border-t border-white/10 pt-3">
         <div className="flex items-center gap-2 px-1">
-          <div className="grid h-8 w-8 place-items-center rounded-full text-xs font-semibold text-white" style={{ background: "linear-gradient(135deg, var(--brand), var(--brand-2))" }}>{(me.user?.name ?? "?").slice(0, 1).toUpperCase()}</div>
+          <div className="grid h-8 w-8 place-items-center rounded-full text-xs font-semibold text-white" style={{ background: "linear-gradient(135deg, var(--brand-fill), var(--brand-2-fill))" }}>{(me.user?.name ?? "?").slice(0, 1).toUpperCase()}</div>
           <div className="min-w-0 flex-1"><div className="truncate text-sm font-medium">{me.user?.name}</div><div className="truncate text-xs text-muted">{me.user?.email}</div></div>
           <button className="btn !p-2" onClick={() => void logout()} title={t("common.logout")} aria-label={t("common.logout")}><LogOut size={15} /></button>
         </div>
@@ -57,7 +57,7 @@ export default function ClientShell() {
       <div className="canvas" />
       <div className="relative z-10 hidden p-3 lg:block">{sidebar}</div>
       {drawer && <div className="drawer fixed inset-0 z-40 lg:hidden" onMouseDown={(e) => e.target === e.currentTarget && setDrawer(false)} style={{ background: "rgb(0 0 0 / .5)" }}><div className="h-full p-3">{sidebar}</div></div>}
-      <main className="relative z-10 min-w-0 flex-1 overflow-auto">
+      <main className="relative z-10 min-w-0 flex-1 overflow-auto [scrollbar-gutter:stable]">
         <div className="sticky top-0 z-20 flex items-center gap-3 p-3 lg:hidden backdrop-blur-md" style={{ background: "rgb(0 0 0 / .55)" }}>
           <button className="btn !p-2" onClick={() => setDrawer((d) => !d)} aria-label="Menu">{drawer ? <X size={18} /> : <Menu size={18} />}</button>
           <BrandMark name={brand.appName} logoUrl={brand.logoUrl} size={28} /><span className="font-semibold">{brand.appName}</span>

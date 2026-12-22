@@ -123,9 +123,9 @@ export default function TasksPage() {
           const n = counts.data?.[k]; const on = f.type === k;
           return (
             <button key={k} role="tab" aria-selected={on} className="glass-flat flex min-w-[170px] flex-1 cursor-pointer flex-col gap-0.5 p-3 text-left sm:flex-none" onClick={() => set("type", k)}
-              style={on ? { background: "linear-gradient(135deg, var(--brand), var(--brand-2))", color: "#fff", borderColor: "transparent" } : undefined}>
+              style={on ? { background: "linear-gradient(135deg, var(--brand-fill), var(--brand-2-fill))", color: "#fff", borderColor: "transparent" } : undefined}>
               <span className="font-semibold">{label}</span>
-              <span className="text-xs" style={{ opacity: .85 }}>{n ? `${n.open} ${l("ouvertes", "open")} · ${n.overdue} ${l("en retard", "overdue")} · ${n.dueWeek} ${l("cette semaine", "this week")}` : "…"}</span>
+              <span className="text-xs" style={{ opacity: on ? 1 : .85 }}>{n ? `${n.open} ${l("ouvertes", "open")} · ${n.overdue} ${l("en retard", "overdue")} · ${n.dueWeek} ${l("cette semaine", "this week")}` : "…"}</span>
             </button>);
         })}
       </div>
@@ -156,7 +156,7 @@ export default function TasksPage() {
                 <td><div className={`font-medium ${t.status === "done" ? "text-muted line-through" : ""}`}>{t.number != null && <span className="mr-1.5 text-xs font-normal text-muted">#{t.number}</span>}{t.title}<TaskTypeBadge type={t.taskType} />{t.isWaiting && " ⏳"}{t.recurrence ? " ↻" : ""}{t.visibility === "private" ? " 🔒" : ""}</div>
                   {(t.checklistTotal > 0 || t.subtaskTotal > 0) && <div className="text-xs text-muted">{t.checklistTotal > 0 && `☑ ${t.checklistDone}/${t.checklistTotal}`} {t.subtaskTotal > 0 && `· ${t.subtaskTotal} ${l("sous-tâches", "sub-tasks")}`}</div>}</td>
                 <td className="text-muted">{t.clientName ?? <span className="chip text-warn" title={l("Assignez un client à cette tâche", "Assign a client to this task")}>{l("Sans client", "No client")}</span>}</td><td className="text-muted" title={t.assignees?.map((a) => a.name).join(", ")}>{assigneesLabel(t.assignees, t.assigneeName)}</td>
-                <td style={{ color: t.dueDate && t.dueDate < today && t.status !== "done" ? "var(--danger)" : undefined }}>{fmtDate(t.dueDate, loc)}</td>
+                <td className="whitespace-nowrap" style={{ color: t.dueDate && t.dueDate < today && t.status !== "done" ? "var(--danger)" : undefined }}>{fmtDate(t.dueDate, loc)}</td>
                 <td className="whitespace-nowrap text-right" style={{ fontVariantNumeric: "tabular-nums", color: t.estimateMinutes && (t.loggedMinutes ?? 0) > t.estimateMinutes ? "var(--warn)" : undefined }}
                   title={t.estimateMinutes ? l("Temps saisi / estimé", "Logged / estimate") : l("Temps saisi", "Logged")}>
                   {(t.loggedMinutes ?? 0) > 0 ? minLabel(t.loggedMinutes!) : "—"}{t.estimateMinutes ? ` / ${minLabel(t.estimateMinutes)}` : ""}</td>

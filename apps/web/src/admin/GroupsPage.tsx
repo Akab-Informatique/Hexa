@@ -46,7 +46,7 @@ export default function GroupsPage() {
             <button key={g.id} onClick={() => setSelected(g.id)} className={`nav-item w-full ${current?.id === g.id ? "active" : ""}`}>
               <span className="flex-1 truncate text-left">{g.name}</span>
               {g.locked && <Lock size={13} />}
-              <span className="text-xs opacity-70">{g.members}</span>
+              <span className="text-xs">{g.members}</span>
             </button>
           ))}
         </div>

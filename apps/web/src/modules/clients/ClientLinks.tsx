@@ -53,8 +53,8 @@ export function ClientLinks({ clientId, parent, children, relations, onChanged }
     <section className="glass mb-4 p-5">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-semibold">{l("Personnes liées", "Linked persons")}</h2>
-        {edit && <div className="flex gap-2">
-          <button className="btn !py-1 text-xs" onClick={() => { setMode(mode === "relation" ? "" : "relation"); setOther(""); }}><Link2 size={13} />{l("+ Lier un client", "+ Link a client")}</button>
+        {edit && <div className="flex flex-wrap gap-2">
+          <button className="btn !py-1 text-xs" onClick={() => { setMode(mode === "relation" ? "" : "relation"); setOther(""); }}><Link2 size={13} />{l("Lier un client", "Link a client")}</button>
           <button className="btn !py-1 text-xs" onClick={() => { setMode(mode === "new" ? "" : "new"); setOther(""); }}><UserPlus size={13} />{l("Créer et lier une nouvelle personne", "Create and link a new person")}</button>
           {can("clients.manage") && <button className="btn !py-1 text-xs" onClick={() => { setMode(mode === "parent" ? "" : "parent"); setOther(""); }}>{l("Définir le client parent", "Set parent client")}</button>}
         </div>}
@@ -64,7 +64,7 @@ export function ClientLinks({ clientId, parent, children, relations, onChanged }
           <dd className="flex flex-wrap items-center gap-2">{parent ? <><Link to={`/clients/${parent.id}`}>{parent.name}</Link>
             {can("clients.manage") && <button className="btn !p-1" aria-label={l("Retirer le client parent", "Clear parent client")} onClick={() => void run(() => api(`/api/clients/${clientId}`, { method: "PATCH", body: { parentId: null } }))}><X size={12} /></button>}</> : <span className="text-muted">—</span>}</dd></div>
         {children.length > 0 && <div><dt className="mb-1 text-xs uppercase tracking-wide text-muted">{l("Clients regroupés dessous", "Grouped under this client")}</dt>
-          <dd className="flex flex-wrap gap-2">{children.map((k) => <Link key={k.id} to={`/clients/${k.id}`} className="chip no-underline">{k.name}</Link>)}</dd></div>}
+          <dd className="flex flex-wrap gap-2">{children.map((k) => <Link key={k.id} to={`/clients/${k.id}`} className="chip !whitespace-normal break-words no-underline">{k.name}</Link>)}</dd></div>}
         <div><dt className="mb-1 text-xs uppercase tracking-wide text-muted">{l("Personnes liées", "Linked persons")}</dt>
           <dd>{relations.length === 0 ? <span className="text-muted">—</span> : <ul className="space-y-1.5">{relations.map((r) => (
             <li key={r.id} className="flex flex-wrap items-center gap-2"><Link to={`/clients/${r.clientId}`} className="font-medium">{r.name}</Link><TypeChip t={r.clientType} /><Chip tone="off">{kindText(r)}</Chip>

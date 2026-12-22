@@ -62,12 +62,12 @@ export function ToInvoice({ rows, from, to, manage, onDelete, canInvoice, onBulk
   if (!clients.length) return <><div className="glass"><Empty>{l("Rien à facturer dans cette période. Approuvez d'abord du travail dans l'onglet « À approuver ».", "Nothing to invoice in this period. Approve some work in the “To approve” tab first.")}</Empty></div>{sendStep}</>;
   const nInvoices = tickedIds.filter((id) => linesOf(id).length).length;
   return (
-    <div className="grid grid-cols-1 gap-4 lg:grid-cols-[250px_minmax(0,1fr)] xl:grid-cols-[250px_minmax(0,0.9fr)_minmax(0,1.1fr)]">
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-[250px_minmax(0,1fr)] xl:grid-cols-[250px_minmax(0,0.9fr)_minmax(0,1.1fr)] 2xl:grid-cols-[320px_minmax(0,0.9fr)_minmax(0,1.1fr)]">
       {sendStep}
       <aside className="space-y-2">
         <div className="flex items-center justify-between gap-2 px-1">
           <p className="text-xs font-semibold uppercase tracking-wider text-muted">{l(`Clients (${clients.length})`, `Clients (${clients.length})`)}</p>
-          {canInvoice && <button type="button" onClick={() => { setTicked(ids); }} className="text-[11px] text-[var(--brand)] hover:underline">{l("Tout cocher", "Tick all")}</button>}
+          {canInvoice && <button type="button" onClick={() => { setTicked(ids); }} className="text-[11px] text-brand-text hover:underline">{l("Tout cocher", "Tick all")}</button>}
         </div>
         <ul className="space-y-1">{clients.map((c) => {
           const on = tickedIds.includes(c.id);
@@ -79,13 +79,13 @@ export function ToInvoice({ rows, from, to, manage, onDelete, canInvoice, onBulk
                 className={`glass-flat flex w-full cursor-pointer items-start gap-2 px-3 py-2 text-left ${focus?.id === c.id ? "ring-2 ring-[var(--brand)]" : "hover:bg-white/5"}`}>
                 <input type="checkbox" className="mt-1 h-4 w-4 accent-[var(--brand)]" checked={on} onClick={(e) => e.stopPropagation()} onChange={(e) => pick(c.id, e.target.checked)} aria-label={c.name} />
                 <span className="min-w-0 flex-1">
-                  <span className="flex items-center justify-between gap-2"><span className="truncate text-sm font-medium">{c.name}</span><span className="font-mono text-xs">{money(c.total, loc)}</span></span>
+                  <span className="flex items-center justify-between gap-2"><span className="line-clamp-2 min-w-0 break-words text-sm font-medium" title={c.name}>{c.name}</span><span className="font-mono text-xs">{money(c.total, loc)}</span></span>
                   <span className="block truncate text-[11px] text-muted">{c.items.length} {l("ligne(s)", "line(s)")} · {groups.join(" · ")}{partial ? ` · ${l("partielle", "partial")}` : ""}</span>
                 </span>
               </div>
             </li>);
         })}</ul>
-        {canInvoice && <button type="button" onClick={onBulk} className="px-1 text-[11px] text-[var(--brand)] hover:underline">{l("Tout facturer d'un coup (avec envoi)", "Invoice everything at once (with sending)")}</button>}
+        {canInvoice && <button type="button" onClick={onBulk} className="px-1 text-[11px] text-brand-text hover:underline">{l("Tout facturer d'un coup (avec envoi)", "Invoice everything at once (with sending)")}</button>}
       </aside>
       {focus && <Panel key={`${focus.id}:${from}:${to}`} client={focus} cfg={cfgOf(focus.id)} set={(p) => setCfg(focus.id, p)} lines={linesOf(focus.id)} lang={lang} manage={manage} onDelete={onDelete} busy={busy} onDone={onDone} setBusy={setBusy} setError={setError}
         on={tickedIds.includes(focus.id)} flip={tickedIds.length > 1 ? { tabs: clients.filter((c) => tickedIds.includes(c.id)), go: setFocusId, step: flip } : null}
@@ -149,7 +149,7 @@ function Panel({ client, cfg, set, lines, lang, manage, onDelete, busy, setBusy,
         <p className="text-sm font-medium">{client.name}{!on && <span className="ml-2 text-xs text-muted">({l("non cochée : ne sera pas facturée", "not ticked: will not be invoiced")})</span>}</p>
         <section className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <label><span className="label">{l("Date de la facture", "Invoice date")}</span><input className="input" type="date" value={cfg.issueDate} onChange={(e) => set({ issueDate: e.target.value })} /></label>
-          <label><span className="label">{l("Échéance exacte (option)", "Exact due date (optional)")}</span><input className="input" type="date" value={cfg.dueDate} onChange={(e) => set({ dueDate: e.target.value })} /><span className="mt-1 block text-[10px] leading-snug text-muted">{p ? `${l("Échéance prévue si envoyée aujourd'hui", "Due day if sent today")} : ${fmtDate(p.dueDate, loc)}` : ""}</span></label>
+          <label><span className="label">{l("Échéance exacte (option)", "Exact due date (optional)")}</span><input className="input" type="date" value={cfg.dueDate} onChange={(e) => set({ dueDate: e.target.value })} /><span className="mt-1 block text-[11px] leading-snug text-muted">{p ? `${l("Échéance prévue si envoyée aujourd'hui", "Due day if sent today")} : ${fmtDate(p.dueDate, loc)}` : ""}</span></label>
           <label><span className="label">{l("# bon de commande", "PO number")}{p?.poRequired && <span className="ml-1 text-warn">· {l("requis", "required")}</span>}</span><input className="input" maxLength={60} value={cfg.poNumber} onChange={(e) => set({ poNumber: e.target.value })} /></label>
           <label className="sm:col-span-2"><span className="label">{l("Notes", "Notes")}</span><textarea className="input" rows={3} maxLength={2000} value={notes} onChange={(e) => set({ notes: e.target.value })} /></label>
         </section>
@@ -187,14 +187,14 @@ function Panel({ client, cfg, set, lines, lang, manage, onDelete, busy, setBusy,
                     <span className="flex-1">{g}</span>
                     <span className="text-xs text-muted">{list.length} {l("ligne(s)", "line(s)")}</span>
                     <span className="w-24 text-right font-mono text-xs">{money(chosen.reduce((a, i) => a + amount(i), 0), loc)}</span>
-                    <button type="button" onClick={() => setOpen(open === g ? null : g)} className="text-[11px] text-[var(--brand)] hover:underline">{open === g ? l("Masquer", "Hide") : l("Lignes", "Lines")}</button>
+                    <button type="button" onClick={() => setOpen(open === g ? null : g)} className="text-[11px] text-brand-text hover:underline">{open === g ? l("Masquer", "Hide") : l("Lignes", "Lines")}</button>
                   </div>
                   {open === g && (
                     <ul className="space-y-0.5 border-t border-dashed border-white/10 bg-black/10 px-3 py-2">{list.map((i) => (
                       <li key={i.id} className="flex items-start gap-2">
                         <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-2 text-xs">
                           <input type="checkbox" className="mt-0.5 h-3.5 w-3.5 accent-[var(--brand)]" checked={!cfg.off.includes(i.id)} onChange={(e) => set({ off: e.target.checked ? cfg.off.filter((x) => x !== i.id) : [...cfg.off, i.id] })} />
-                          <span className="min-w-0 flex-1">{i.description}<span className="block text-[10px] text-muted">{[fmtDate(i.workDate, loc), i.createdByName, `${i.quantity} × ${money(i.unitPrice, loc)}`].filter(Boolean).join(" · ")}</span></span>
+                          <span className="min-w-0 flex-1">{i.description}<span className="block text-[11px] text-muted">{[fmtDate(i.workDate, loc), i.createdByName, `${i.quantity} × ${money(i.unitPrice, loc)}`].filter(Boolean).join(" · ")}</span></span>
                           <span className="font-mono">{money(amount(i), loc)}</span>
                         </label>
                         {manage && <button type="button" className="btn !p-1" disabled={busy} aria-label={l("Remettre à approuver", "Back to approve")} title={l("Remettre à approuver", "Back to approve")} onClick={() => void back([i.id])}><RotateCcw size={12} /></button>}
@@ -214,7 +214,7 @@ function Panel({ client, cfg, set, lines, lang, manage, onDelete, busy, setBusy,
         {flip && (
           <div className="flex flex-wrap items-center gap-1">
             <button type="button" className="btn !p-1.5" onClick={() => flip.step(-1)} aria-label="prev"><ChevronLeft size={14} /></button>
-            {flip.tabs.map((t) => <button key={t.id} type="button" onClick={() => flip.go(t.id)} className={`rounded-full px-2.5 py-1 text-xs ${t.id === client.id ? "bg-[var(--brand)] text-white" : "bg-white/5 text-muted hover:bg-white/10"}`}>{t.name}</button>)}
+            {flip.tabs.map((t) => <button key={t.id} type="button" onClick={() => flip.go(t.id)} className={`rounded-full px-2.5 py-1 text-xs ${t.id === client.id ? "bg-[var(--brand-fill)] text-white" : "bg-white/5 text-muted hover:bg-white/10"}`}>{t.name}</button>)}
             <button type="button" className="btn !p-1.5" onClick={() => flip.step(1)} aria-label="next"><ChevronRight size={14} /></button>
           </div>)}
         <p className="text-xs font-semibold uppercase tracking-wider text-muted">{l("Aperçu de la facture (PDF)", "Invoice preview (PDF)")}{pdf.loading ? " …" : ""}</p>

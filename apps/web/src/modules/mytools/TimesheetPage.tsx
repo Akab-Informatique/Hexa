@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, ChevronLeft, ChevronRight, FileText, Pencil, Plus, Send, Trash2, X } from "lucide-react";
 import { api, sharedText } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
-import { addDays, fmtDate, money, mondayOf, todayISO, useL, useLocale } from "../../lib/l";
+import { addDays, decimal, fmtDate, money, mondayOf, todayISO, useL, useLocale } from "../../lib/l";
 import { Chip, confirmDo, Empty, errCode, errMsg, Stat, Tabs, useClients, type DirUser } from "../../components/kit";
 import { Modal, PageHeader } from "../../components/ui";
 import { workdayMinutes } from "@hexa/shared/workday";
@@ -278,7 +278,7 @@ function AccountingCopy({ userId, start, label, onClose }: { userId: string; sta
           <div className="mt-4 grid gap-3 sm:grid-cols-3">
             <Stat label={l("Banque d'heures ($)", "Hours bank ($)")} value={money(a.balances.bankCents / 100, loc)} tone={a.balances.bankCents < 0 ? "danger" : undefined} />
             <Stat label={l("Banque de vacances ($)", "Vacation bank ($)")} value={money(a.balances.vacationCents / 100, loc)} tone={a.balances.vacationCents < 0 ? "danger" : undefined} />
-            <Stat label={l("Jours de maladie (h)", "Sick time (h)")} value={`${(a.balances.sickHundredths / 100).toFixed(2)} h`} tone={a.balances.sickHundredths < 0 ? "danger" : undefined} />
+            <Stat label={l("Jours de maladie (h)", "Sick time (h)")} value={`${decimal(a.balances.sickHundredths / 100, loc)} h`} tone={a.balances.sickHundredths < 0 ? "danger" : undefined} />
           </div>
           <div className="mt-4 flex justify-end gap-2"><button className="btn" onClick={() => window.print()}>{l("Imprimer", "Print")}</button><button className="btn" onClick={onClose}>{l("Fermer", "Close")}</button></div>
         </div>)}

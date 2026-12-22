@@ -53,8 +53,8 @@ export function BillsCalendar({ manage, onAdd, onOpen }: { manage: boolean; onAd
             <button key={date} onClick={() => setSel(date)} className="glass-flat min-h-[74px] p-1.5 text-left transition hover:brightness-125" style={{ borderColor: date === sel ? "var(--brand)" : date === today ? "var(--warn)" : undefined }}>
               <div className="flex items-center justify-between text-xs"><span className={date === today ? "font-bold text-[var(--warn)]" : "text-muted"}>{Number(date.slice(8))}</span>{d?.payroll != null && <span title={l("Paie", "Payroll")}>💵</span>}</div>
               {o.length > 0 && <div className="mt-1 text-[11px] font-semibold" style={{ color: past ? "var(--danger)" : undefined }}>{money(total, loc)}</div>}
-              {o.length > 0 && <div className="text-[10px] text-muted">{o.length} {l("fact.", "bill(s)")}</div>}
-              {(d?.recurring.length ?? 0) > 0 && <div className="text-[10px] text-[var(--brand-2)]">↻ {d!.recurring.length}</div>}
+              {o.length > 0 && <div className="text-[11px] text-muted">{o.length} {l("fact.", "bill(s)")}</div>}
+              {(d?.recurring.length ?? 0) > 0 && <div className="text-[11px] text-brand-2-text">↻ {d!.recurring.length}</div>}
             </button>);
         })}
       </div>

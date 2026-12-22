@@ -173,8 +173,8 @@ function MyDay({ onOpen, onNew }: { onOpen: (id: string) => void; onNew: (defaul
       {d.own && <input type="checkbox" className="mt-1 h-4 w-4 accent-[var(--brand)]" checked={false} onChange={() => void (it.kind === "continuous" ? check(it.id) : done(it.id))} aria-label={it.kind === "continuous" ? l("Vérifié", "Checked") : l("Terminer", "Complete")} />}
       <button className="min-w-0 flex-1 text-left" onClick={() => !it.private && onOpen(it.id)}>
         <div className="font-medium">{title(it)}{it.kind === "daily" && <Repeat size={12} className="ml-1.5 inline text-muted" />}{it.checkpoint && <span className="ml-1.5 text-xs text-warn">{l("point de contrôle", "checkpoint")}</span>}</div>
-        <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted"><Chip tone={priorityTone(it.priority)}>{priorityLabel(l, it.priority)}</Chip>{it.clientName && <span>{it.clientName}</span>}
-          {it.dueDate && <span style={{ color: it.late ? "var(--danger)" : undefined }}>· {fmtDate(it.dueDate, loc)}{it.dueTime ? ` ${it.dueTime}` : ""}</span>}<span>· {it.minutes} min</span>{it.checklistTotal > 0 && <span>· ☑ {it.checklistDone}/{it.checklistTotal}</span>}</div>
+        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted"><Chip tone={priorityTone(it.priority)}>{priorityLabel(l, it.priority)}</Chip>{it.clientName && <span>{it.clientName}</span>}
+          {it.dueDate && <span style={{ color: it.late ? "var(--danger)" : undefined }}>{fmtDate(it.dueDate, loc)}{it.dueTime ? ` ${it.dueTime}` : ""}</span>}<span>{it.minutes} min</span>{it.checklistTotal > 0 && <span>☑ {it.checklistDone}/{it.checklistTotal}</span>}</div>
       </button>
       {d.own && it.status !== "doing" && it.kind !== "continuous" && <button className="btn !px-2 !py-1 text-xs" onClick={() => void start(it.id)}>{l("Commencer", "Start")}</button>}
     </li>
@@ -193,7 +193,7 @@ function MyDay({ onOpen, onNew }: { onOpen: (id: string) => void; onNew: (defaul
           const at = Math.max(from, Math.min(to - 30, Math.round((from + ((e.clientY - r.top) / hourPx) * 60) / 15) * 15));
           setBlockDlg({ title: "", start: clockOf(at), end: clockOf(Math.min(to, at + 60)) });
         }} title={d.own ? l("Cliquer pour réserver du temps", "Click to reserve time") : undefined}>
-          {Array.from({ length: (to - from) / 60 + 1 }, (_, i) => <div key={i} className="pointer-events-none absolute left-0 right-0 border-t border-white/10 text-[10px] text-muted" style={{ top: i * hourPx }}><span className="-mt-2 block w-10 bg-transparent">{String(from / 60 + i).padStart(2, "0")}:00</span></div>)}
+          {Array.from({ length: (to - from) / 60 + 1 }, (_, i) => <div key={i} className="pointer-events-none absolute left-0 right-0 border-t border-white/10 text-[11px] text-muted" style={{ top: i * hourPx }}><span className="-mt-2 block w-10 bg-transparent">{String(from / 60 + i).padStart(2, "0")}:00</span></div>)}
           {d.blocks.map((b, i) => {
             const key = b.id ?? b.taskId ?? String(i);
             const mv = moving?.key === key ? moving : null;
@@ -252,7 +252,7 @@ function MyDay({ onOpen, onNew }: { onOpen: (id: string) => void; onNew: (defaul
     </>),
     all: (<>
                 <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold">{l("Toutes mes tâches", "All my tasks")}<span className="chip">{mineRows.length}</span></h2>
-                {!pageRows.length ? <p className="text-sm text-muted">—</p> : <ul className="space-y-1.5 text-sm">{pageRows.map((t) => <li key={t.id} className="flex items-center justify-between gap-2"><button className="truncate text-left hover:underline" onClick={() => onOpen(t.id)}>{t.title}{t.clientName && <span className="text-xs text-muted"> · {t.clientName}</span>}</button><span className="shrink-0 text-xs text-muted">{fmtDate(t.dueDate, loc)}</span></li>)}</ul>}
+                {!pageRows.length ? <p className="text-sm text-muted">—</p> : <ul className="space-y-1.5 text-sm">{pageRows.map((t) => <li key={t.id} className="flex items-center justify-between gap-2"><button title={[t.title, t.clientName].filter(Boolean).join(" · ")} className="truncate text-left hover:underline" onClick={() => onOpen(t.id)}>{t.title}{t.clientName && <span className="text-xs text-muted"> · {t.clientName}</span>}</button><span className="shrink-0 text-xs text-muted">{fmtDate(t.dueDate, loc)}</span></li>)}</ul>}
                 {mineRows.length > 10 && <div className="mt-3 flex items-center justify-end gap-2 text-xs text-muted"><button className="btn !p-1" disabled={page <= 1} onClick={() => setPage(page - 1)} aria-label="prev"><ChevronLeft size={13} /></button>{page} / {Math.ceil(mineRows.length / 10)}<button className="btn !p-1" disabled={page * 10 >= mineRows.length} onClick={() => setPage(page + 1)} aria-label="next"><ChevronRight size={13} /></button></div>}
     </>),
     prio: (<>
@@ -263,7 +263,7 @@ function MyDay({ onOpen, onNew }: { onOpen: (id: string) => void; onNew: (defaul
     </>),
     week: (<>
               <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold"><Star size={14} className="text-warn" />{l("Priorités de la semaine", "Priorities of the week")}<span className="chip">{d.week.length}</span></h2>
-              {!d.week.length ? <p className="text-sm text-muted">—</p> : <ul className="space-y-1.5 text-sm">{d.week.map((t) => <li key={t.id} className="flex items-center justify-between gap-2"><button className="truncate text-left hover:underline" onClick={() => !t.private && onOpen(t.id)}>{t.private ? l("Tâche privée", "Private task") : t.title}{t.clientName && <span className="text-xs text-muted"> · {t.clientName}</span>}</button><span className="shrink-0 text-xs" style={{ color: t.dueDate && t.dueDate < d.date ? "var(--danger)" : "var(--muted)" }}>{fmtDate(t.dueDate, loc)}</span></li>)}</ul>}
+              {!d.week.length ? <p className="text-sm text-muted">—</p> : <ul className="space-y-1.5 text-sm">{d.week.map((t) => <li key={t.id} className="flex items-center justify-between gap-2"><button title={t.private ? undefined : [t.title, t.clientName].filter(Boolean).join(" · ")} className="truncate text-left hover:underline" onClick={() => !t.private && onOpen(t.id)}>{t.private ? l("Tâche privée", "Private task") : t.title}{t.clientName && <span className="text-xs text-muted"> · {t.clientName}</span>}</button><span className="shrink-0 text-xs" style={{ color: t.dueDate && t.dueDate < d.date ? "var(--danger)" : "var(--muted)" }}>{fmtDate(t.dueDate, loc)}</span></li>)}</ul>}
     </>),
     quick: (<>
             {can("tasks.edit", "tasks.manage", "command.pipeline.edit") && !who && (
@@ -331,7 +331,7 @@ function Board({ onOpen }: { onOpen: (id: string) => void }) {
               <div className="space-y-2">{rows.map((t) => (
                 <div key={t.id} draggable onDragStart={() => setDragId(t.id)} onClick={() => onOpen(t.id)} className="glass-flat cursor-pointer p-3 text-sm transition hover:bg-white/10">
                   <div className="font-medium">{t.title}{t.isWaiting && " ⏳"}{t.recurrence ? " ↻" : ""}</div>
-                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs text-muted"><Chip tone={priorityTone(t.priority)}>{priorityLabel(l, t.priority)}</Chip>{t.clientName && <span>{t.clientName}</span>}{t.dueDate && <span>· {fmtDate(t.dueDate, loc)}</span>}{t.checklistTotal > 0 && <span>· ☑ {t.checklistDone}/{t.checklistTotal}</span>}</div>
+                  <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-muted"><Chip tone={priorityTone(t.priority)}>{priorityLabel(l, t.priority)}</Chip>{t.clientName && <span>{t.clientName}</span>}{t.dueDate && <span>{fmtDate(t.dueDate, loc)}</span>}{t.checklistTotal > 0 && <span>☑ {t.checklistDone}/{t.checklistTotal}</span>}</div>
                 </div>))}</div>
             </section>
           );

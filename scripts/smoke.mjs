@@ -1957,6 +1957,53 @@ ok("assignee filter accepts several people", (await call("GET", `/api/tasks?assi
   void en7;
 }
 
+// ---- Import Excel des feuilles de temps (noms inventés) ----
+{
+  const { zipSync, strToU8 } = await import("fflate");
+  const stamp = Date.now();
+  const nameA = `SMOKE Import Atelier ${stamp}`, emp = "SMOKE Personne Inventée";
+  const cli = (await post("/api/clients", { name: nameA })).body.id;
+  await call("PATCH", `/api/clients/${cli}`, { hourlyRate: 90, autoApproveKinds: ["time"] });
+  const day = 42005 + (stamp % 1500); // Excel serial: a different past day each run, so no run meets another's entries
+  const xml = [["Dates", "Employé", "Clients", "Heures", "Services", "Commentaires", "Facturation"],
+    [day, emp, nameA, 1.5, "Salaires", `SMOKE imp a ${stamp}`, "Pas facturé"],
+    [day, emp, nameA, 0.5, "Tenue Livres", `SMOKE imp b ${stamp}`, "Pas facturé"],
+    [day, emp, "SMOKE Bureau", 1, "Administration", `SMOKE imp c ${stamp}`, "Pas facturé"],
+  ].map((r, i) => `<row r="${i + 1}">${r.map((v, j) => {
+    const ref = `${"ABCDEFG"[j]}${i + 1}`;
+    return typeof v === "number" ? `<c r="${ref}"><v>${v}</v></c>` : `<c r="${ref}" t="inlineStr"><is><t>${v}</t></is></c>`;
+  }).join("")}</row>`).join("");
+  const file = { fileName: "smoke-temps.xlsx", fileB64: Buffer.from(zipSync({ "xl/worksheets/sheet1.xml": strToU8(`<worksheet><sheetData>${xml}</sheetData></worksheet>`) })).toString("base64") };
+  const imp = (path, data) => post(`/api/accounting/time-import${path}`, data);
+  const a = await imp("/analyze", file);
+  ok("time import: analyze finds the exact client and writes nothing", a.status === 200 && a.body.clients.find((c) => c.name === nameA)?.targetId === cli && a.body.totalHours === 3, JSON.stringify(a.body));
+  const plan = {
+    clients: { [nameA]: { kind: "client", id: cli }, "SMOKE Bureau": { kind: "internal" } }, employees: { [emp]: a.body.userOptions[0].id },
+    services: a.body.services.map(({ rows: _rows, ...s }) => s), rowClients: {}, rowDecisions: {}, includeBilled: false,
+  };
+  const pv = await imp("/preview", { ...file, plan });
+  ok("time import: preview is ready, balanced, 2 h at 90", pv.body?.ready && pv.body.balanced && pv.body.toBill.portalHours === 2 && pv.body.toBill.amount === 180 && pv.body.internal.hours === 1, JSON.stringify(pv.body));
+  const commit = (confirm) => imp("/commit", { ...file, sha256: a.body.sha256, plan, confirm });
+  ok("time import: a wrong confirmation is refused", (await commit({ rows: 3, portalHours: 3 })).body?.error === "time_import_confirm_mismatch");
+  const done = await commit({ rows: 3, portalHours: 2 });
+  ok("time import: committed and verified", done.status === 200 && done.body.verified && done.body.entries === 3 && done.body.billingItems === 2, JSON.stringify(done.body));
+  const items = async () => (await call("GET", `/api/accounting/billing-items?status=pending&client=${cli}`)).body;
+  const pending = await items();
+  ok("time import: items wait for a person (auto-approve skips them), right hours and rate", pending.length === 2 && pending.reduce((n, i) => n + Number(i.quantity), 0) === 2 && pending.every((i) => Number(i.unitPrice) === 90), JSON.stringify(pending));
+  const again = await imp("/preview", { ...file, plan });
+  ok("time import: a second time, every row is already imported", again.body.toBill.rows === 0 && again.body.skipped.list.every((s) => s.reason === "already_imported") && (await commit({ rows: 0, portalHours: 0 })).body?.error === "time_import_nothing", JSON.stringify(again.body));
+  const decide = (decision) => post("/api/accounting/billing-items/decision", { ids: [pending[0].id], decision });
+  await decide("approve");
+  const blocked = await imp(`/batches/${done.body.batchId}/undo`, {});
+  ok("time import: an approved item blocks the undo", blocked.status === 409 && blocked.body.error === "time_import_undo_blocked", JSON.stringify(blocked.body));
+  await decide("restore");
+  const undone = await imp(`/batches/${done.body.batchId}/undo`, {});
+  ok("time import: undo removes everything", undone.body?.removed === 3 && (await items()).length === 0, JSON.stringify(undone.body));
+  const redo = await commit({ rows: 3, portalHours: 2 });
+  ok("time import: the same file can be imported again after an undo", redo.status === 200 && redo.body.entries === 3, JSON.stringify(redo.body));
+  await imp(`/batches/${redo.body.batchId}/undo`, {});
+}
+
 // ---- Fusion de tâches ----
 {
   const m1 = await call("POST", "/api/tasks", { title: "SMOKE fusion cible", clientId: cid });

@@ -65,7 +65,7 @@ function MyTasks({ o }: { o: WCtx }) {
     <Card title={l("Mes tâches", "My tasks")} to="/command/pipeline">
       {!q.data?.length ? <p className="text-sm text-muted">{l("Aucune tâche ouverte.", "No open tasks.")}</p> : (
         <ul className="space-y-1.5 text-sm">{q.data.slice(0, 6).map((t) => (
-          <li key={t.id} className="flex justify-between gap-2"><Link to={`/tasks?open=${t.id}`} className="truncate no-underline text-[var(--fg)]">{t.title}</Link>
+          <li key={t.id} className="flex justify-between gap-2"><Link to={`/tasks?open=${t.id}`} title={t.title} className="truncate no-underline text-[var(--fg)]">{t.title}</Link>
             <span className="shrink-0 text-xs" style={{ color: t.dueDate && t.dueDate < today ? "var(--danger)" : "var(--muted)" }}>{fmtDate(t.dueDate, loc)}</span></li>))}</ul>
       )}
       {o.scope === "me" && <MyPoints />}
@@ -90,7 +90,7 @@ function OverdueTasks({ o }: { o: WCtx }) {
   return (
     <Card title={l("Tâches en retard", "Late tasks")} to="/tasks">
       {!rows.length ? <p className="text-sm text-muted">{l("Rien en retard.", "Nothing late.")}</p> : (
-        <ul className="space-y-1.5 text-sm">{rows.slice(0, 7).map((t) => <li key={t.id} className="flex justify-between gap-2"><Link to={`/tasks?open=${t.id}`} className="truncate no-underline text-[var(--fg)]">{t.title}</Link><span className="shrink-0 text-xs" style={{ color: "var(--danger)" }}>{fmtDate(t.dueDate, loc)}</span></li>)}</ul>)}
+        <ul className="space-y-1.5 text-sm">{rows.slice(0, 7).map((t) => <li key={t.id} className="flex justify-between gap-2"><Link to={`/tasks?open=${t.id}`} title={t.title} className="truncate no-underline text-[var(--fg)]">{t.title}</Link><span className="shrink-0 text-xs" style={{ color: "var(--danger)" }}>{fmtDate(t.dueDate, loc)}</span></li>)}</ul>)}
       {rows.length > 7 && <p className="mt-2 text-xs text-muted">+ {rows.length - 7}</p>}
     </Card>
   );
@@ -105,7 +105,7 @@ function UpcomingDeadlines({ o }: { o: WCtx }) {
   return (
     <Card title={l("Échéances des 14 prochains jours", "Deadlines, next 14 days")} to="/tasks">
       {!rows.length ? <p className="text-sm text-muted">{l("Aucune échéance.", "No deadlines.")}</p> : (
-        <ul className="grid grid-cols-1 gap-x-6 gap-y-1.5 text-sm sm:grid-cols-2">{rows.slice(0, 10).map((t) => <li key={t.id} className="flex justify-between gap-2"><Link to={`/tasks?open=${t.id}`} className="truncate no-underline text-[var(--fg)]">{t.title}{t.clientName ? <span className="text-xs text-muted"> · {t.clientName}</span> : null}</Link><span className="shrink-0 text-xs text-muted">{fmtDate(t.dueDate, loc)}</span></li>)}</ul>)}
+        <ul className="grid grid-cols-1 gap-x-6 gap-y-1.5 text-sm sm:grid-cols-2">{rows.slice(0, 10).map((t) => <li key={t.id} className="flex justify-between gap-2"><Link to={`/tasks?open=${t.id}`} title={[t.title, t.clientName].filter(Boolean).join(" · ")} className="truncate no-underline text-[var(--fg)]">{t.title}{t.clientName ? <span className="text-xs text-muted"> · {t.clientName}</span> : null}</Link><span className="shrink-0 text-xs text-muted">{fmtDate(t.dueDate, loc)}</span></li>)}</ul>)}
     </Card>
   );
 }
@@ -126,7 +126,7 @@ function Due48({ o }: { o: WCtx }) {
             <div className="mb-1 text-xs font-semibold text-muted">{n || l("Non assignées", "Unassigned")}</div>
             <ul className="space-y-1">{[...groups.get(n)!].sort((a, b) => Number(b.overdue) - Number(a.overdue)).map((t) => (
               <li key={t.id} className="flex flex-wrap items-baseline gap-x-2 rounded px-2 py-1" style={t.overdue ? { background: "rgb(239 68 68 / .15)" } : undefined}>
-                <Link to={`/tasks?open=${t.id}`} className="min-w-0 flex-1 truncate no-underline text-[var(--fg)]">{t.title}</Link>
+                <Link to={`/tasks?open=${t.id}`} title={t.title} className="min-w-0 flex-1 truncate no-underline text-[var(--fg)]">{t.title}</Link>
                 {t.overdue && <span className="text-xs font-semibold" style={{ color: "#ef4444" }}>{l("En retard", "Late")}</span>}
                 <span className="text-xs text-muted">{[t.clientName, t.resourceName && `${l("Ressource", "Resource")} : ${t.resourceName}`, `${fmtDate(t.dueDate)}${t.dueTime ? " " + t.dueTime : ""}`].filter(Boolean).join(" · ")}</span>
               </li>))}</ul>

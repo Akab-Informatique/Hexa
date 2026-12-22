@@ -32,7 +32,7 @@ const NEXT_YEAREND: Record<Status, Status> = { todo: "progress", progress: "revi
 const Cell = memo(function Cell({ st, label, disabled, dim, tip, c, k, p, i, compact }: { st: Status; label?: string; disabled?: boolean; dim?: boolean; compact?: boolean; tip?: string; c: string; k: Kind; p: string; i: string }) {
   const l = useL();
   const txt = compact ? (st === "done" ? "✓" : st === "na" ? "–" : st === "progress" ? "…" : st === "review" ? "?" : "") : st === "done" ? "✓" : st === "na" ? "N/A" : st === "progress" ? l("en cours", "in progress") : st === "review" ? l("à vérifier", "to review") : "";
-  const color = st === "done" ? "var(--ok)" : st === "progress" ? "var(--warn)" : st === "review" ? "var(--brand)" : "var(--muted)";
+  const color = st === "done" ? "var(--ok)" : st === "progress" ? "var(--warn)" : st === "review" ? "var(--brand-text)" : "var(--muted)";
   return (
     <button type="button" aria-label={label} title={tip} disabled={disabled} data-c={c} data-k={k} data-p={p} data-i={i}
       className={`h-7 ${compact ? "w-5 min-w-0 px-0 text-[12px]" : "min-w-[26px] px-0.5 text-[11px]"} whitespace-nowrap rounded-md border ${dim ? "opacity-40" : ""}`}
@@ -108,7 +108,7 @@ export function TrackingView({ clientId }: { clientId?: string }) {
     <input className="input !w-24 !py-1 text-right text-xs" title={tipOf(c, kind, period, item)} inputMode="decimal" disabled={!edit} defaultValue={num(get(c, kind, period, item)?.amount)} key={`${c}${kind}${period}${item}${num(get(c, kind, period, item)?.amount)}`}
       onBlur={(e) => { const v = e.target.value.trim().replace(",", "."); const n = v === "" ? null : Number(v); if (n !== null && Number.isNaN(n)) return; if ((n ?? null) !== (get(c, kind, period, item)?.amount == null ? null : Number(get(c, kind, period, item)?.amount))) void setFiling(c, kind, period, item, n === null ? "todo" : stOf(c, kind, period, item) === "todo" ? "progress" : stOf(c, kind, period, item), n); }} />
   );
-  const nameCell = (c: TClient) => (clientId ? null : <td className="trk-name px-2 py-1 font-medium"><Link to={`/clients/${c.id}`} title={c.name} className="block max-w-[150px] truncate no-underline hover:underline">{c.name}</Link></td>);
+  const nameCell = (c: TClient) => (clientId ? null : <td className="trk-name px-2 py-1 font-medium"><Link to={`/clients/${c.id}`} title={c.name} className="block max-w-[150px] truncate min-[1500px]:max-w-[200px] 2xl:max-w-[300px] no-underline hover:underline">{c.name}</Link></td>);
   const head = (children: React.ReactNode) => <tr>{!clientId && <th className={th}>{l("Client", "Client")}</th>}{children}</tr>;
   const ym = (m: number) => `${year}-${pad(m)}`;
 

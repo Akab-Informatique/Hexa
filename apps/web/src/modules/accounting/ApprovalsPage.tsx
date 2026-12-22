@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { InvoiceSendPreview } from "./PdfPreview";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronDown, Search, ChevronLeft, ChevronRight, ExternalLink, FileText, Pencil, Plus, RefreshCw, RotateCcw, Trash2, X } from "lucide-react";
+import { Check, ChevronDown, Search, ChevronLeft, ChevronRight, ExternalLink, FileSpreadsheet, FileText, Pencil, Plus, RefreshCw, RotateCcw, Trash2, X } from "lucide-react";
 import { api } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { addDays, fmtDate, money, mondayOf, todayISO, useL, useLocale } from "../../lib/l";
@@ -106,14 +106,15 @@ export default function ApprovalsPage() {
         actions={<div className="flex flex-wrap gap-2">
           {manage && <button className="btn" onClick={() => void run(async () => { const r = await api<{ created: number }>("/api/clients/contracts/refresh-billing", { method: "POST" }); setMsg(l(`${r.created} ligne(s) de contrat ajoutée(s).`, `${r.created} contract line(s) added.`)); })}><RefreshCw size={15} />{l("Rafraîchir", "Refresh")}</button>}
           {manage && <button className="btn" onClick={() => setAdding(true)}><Plus size={15} />{l("Ligne manuelle", "Manual line")}</button>}
+          {manage && <Link className="btn" to="/accounting/time-import"><FileSpreadsheet size={15} />{l("Importer du temps (Excel)", "Import time (Excel)")}</Link>}
 </div>} />
 
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <div className="relative min-w-[200px] flex-1"><Search size={15} className="pointer-events-none absolute left-3 top-3 text-muted" /><input className="input !pl-9" type="search" placeholder={l("Rechercher un client, une tâche, une description…", "Search a client, task, description…")} aria-label={l("Rechercher", "Search")} value={search} onChange={(e) => setSearch(e.target.value)} /></div>
-        <Tabs tabs={[{ key: "", label: l("Tous", "All") }, { key: "individual", label: l("Personnel", "Personal") }, { key: "business", label: l("Commercial", "Business") }]} value={segment} onChange={(v) => setSegment(v as typeof segment)} />
+        <Tabs flush tabs={[{ key: "", label: l("Tous", "All") }, { key: "individual", label: l("Personnel", "Personal") }, { key: "business", label: l("Commercial", "Business") }]} value={segment} onChange={(v) => setSegment(v as typeof segment)} />
       </div>
       <div className="mb-4 flex flex-wrap items-center gap-2">
-        <Tabs tabs={[{ key: "day", label: l("Jour", "Day") }, { key: "week", label: l("Semaine", "Week") }, { key: "month", label: l("Mois", "Month") }, { key: "custom", label: l("Personnalisé", "Custom") }]} value={f.period} onChange={(p) => f.set({ period: p, at: f.period === "custom" ? todayISO() : null, from: null, to: null })} />
+        <Tabs flush tabs={[{ key: "day", label: l("Jour", "Day") }, { key: "week", label: l("Semaine", "Week") }, { key: "month", label: l("Mois", "Month") }, { key: "custom", label: l("Personnalisé", "Custom") }]} value={f.period} onChange={(p) => f.set({ period: p, at: f.period === "custom" ? todayISO() : null, from: null, to: null })} />
         {f.period !== "custom" ? (<><button className="btn !p-2" onClick={() => f.shift(-1)} aria-label="prev"><ChevronLeft size={16} /></button><div className="glass-flat px-4 py-2 text-sm font-medium capitalize">{periodLabel}</div><button className="btn !p-2" onClick={() => f.shift(1)} aria-label="next"><ChevronRight size={16} /></button><button className="btn" onClick={() => f.set({ at: todayISO() })}>{l("Aujourd'hui", "Today")}</button></>)
           : (<><input className="input !w-auto" type="date" value={from} onChange={(e) => f.set({ from: e.target.value, to })} /><span className="text-muted">→</span><input className="input !w-auto" type="date" value={to} onChange={(e) => f.set({ from, to: e.target.value })} /></>)}
         <select className="input !w-auto" value={taskType} onChange={(e) => { setTaskType(e.target.value as typeof taskType); setSel([]); }} aria-label={l("Type de tâche", "Task type")}>
@@ -150,7 +151,7 @@ export default function ApprovalsPage() {
               <div className="flex items-center gap-2 px-2 py-2">
                 {manage && f.tab !== "invoiced" && <input type="checkbox" className="h-4 w-4 accent-[var(--brand)]" checked={ids.every((i) => sel.includes(i))} onChange={(e) => pick(ids, e.target.checked)} aria-label="select client" />}
                 <button className="flex flex-1 items-center gap-2 text-left" onClick={() => toggle(c.id)} aria-expanded={open}>{open ? <ChevronDown size={16} /> : <ChevronRight size={16} />}<span className="font-medium">{c.name}</span></button>
-                {f.tab === "invoiced" && <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">{invoicesOf(c.items).map((v) => <span key={v.id} className="inline-flex flex-wrap items-center gap-1"><Link className="text-muted hover:underline" to={`/accounting/invoices?open=${v.id}`}>#{v.number}</Link><Chip tone={v.pay.view === "paid" ? "ok" : v.pay.view === "overdue" ? "danger" : v.pay.view === "partial" ? "warn" : "off"}>{v.pay.view === "open" ? l("Impayée", "Unpaid") : viewLabel(v.pay.view, l)}</Chip>{v.pay.view !== "paid" && v.pay.view !== "draft" && <span className="text-muted">{money(v.pay.balance, loc)}</span>}<QbBadge row={v} sync={qbSync} compact /></span>)}<Link className="text-[var(--brand)] hover:underline" to="/accounting/invoices">{l("Voir les factures", "View invoices")}</Link></span>}
+                {f.tab === "invoiced" && <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">{invoicesOf(c.items).map((v) => <span key={v.id} className="inline-flex flex-wrap items-center gap-1"><Link className="text-muted hover:underline" to={`/accounting/invoices?open=${v.id}`}>#{v.number}</Link><Chip tone={v.pay.view === "paid" ? "ok" : v.pay.view === "overdue" ? "danger" : v.pay.view === "partial" ? "warn" : "off"}>{v.pay.view === "open" ? l("Impayée", "Unpaid") : viewLabel(v.pay.view, l)}</Chip>{v.pay.view !== "paid" && v.pay.view !== "draft" && <span className="text-muted">{money(v.pay.balance, loc)}</span>}<QbBadge row={v} sync={qbSync} compact /></span>)}<Link className="text-brand-text hover:underline" to="/accounting/invoices">{l("Voir les factures", "View invoices")}</Link></span>}
                 <span className="text-xs text-muted">{c.items.length} {l("ligne(s)", "line(s)")}</span><span className="text-sm font-medium">{money(c.items.reduce((a, i) => a + tot(i), 0), loc)}</span>
               </div>
               {open && c.contracts.map((k) => {
@@ -225,7 +226,7 @@ function DeleteLinesDialog({ ids, hasTime, onClose, onDone }: { ids: string[]; h
 
 /** Small chip on a time line: opens the task this time belongs to. */
 export function TaskLink({ id, title, onOpen }: { id: string; title?: string | null; onOpen: (id: string) => void }) {
-  return <button type="button" className="inline-flex max-w-[260px] items-center gap-1 rounded-full bg-white/5 px-2 py-0.5 align-middle text-xs text-[var(--brand)] hover:bg-white/10" title={title ?? ""} onClick={(e) => { e.stopPropagation(); onOpen(id); }}><ExternalLink size={11} className="shrink-0" /><span className="truncate">{title || "…"}</span></button>;
+  return <button type="button" className="inline-flex max-w-[260px] items-center gap-1 rounded-full bg-white/5 px-2 py-0.5 align-middle text-xs text-brand-text hover:bg-white/10" title={title ?? ""} onClick={(e) => { e.stopPropagation(); onOpen(id); }}><ExternalLink size={11} className="shrink-0" /><span className="truncate">{title || "…"}</span></button>;
 }
 
 /** A value edited in place: nothing is applied until the check (or Enter); the cross (or Escape) puts it back. */
@@ -285,7 +286,7 @@ function ItemsToInvoice({ mode, itemIds, from, to, onClose, onDone }: { mode: "s
         <div className="space-y-2 text-sm">
           {done.results.map((r) => (
             <div key={r.clientId} className="glass-flat p-3">
-              <b>{r.name}</b> · <Link className="text-[var(--brand)] hover:underline" to={`/accounting/invoices?open=${r.invoiceId}`} onClick={onClose}>{r.number}</Link>
+              <b>{r.name}</b> · <Link className="text-brand-text hover:underline" to={`/accounting/invoices?open=${r.invoiceId}`} onClick={onClose}>{r.number}</Link>
               {r.status === "sent" ? <p style={{ color: "var(--ok)" }}>{l("Envoyée à", "Sent to")} {r.to}</p> : <p className="text-warn">{l("Facture finalisée, mais courriel non envoyé", "Invoice finalized, but the email was not sent")}{r.reason ? ` : ${r.reason}` : ""}</p>}
               {r.quickbooks === "error" && <p className="text-warn">{l("QuickBooks : à réessayer", "QuickBooks: retry needed")}</p>}
             </div>))}
@@ -327,5 +328,5 @@ function ItemsToInvoice({ mode, itemIds, from, to, onClose, onDone }: { mode: "s
 
 function ContactsLink({ id }: { id: string }) {
   const l = useL();
-  return <Link className="text-[var(--brand)] underline" to={`/clients/${id}?tab=contacts`}>{l("Ajouter une personne ressource", "Add a contact")}</Link>;
+  return <Link className="text-brand-text underline" to={`/clients/${id}?tab=contacts`}>{l("Ajouter une personne ressource", "Add a contact")}</Link>;
 }

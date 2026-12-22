@@ -55,7 +55,7 @@ export default function ExpensesPage() {
           {!reps.data?.length ? <div className="glass"><Empty>{l("Aucun rapport. Créez-en un pour la période de vos dépenses.", "No report. Create one for the period of your expenses.")}</Empty></div> : (
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">{reps.data.map((r) => (
               <button key={r.id} onClick={() => setOpenId(r.id)} className="glass p-4 text-left transition hover:brightness-110">
-                <div className="flex items-start gap-3"><FolderOpen className="mt-0.5 shrink-0 text-brand" size={20} /><div className="min-w-0 flex-1"><div className="truncate font-medium">{r.title}</div><div className="text-xs text-muted">{fmtDate(r.periodStart, loc)} → {fmtDate(r.periodEnd, loc)}</div></div><Chip tone={stateTone(r.state)}>{l(...stateText[r.state]!)}</Chip></div>
+                <div className="flex items-start gap-3"><FolderOpen className="mt-0.5 shrink-0 text-brand-text" size={20} /><div className="min-w-0 flex-1"><div className="truncate font-medium">{r.title}</div><div className="text-xs text-muted">{fmtDate(r.periodStart, loc)} → {fmtDate(r.periodEnd, loc)}</div></div><Chip tone={stateTone(r.state)}>{l(...stateText[r.state]!)}</Chip></div>
                 <div className="mt-3 text-sm text-muted">{r.count} {l("dépense(s)", "expense(s)")} · {total(r.totalCents, r.totalKm, loc, l)}</div>
               </button>))}</div>)}
         </>)}

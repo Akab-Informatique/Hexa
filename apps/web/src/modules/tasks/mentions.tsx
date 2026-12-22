@@ -17,7 +17,7 @@ export function TagPicker({ taskId, assignee, disabled, onPick }: { taskId: stri
   return (
     <span className="relative inline-flex items-center gap-1">
       {assignee.id && <span className="chip inline-flex items-center gap-1 text-xs">@{assignee.name}{!disabled && <button type="button" aria-label={l("Retirer le tag", "Remove tag")} onClick={() => onPick(null)}><X size={11} /></button>}</span>}
-      {!disabled && <button type="button" className="p-1 text-muted hover:text-[var(--brand)]" aria-label={l("Taguer un collègue", "Tag a colleague")} aria-expanded={open} onClick={() => setOpen(!open)}><AtSign size={14} /></button>}
+      {!disabled && <button type="button" className="p-1 text-muted hover:text-brand-text" aria-label={l("Taguer un collègue", "Tag a colleague")} aria-expanded={open} onClick={() => setOpen(!open)}><AtSign size={14} /></button>}
       {open && (
         <ul role="listbox" style={{ position: "absolute" }} className="glass absolute right-0 top-full z-30 mt-1 max-h-48 min-w-[180px] overflow-auto p-1 text-sm" onKeyDown={(e) => { if (e.key === "Escape") setOpen(false); }}>
           {!q.data?.length && <li className="px-2 py-1 text-muted">{l("Aucun collègue", "No colleague")}</li>}

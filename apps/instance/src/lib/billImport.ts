@@ -35,7 +35,7 @@ const tValue = (xml: string) => [...xml.replace(/<rPh\b[\s\S]*?<\/rPh>/g, "").ma
 const colIndex = (letters: string) => [...letters].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0);
 
 /** Cells of the first worksheet as Map<row, Map<col, text>> (1-based). */
-export function readFirstSheet(data: Uint8Array): Map<number, Map<number, string>> {
+export function readFirstSheet(data: Uint8Array, opts: { strictRows?: boolean } = {}): Map<number, Map<number, string>> {
   if (!looksLikeZip(data)) throw new ImportError("not_xlsx");
   let files: Record<string, Uint8Array>;
   try {
@@ -72,7 +72,7 @@ export function readFirstSheet(data: Uint8Array): Map<number, Map<number, string
     val = val.trim();
     if (!val) continue;
     const r = Number(ref[2]);
-    if (r > 20000) continue;
+    if (r > 20000) { if (opts.strictRows) throw new ImportError("xlsx_too_large"); continue; } // strict: never drop rows silently
     const row = grid.get(r) ?? new Map<number, string>();
     row.set(colIndex(ref[1]!), val);
     grid.set(r, row);

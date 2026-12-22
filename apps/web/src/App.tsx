@@ -45,6 +45,7 @@ const WeeklyBilledPage = lazy(() => import("./modules/accounting/WeeklyBilledPag
 const ClientTimePage = lazy(() => import("./modules/accounting/ClientTimePage"));
 const InvoicesPage = lazy(() => import("./modules/accounting/InvoicesPage"));
 const ApprovalsPage = lazy(() => import("./modules/accounting/ApprovalsPage"));
+const TimeImportPage = lazy(() => import("./modules/accounting/TimeImportPage"));
 const VendorsPage = lazy(() => import("./modules/accounting/VendorsPage"));
 const ClientBillsPage = lazy(() => import("./modules/accounting/ClientBillsPage"));
 const ClientBillStaffDetail = lazy(() => import("./modules/accounting/ClientBillStaffDetail"));
@@ -103,6 +104,7 @@ function Signed({ userLocale, can }: { userLocale?: "fr" | "en"; can: (...k: str
       <Route element={<AppShell />}>
         {items.map((i) => <Route key={i.path} path={i.path} element={can(...(Array.isArray(i.permission) ? i.permission : [i.permission])) ? PAGES[i.path] : denied} />)}
         <Route path="/accounting/client-bills/:id" element={can("accounting.clientbills.view", "accounting.clientbills.manage") ? <Wait><ClientBillStaffDetail /></Wait> : denied} />
+        <Route path="/accounting/time-import" element={can("accounting.approvals.manage") ? <Wait><TimeImportPage /></Wait> : denied} />
         <Route path="/clients/:id" element={can("clients.view") ? <Wait><ClientDetail /></Wait> : denied} />
       </Route>
       <Route path="/admin" element={<AdminLayout />}>

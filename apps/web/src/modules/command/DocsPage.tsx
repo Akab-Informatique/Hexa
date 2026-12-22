@@ -41,7 +41,7 @@ export default function DocsPage() {
       <>
         <PageHeader title={l("Documentation", "Documentation")} subtitle={l("Vos dossiers SharePoint, avec des accès gérés dans le portail", "Your SharePoint folders, with access managed in the portal")} />
         <div className="glass max-w-2xl p-6 text-sm">
-          <FolderLock className="mb-3 text-brand" size={26} />
+          <FolderLock className="mb-3 text-brand-text" size={26} />
           <p className="font-medium">{l("SharePoint n'est pas encore connecté.", "SharePoint is not connected yet.")}</p>
           <p className="mt-2 text-muted">{l("Un administrateur doit saisir l'application Microsoft 365 du cabinet (locataire, ID et secret) puis l'adresse du site SharePoint, et activer l'intégration.", "An administrator must enter the firm's Microsoft 365 app (tenant, ID and secret) and the SharePoint site address, then enable the integration.")}</p>
           {admin && <div className="mt-4 flex gap-2"><Link className="btn no-underline" to="/admin/integrations/o365">Microsoft 365</Link><Link className="btn btn-primary no-underline" to="/admin/integrations/sharepoint">SharePoint</Link></div>}
@@ -96,13 +96,13 @@ function Files({ libs, drive, path, go, canAccess }: { libs: Lib[]; drive: strin
           <Star size={15} className="text-muted" />
           {shortcuts.data!.map((s) => (
             <span key={s.id} className="group inline-flex items-center">
-              <button className="btn !py-1 text-xs" title={`${libs.find((x) => x.id === s.driveId)?.name ?? ""}/${s.path}`} onClick={() => go(s.driveId, s.path)}><Folder size={13} className="text-brand" />{s.label}{s.shared && <Pin size={10} className="text-muted" />}</button>
+              <button className="btn !py-1 text-xs" title={`${libs.find((x) => x.id === s.driveId)?.name ?? ""}/${s.path}`} onClick={() => go(s.driveId, s.path)}><Folder size={13} className="text-brand-text" />{s.label}{s.shared && <Pin size={10} className="text-muted" />}</button>
               {(!s.shared || canAccess) && <button className="ml-0.5 rounded p-1 text-muted opacity-0 hover:text-white group-hover:opacity-100 focus:opacity-100" aria-label={l("Retirer le raccourci", "Remove shortcut")} onClick={() => void dropShortcut(s.id)}><X size={12} /></button>}
             </span>))}
         </div>)}
       {libs.length > 1 && <div className="mb-3 flex flex-wrap gap-2">
         {libs.map((x) => (
-          <button key={x.id} className="btn" onClick={() => go(x.id, "")} style={x.id === drive ? { background: "linear-gradient(135deg, color-mix(in oklab, var(--brand) 55%, transparent), color-mix(in oklab, var(--brand-2) 40%, transparent))", color: "#fff" } : undefined}><LibraryIcon size={15} />{x.name}</button>))}
+          <button key={x.id} className="btn" onClick={() => go(x.id, "")} style={x.id === drive ? { background: "linear-gradient(135deg, color-mix(in oklab, var(--brand-fill) 85%, transparent), color-mix(in oklab, var(--brand-2-fill) 70%, transparent))", color: "#fff" } : undefined}><LibraryIcon size={15} />{x.name}</button>))}
       </div>}
       <div className="glass p-2">
         <div className="flex flex-wrap items-center gap-2 p-2">
@@ -130,7 +130,7 @@ function Files({ libs, drive, path, go, canAccess }: { libs: Lib[]; drive: strin
             <tbody>{q.data.items.map((it) => (
               <tr key={it.path}>
                 <td>{it.folder
-                  ? <button className="flex items-center gap-2 font-medium hover:underline" onClick={() => go(drive, it.path)}><Folder size={17} className="text-brand" />{it.name}</button>
+                  ? <button className="flex items-center gap-2 font-medium hover:underline" onClick={() => go(drive, it.path)}><Folder size={17} className="text-brand-text" />{it.name}</button>
                   : <a className="flex items-center gap-2 no-underline hover:underline" href={`/api/docs/file?drive=${encodeURIComponent(drive)}&path=${encodeURIComponent(it.path)}`}><FileText size={17} className="text-muted" />{it.name}</a>}</td>
                 <td className="text-muted">{it.folder ? "" : size(it.size)}</td><td className="text-muted">{fmtDate(it.modifiedAt, loc)}</td>
                 <td className="whitespace-nowrap text-right">

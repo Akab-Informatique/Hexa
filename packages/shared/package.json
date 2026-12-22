@@ -14,6 +14,7 @@
     "./productSale": "./src/productSale.ts",
     "./clientRelations": "./src/clientRelations.ts",
     "./migrate": "./src/migrate.ts",
-    "./errors": "./src/errors.ts"
+    "./errors": "./src/errors.ts",
+    "./timeImport": "./src/timeImport.ts"
   }
 }

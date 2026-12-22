@@ -61,7 +61,7 @@ export function WeekPlanner() {
             <button key={d.date} onClick={() => setSel(d.date)} className="glass-flat p-2 text-center transition hover:brightness-125" style={{ borderColor: d.date === cur?.date ? "var(--brand)" : d.date === today ? "var(--warn)" : undefined, background: d.holiday ? "color-mix(in oklab, var(--ok) 12%, transparent)" : undefined }}>
               <div className="text-[11px] uppercase text-muted">{weekday(d.date)}</div><div className="text-base font-semibold">{d.date.slice(8)}</div>
               <div className="mt-1 flex min-h-[14px] justify-center gap-1">{d.events.length > 0 && <span className="h-1.5 w-1.5 rounded-full bg-[var(--brand)]" />}{d.absences.length > 0 && <span className="h-1.5 w-1.5 rounded-full bg-[var(--warn)]" />}{d.tasks.length > 0 && <span className="h-1.5 w-1.5 rounded-full bg-[var(--brand-2)]" />}{d.holiday && <span className="h-1.5 w-1.5 rounded-full bg-[var(--ok)]" />}</div>
-              <div className="text-[10px] text-muted">{n || ""}</div>
+              <div className="text-[11px] text-muted">{n || ""}</div>
             </button>);
         })}
       </div>

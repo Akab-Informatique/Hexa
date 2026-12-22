@@ -100,7 +100,7 @@ export function AuditPage() {
         <table className="grid">
           <thead><tr><th>{t("admin.auditAt")}</th><th>{t("admin.auditUser")}</th><th>{t("admin.auditAction")}</th><th>{t("admin.auditTarget")}</th></tr></thead>
           <tbody>{q.data?.map((r) => (
-            <tr key={r.id}><td className="whitespace-nowrap text-muted">{new Date(r.at).toLocaleString()}</td><td>{r.user_name ?? "—"}</td><td><code>{r.action}</code></td><td className="max-w-[240px] truncate text-muted">{r.target ?? ""}</td></tr>
+            <tr key={r.id}><td className="whitespace-nowrap text-muted">{new Date(r.at).toLocaleString()}</td><td>{r.user_name ?? "—"}</td><td><code>{r.action}</code></td><td title={r.target ?? undefined} className="max-w-[240px] truncate text-muted">{r.target ?? ""}</td></tr>
           ))}</tbody>
         </table>
       </div>

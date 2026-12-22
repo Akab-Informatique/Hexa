@@ -42,7 +42,7 @@ export default function ContractsPage() {
       {msg && <p role="status" className="mb-3 text-sm text-muted">{msg}</p>}
       <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4"><Stat label={l("Contrats actifs", "Active contracts")} value={rows.filter((r) => r.status === "active").length} /><Stat label={l("Récurrent par mois", "Recurring per month")} value={money(total / 100, loc)} /></div>
       <Toolbar>
-        <Tabs tabs={[{ key: "active", label: l("Actifs", "Active") }, { key: "inactive", label: l("Inactifs", "Inactive") }, { key: "all", label: l("Tous", "All") }]} value={status} onChange={setStatus} />
+        <Tabs flush tabs={[{ key: "active", label: l("Actifs", "Active") }, { key: "inactive", label: l("Inactifs", "Inactive") }, { key: "all", label: l("Tous", "All") }]} value={status} onChange={setStatus} />
         <div className="relative min-w-[220px] flex-1"><Search size={15} className="pointer-events-none absolute left-3 top-3 text-muted" /><input className="input !pl-9" placeholder={l("Rechercher…", "Search…")} value={q} onChange={(e) => setQ(e.target.value)} /></div>
         <button className="btn" onClick={() => save(opened.length ? [] : groups.map((g) => g.id))}>{opened.length ? l("Tout réduire", "Collapse all") : l("Tout ouvrir", "Expand all")}</button>
       </Toolbar>

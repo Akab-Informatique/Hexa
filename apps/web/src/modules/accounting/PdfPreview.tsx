@@ -17,7 +17,7 @@ export function PdfFrame({ url, title, height = "60vh" }: { url: string; title: 
   return (
     <div>
       <iframe key={url} src={url} title={title} className="w-full rounded-lg border bg-white" style={{ height }} />
-      <p className="mt-1 text-xs text-muted"><a className="text-[var(--brand)] underline" href={url} target="_blank" rel="noreferrer">{l("Ouvrir le PDF", "Open the PDF")}</a> · {l("Si l'aperçu n'apparaît pas, ouvrez le PDF dans un nouvel onglet.", "If the preview does not show, open the PDF in a new tab.")}</p>
+      <p className="mt-1 text-xs text-muted"><a className="text-brand-text underline" href={url} target="_blank" rel="noreferrer">{l("Ouvrir le PDF", "Open the PDF")}</a> · {l("Si l'aperçu n'apparaît pas, ouvrez le PDF dans un nouvel onglet.", "If the preview does not show, open the PDF in a new tab.")}</p>
     </div>
   );
 }

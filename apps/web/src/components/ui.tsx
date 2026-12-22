@@ -42,7 +42,7 @@ export function LanguageToggle({ onChange }: { onChange?: (l: "fr" | "en") => vo
       {(["fr", "en"] as const).map((l) => (
         <button key={l} onClick={() => pick(l)} aria-pressed={i18n.language === l}
           className="rounded-[9px] px-2.5 py-1 font-medium uppercase transition"
-          style={i18n.language === l ? { background: "linear-gradient(135deg, var(--brand), var(--brand-2))", color: "#fff" } : { color: "var(--muted)" }}>
+          style={i18n.language === l ? { background: "linear-gradient(135deg, var(--brand-fill), var(--brand-2-fill))", color: "#fff" } : { color: "var(--muted)" }}>
           {l}
         </button>
       ))}
@@ -54,7 +54,7 @@ export function BrandMark({ name, logoUrl, size = 36 }: { name: string; logoUrl?
   return logoUrl ? (
     <img src={logoUrl} alt={name} style={{ height: size * 1.5, maxWidth: size * 5 }} className="object-contain" />
   ) : (
-    <div className="grid place-items-center rounded-xl font-bold text-white" style={{ width: size, height: size, background: "linear-gradient(135deg, var(--brand), var(--brand-2))", boxShadow: "0 8px 24px -8px var(--glow)" }}>
+    <div className="grid place-items-center rounded-xl font-bold text-white" style={{ width: size, height: size, background: "linear-gradient(135deg, var(--brand-fill), var(--brand-2-fill))", boxShadow: "0 8px 24px -8px var(--glow)" }}>
       {name.slice(0, 1).toUpperCase()}
     </div>
   );
@@ -67,7 +67,7 @@ export function PageHeader({ title, subtitle, actions }: { title: string; subtit
         <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
         {subtitle && <p className="mt-1 text-sm text-muted">{subtitle}</p>}
       </div>
-      {actions}
+      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </div>
   );
 }

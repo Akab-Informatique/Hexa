@@ -28,7 +28,7 @@ export default function AccessGrid({ catalog, inherited, overrides, onChange, di
     return { i, r, st, accessLocked, modifyLocked };
   });
   const cb = "h-4 w-4 accent-[var(--brand)]";
-  const via = <span className="chip ml-2 text-[10px]">{l("via groupe", "via group")}</span>;
+  const via = <span className="chip ml-2 text-[11px]">{l("via groupe", "via group")}</span>;
 
   return (
     <div>
