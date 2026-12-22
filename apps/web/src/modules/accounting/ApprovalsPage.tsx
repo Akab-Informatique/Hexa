@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { InvoiceSendPreview } from "./PdfPreview";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, ChevronDown, Search, ChevronLeft, ChevronRight, ExternalLink, FileText, Pencil, Plus, RefreshCw, RotateCcw, Trash2, X } from "lucide-react";
+import { Check, ChevronDown, Search, ChevronLeft, ChevronRight, ExternalLink, FileSpreadsheet, FileText, Pencil, Plus, RefreshCw, RotateCcw, Trash2, X } from "lucide-react";
 import { api } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { addDays, fmtDate, money, mondayOf, todayISO, useL, useLocale } from "../../lib/l";
@@ -106,6 +106,7 @@ export default function ApprovalsPage() {
         actions={<div className="flex flex-wrap gap-2">
           {manage && <button className="btn" onClick={() => void run(async () => { const r = await api<{ created: number }>("/api/clients/contracts/refresh-billing", { method: "POST" }); setMsg(l(`${r.created} ligne(s) de contrat ajoutée(s).`, `${r.created} contract line(s) added.`)); })}><RefreshCw size={15} />{l("Rafraîchir", "Refresh")}</button>}
           {manage && <button className="btn" onClick={() => setAdding(true)}><Plus size={15} />{l("Ligne manuelle", "Manual line")}</button>}
+          {manage && <Link className="btn" to="/accounting/time-import"><FileSpreadsheet size={15} />{l("Importer du temps (Excel)", "Import time (Excel)")}</Link>}
 </div>} />
 
       <div className="mb-3 flex flex-wrap items-center gap-2">

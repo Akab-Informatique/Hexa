@@ -35,7 +35,7 @@ interface Entry {
   id: string; user_id: string; work_date: string; type_key: string; kind: TimeKind; minutes: number; start_time: string | null; end_time: string | null;
   lunch_minutes: number; bank_minutes: number; amount_cents: number | null; client_id: string | null; client_name: string | null; task_id: string | null;
   task_title: string | null; description: string; billable: boolean; billable_minutes: number | null; status: string;
-  source: "timer" | "manual"; measured_minutes: number | null; origin_date: string | null;
+  source: "timer" | "manual" | "import"; measured_minutes: number | null; origin_date: string | null;
 }
 
 /** Whose timesheet a request is about: mine, or (managers and approvers) someone else's. */
@@ -409,7 +409,7 @@ async function setWeek(userId: string, start: string, status: string, fields: { 
        reject_reason = case when $3 = 'rejected' then coalesce($6,'') else '' end,
        paid_at = case when $7 then now() when $3 = 'paid' then timesheet_weeks.paid_at else null end`,
     [userId, start, status, Boolean(fields.submit), fields.by ?? null, fields.reason ?? "", Boolean(fields.paid)]);
-  await pool.query("update timesheet_entries set status = $3 where user_id = $1 and work_date between $2 and $4", [userId, start, status === "paid" ? "approved" : status === "rejected" ? "rejected" : status, addDays(start, 6)]);
+  await pool.query("update timesheet_entries set status = $3 where user_id = $1 and work_date between $2 and $4 and source <> 'import'", [userId, start, status === "paid" ? "approved" : status === "rejected" ? "rejected" : status, addDays(start, 6)]);
 }
 
 timeRoutes.post("/week/submit", async (c) => {
@@ -496,7 +496,7 @@ timeRoutes.post("/week/reopen", requirePermission("mytools.timesheet.manage"), a
   const wk = await weekRow(d.userId, start);
   if (wk.status === "paid") throw new Fail(409, "week_paid");
   if (wk.status !== "approved" && wk.status !== "submitted") throw new Fail(409, "not_reopenable");
-  const rows = await weekEntries(d.userId, start);
+  const rows = (await weekEntries(d.userId, start)).filter((e) => e.source !== "import"); // imported time is not part of the weekly sheet: it keeps its items to bill
   const ids = rows.map((e) => e.id);
   if ((await pool.query("select 1 from billing_items where source = 'time' and source_id = any($1::uuid[]) and status = 'invoiced' limit 1", [ids])).rowCount) throw new Fail(409, "entry_invoiced");
   await pool.query("delete from billing_items where source = 'time' and source_id = any($1::uuid[]) and status not in ('invoiced', 'deleted')", [ids]); // handed off again at the next approval
@@ -604,7 +604,7 @@ timeRoutes.get("/payroll/export", requirePermission("mytools.timesheet.approve",
        left join clients cl on cl.id = e.client_id left join tasks k on k.id = e.task_id
       where e.work_date between $1 and $2 order by lower(u.name), e.work_date, e.created_at limit 20000`, [period.start, period.end]);
   const rows: unknown[][] = [["Employé", "Date", "Type", "Client", "Tâche", "Description", "Minutes", "Heures", "Minutes facturables", "Facturable", "Source", "Minutes mesurées (chrono)", "Statut", "Minutes payées"]];
-  for (const x of r.rows) rows.push([x.employee, x.work_date, x.type, x.client ?? "", x.task ?? "", x.description, x.minutes, hoursOf(x.minutes), x.billed, x.billable ? "oui" : "non", x.source === "timer" ? "chrono" : "manuel", x.measured_minutes ?? "", x.status, x.paid]);
+  for (const x of r.rows) rows.push([x.employee, x.work_date, x.type, x.client ?? "", x.task ?? "", x.description, x.minutes, hoursOf(x.minutes), x.billed, x.billable ? "oui" : "non", x.source === "timer" ? "chrono" : x.source === "import" ? "importé" : "manuel", x.measured_minutes ?? "", x.status, x.paid]);
   await audit("timesheet.payroll_export", { userId: auth(c).user.id, target: `${period.start} ${period.end}`, detail: { rows: r.rows.length } });
   return new Response(toCsv(rows), { headers: {
     "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="paie_${period.start}_${period.end}.csv"`,

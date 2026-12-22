@@ -29,6 +29,7 @@ import { portalBillRoutes } from "./routes/portalBills.ts";
 import { clientBillRoutes } from "./routes/clientBills.ts";
 import { clientBillChartRoutes } from "./routes/clientBillChart.ts";
 import { taskTimerRoutes } from "./routes/taskTimer.ts";
+import { timeImportRoutes } from "./routes/timeImport.ts";
 import { docsRoutes } from "./routes/docs.ts";
 import { timeRoutes } from "./routes/time.ts";
 import { expenseRoutes } from "./routes/expenses.ts";
@@ -193,6 +194,7 @@ export function buildApp(): Hono<Env> {
   app.route("/api/my", myToolsRoutes);
   app.route("/api/accounting/quickbooks", quickbooksRoutes);
   app.route("/api/accounting/client-bills", clientBillRoutes);
+  app.route("/api/accounting/time-import", timeImportRoutes);
   app.route("/api/accounting", mailingRoutes);
   app.route("/api/accounting", emailTemplateRoutes);
   app.route("/api/accounting", vendorPaymentRoutes);
