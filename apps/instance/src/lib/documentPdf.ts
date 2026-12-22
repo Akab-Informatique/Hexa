@@ -58,7 +58,7 @@ export async function previewInvoicePdf(clientId: string, lines: PreviewLine[], 
   const rates = await settings();
   // The fee line is computed here (never taken from the lines sent): the same rule as the invoice itself.
   const percent = (o.adminFee ?? (rates.adminFee.enabled && cl.admin_fee_enabled !== false)) ? rates.adminFee.percent : null;
-  // 'included': the percent goes into the unit prices (unless the lines are a draft's own, already final) and no fee line is drawn.
+  // 'included': the percent goes into the hours of time lines (unless the lines are a draft's own, already final) and no fee line is drawn.
   const included = percent != null && (o.mode ?? (rates.adminFee.mode === "line" ? "line" : "included")) === "included";
   if (included && !o.final) lines = markupLines(lines, percent!);
   const calc = computeWithAdminFee(lines.map((l) => ({ quantity: l.quantity, unitPrice: l.unitPrice, taxable: l.taxable, ...(l.amount !== undefined ? { amount: l.amount } : {}) })), rates, included ? null : percent);

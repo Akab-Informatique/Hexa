@@ -141,7 +141,7 @@ function Panel({ client, cfg, set, lines, lang, manage, onDelete, busy, setBusy,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bodyKey]);
 
-  const back = async () => { setBusy(true); setError(""); try { await api("/api/accounting/billing-items/decision", { body: { ids: lines, decision: "restore" } }); await onDone(); } catch (e) { setError(errMsg(e)); } finally { setBusy(false); } };
+  const back = async (ids: string[]) => { setBusy(true); setError(""); try { await api("/api/accounting/billing-items/decision", { body: { ids, decision: "restore" } }); await onDone(); } catch (e) { setError(errMsg(e)); } finally { setBusy(false); } };
   const noContact = p?.deliver === "no_billing_contact";
   return (
     <>
@@ -170,7 +170,10 @@ function Panel({ client, cfg, set, lines, lang, manage, onDelete, busy, setBusy,
             {p.poRequired && !cfg.poNumber.trim() && <p className="pt-1 text-xs text-warn">{l("Ce client exige un numéro de bon de commande : sans lui, la facture ne sera pas créée.", "This client requires a PO number: without it the invoice will not be created.")}</p>}
           </section>)}
 
-        <button type="button" className="btn" onClick={() => set({ edit: !cfg.edit })}><Pencil size={14} />{cfg.edit ? l("Terminer la modification", "Done editing lines") : l("Modifier les lignes", "Edit lines")}</button>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="btn" onClick={() => set({ edit: !cfg.edit })}><Pencil size={14} />{cfg.edit ? l("Terminer la modification", "Done editing lines") : l("Modifier les lignes", "Edit lines")}</button>
+          {manage && lines.length > 0 && <button type="button" className="btn" disabled={busy} onClick={() => void back(lines)}><RotateCcw size={14} />{l("Remettre à approuver", "Back to approve")} ({lines.length})</button>}
+        </div>
         {cfg.edit && (
           <section className="space-y-2">
             <p className="text-xs text-muted">{l("Décochez des lignes pour scinder la facture : elles restent « À facturer » pour une prochaine facture.", "Untick lines to split the invoice: they stay “To invoice” for a later invoice.")}</p>
@@ -194,13 +197,13 @@ function Panel({ client, cfg, set, lines, lang, manage, onDelete, busy, setBusy,
                           <span className="min-w-0 flex-1">{i.description}<span className="block text-[10px] text-muted">{[fmtDate(i.workDate, loc), i.createdByName, `${i.quantity} × ${money(i.unitPrice, loc)}`].filter(Boolean).join(" · ")}</span></span>
                           <span className="font-mono">{money(amount(i), loc)}</span>
                         </label>
+                        {manage && <button type="button" className="btn !p-1" disabled={busy} aria-label={l("Remettre à approuver", "Back to approve")} title={l("Remettre à approuver", "Back to approve")} onClick={() => void back([i.id])}><RotateCcw size={12} /></button>}
                         {manage && <button type="button" className="btn btn-danger !p-1" aria-label={l("Supprimer", "Delete")} title={l("Supprimer", "Delete")} onClick={() => void onDelete([i.id])}><Trash2 size={12} /></button>}
                       </li>))}</ul>)}
                 </li>);
             })}</ul>
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <span className="text-muted">{lines.length} / {client.items.length} {l("ligne(s)", "line(s)")} · {money(sum, loc)} {l("avant taxes", "before taxes")}</span>
-              {manage && lines.length > 0 && <button type="button" className="btn !py-1 text-xs" disabled={busy} onClick={() => void back()}><RotateCcw size={12} />{l("Remettre à approuver", "Back to approve")} ({lines.length})</button>}
               {manage && lines.length > 0 && <button type="button" className="btn btn-danger !py-1 text-xs" disabled={busy} onClick={() => void onDelete(lines)}><Trash2 size={12} />{l("Supprimer", "Delete")} ({lines.length})</button>}
             </div>
           </section>)}
