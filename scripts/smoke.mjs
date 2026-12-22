@@ -92,6 +92,13 @@ ok("invoice totals (2 x 100.50 = 201.00; GST 10.05; QST 20.05; total 231.10)", i
 ok("send invoice", (await call("POST", `/api/accounting/invoices/${invoice.id}/action`, { action: "send" })).status === 200);
 ok("sent invoice cannot be edited", (await call("PUT", `/api/accounting/invoices/${invoice.id}`, { lines: [{ description: "x", quantity: 1, unitPrice: 1 }] })).status === 409);
 ok("void sends the work back to approval", (await call("POST", `/api/accounting/invoices/${invoice.id}/action`, { action: "void" })).status === 200 && (await call("GET", "/api/accounting/billing-items?status=pending")).body.some((x) => x.id === item.body.id));
+{ // Billing page filters: personal/commercial split and search (server side, so counts match the lists).
+  const bi = async (q) => (await call("GET", `/api/accounting/billing-items?status=all${q}`)).body;
+  const all = await bi(""), ind = await bi("&clientType=individual"), bus = await bi("&clientType=business");
+  ok("billing filters: personal + commercial = all, each with its own client type", Array.isArray(all) && all.length > 0 && ind.length + bus.length === all.length && ind.every((x) => x.clientType === "individual") && bus.every((x) => x.clientType === "business"));
+  const hit = await bi(`&search=${encodeURIComponent(all[0].clientName.toUpperCase())}`), none = await bi("&search=zzqq-aucun-resultat");
+  ok("billing filters: search finds by client name (any case) and nothing for an unknown word", hit.length > 0 && none.length === 0);
+}
 // ---- Delete lines of work to bill ----
 const delItem = await call("POST", "/api/accounting/billing-items", { clientId: cid, description: "SMOKE à supprimer", quantity: 1, unitPrice: 10 });
 ok("delete a manual unbilled line", (await call("DELETE", "/api/accounting/billing-items", { ids: [delItem.body.id] })).body.deleted === 1);
