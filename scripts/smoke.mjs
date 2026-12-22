@@ -1754,18 +1754,27 @@ ok("assignee filter accepts several people", (await call("GET", `/api/tasks?assi
   ok("lot B: client flag adminFeeEnabled", (await call("PATCH", `/api/clients/${noFee}`, { adminFeeEnabled: false })).status === 200);
   const nf = (await post("/api/accounting/invoices", { clientId: noFee, lines: [{ description: "SMOKE lotb sans frais", quantity: 1, unitPrice: 100, taxable: true }] })).body.id;
   ok("lot B: no fee line for a client that opted out", !(await call("GET", `/api/accounting/invoices/${nf}`)).body.lines.some((x) => x.kind === "admin_fee"));
-  // Fee included in the rates (the default mode): unit price x 1.05, no fee line, taxes on the raised prices, an edit never marks up twice.
+  // Fee added to the hours (the default mode): time quantity x 1.05, rate and fixed prices unchanged, no fee line, an edit never adds hours twice.
   ok("frais inclus: mode saved", (await setAdminFee(true, "included")).status === 200 && (await call("GET", "/api/accounting/settings")).body.adminFee?.mode === "included");
-  const inc = (await post("/api/accounting/invoices", { clientId: bc, lines: [{ description: "SMOKE inclus", quantity: 2, unitPrice: 100, taxable: true }] })).body.id;
+  const inc = (await post("/api/accounting/invoices", { clientId: bc, lines: [{ description: "SMOKE inclus", quantity: 2, unitPrice: 100, taxable: true, unit: "h" }, { description: "SMOKE prix fixe", quantity: 1, unitPrice: 50, taxable: true }] })).body.id;
   const di = (await call("GET", `/api/accounting/invoices/${inc}`)).body;
-  ok("frais inclus: prix majoré (100 -> 105), aucune ligne de frais, taxes sur 105", di.adminFeeMode === "included" && di.lines.length === 1 && Number(di.lines[0].unitPrice) === 105 && Number(di.lines[0].amount) === 210 && Number(di.subtotal) === 210 && Number(di.gst) === 10.5 && !di.lines.some((x) => x.kind === "admin_fee"), JSON.stringify([di.lines, di.subtotal, di.gst]));
-  await call("PUT", `/api/accounting/invoices/${inc}`, { lines: di.lines.map((x) => ({ id: x.id, description: x.description, quantity: Number(x.quantity), unitPrice: Number(x.unitPrice), taxable: x.taxable })) });
+  ok("frais inclus: heures majorées (2 -> 2,1 h), taux et prix fixe inchangés, aucune ligne de frais", di.adminFeeMode === "included" && di.lines.length === 2 && Number(di.lines[0].quantity) === 2.1 && Number(di.lines[0].unitPrice) === 100 && Number(di.lines[1].amount) === 50 && Number(di.subtotal) === 260 && Number(di.gst) === 13 && !di.lines.some((x) => x.kind === "admin_fee"), JSON.stringify([di.lines, di.subtotal, di.gst]));
+  await call("PUT", `/api/accounting/invoices/${inc}`, { lines: di.lines.map((x) => ({ id: x.id, description: x.description, unit: x.unit, quantity: Number(x.quantity), unitPrice: Number(x.unitPrice), taxable: x.taxable })) });
   const di2 = (await call("GET", `/api/accounting/invoices/${inc}`)).body;
-  ok("frais inclus: modifier un brouillon ne majore pas deux fois", Number(di2.lines[0].unitPrice) === 105 && Number(di2.subtotal) === 210 && di2.lines.length === 1, JSON.stringify(di2.lines));
+  ok("frais inclus: modifier un brouillon ne majore pas deux fois", Number(di2.lines[0].quantity) === 2.1 && Number(di2.subtotal) === 260 && di2.lines.length === 2, JSON.stringify(di2.lines));
   const incPdf = await fetch(BASE + "/api/accounting/invoices/preview-pdf", { method: "POST", headers: { "content-type": "application/json", cookie }, body: JSON.stringify({ clientId: bc, invoiceId: inc, lines: di2.lines.map((x) => ({ description: x.description, quantity: Number(x.quantity), unitPrice: Number(x.unitPrice), taxable: x.taxable })) }) });
   ok("frais inclus: aperçu PDF d'un brouillon", incPdf.status === 200);
-  const nfi = (await post("/api/accounting/invoices", { clientId: noFee, lines: [{ description: "SMOKE inclus exempté", quantity: 1, unitPrice: 100, taxable: true }] })).body.id;
-  ok("frais inclus: client exempté garde son prix", Number((await call("GET", `/api/accounting/invoices/${nfi}`)).body.lines[0].unitPrice) === 100);
+  const nfi = (await post("/api/accounting/invoices", { clientId: noFee, lines: [{ description: "SMOKE inclus exempté", quantity: 1, unitPrice: 100, taxable: true, unit: "h" }] })).body.id;
+  ok("frais inclus: client exempté garde ses heures", Number((await call("GET", `/api/accounting/invoices/${nfi}`)).body.lines[0].quantity) === 1);
+  // Work sent back from « À facturer » to « À approuver » stays there, even for a client whose work is approved on arrival.
+  const rc = (await post("/api/clients", { name: "SMOKE retour approbation" })).body.id;
+  await call("PATCH", `/api/clients/${rc}`, { autoApproveKinds: ["manual"] });
+  const r1 = (await post("/api/accounting/billing-items", { clientId: rc, description: "SMOKE retour 1", quantity: 1, unitPrice: 10 })).body.id;
+  const inTab = async (st) => (await call("GET", `/api/accounting/billing-items?status=${st}&client=${rc}`)).body.map((x) => x.id);
+  const wasApproved = (await inTab("approved")).includes(r1);
+  await post("/api/accounting/billing-items/decision", { ids: [r1], decision: "restore" });
+  const r2id = (await post("/api/accounting/billing-items", { clientId: rc, description: "SMOKE retour 2", quantity: 1, unitPrice: 10 })).body.id;
+  ok("retour à approuver: la ligne renvoyée attend une personne, la nouvelle est approuvée d'office", wasApproved && (await inTab("pending")).includes(r1) && (await inTab("approved")).includes(r2id));
   await setAdminFee(false);
 }
 

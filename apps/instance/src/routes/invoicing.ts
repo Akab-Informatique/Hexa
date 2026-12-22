@@ -242,7 +242,7 @@ async function newInvoice(clientId: string, userId: string, lines: WriteLine[], 
   const due = o.dueDate ?? dueAfterSent(today, pre?.terms ?? await termsOf(clientId));
   const number = await allocateNumber(tx, "invoice", s.invoicePrefix, s.invoiceDigits);
   const feeApplies = await feeAppliesFor(clientId, s, tx);
-  // 'included' (default): the percent is added once to each unit price, here, and no fee line exists. 'line': the old separate line.
+  // 'included' (default): the percent is added once to the hours of time lines, here, and no fee line exists. 'line': the old separate line.
   const mode = feeApplies && s.adminFee.mode !== "line" ? "included" : "line";
   const written = mode === "included" ? markupLines(lines, s.adminFee.percent) : lines;
   const r = await tx.query(
@@ -350,7 +350,7 @@ invoicingRoutes.post("/invoices/preview-pdf", requirePermission("accounting.invo
     if (!inv || inv.client_id !== d.clientId) throw new Fail(404, "not_found");
     number = inv.number; adminFee = d.adminFee ?? inv.admin_fee_applies; mode = inv.admin_fee_mode;
   }
-  // Lines of a draft on screen already carry the included fee (final prices): drawn as they are.
+  // Lines of a draft on screen already carry the included fee (final hours): drawn as they are.
   const p = await previewInvoicePdf(d.clientId, lines, { ...d, number, adminFee: d.invoiceId ? adminFee : d.adminFee, mode, final: Boolean(d.invoiceId && d.lines) });
   return new Response(new Uint8Array(p.buffer), { headers: pdfHeaders(p.filename, true) });
 });
@@ -497,7 +497,7 @@ invoicingRoutes.put("/invoices/:id", requirePermission("accounting.invoices.edit
     if (plan.release.length) released = (await db.query("update billing_items set status = 'approved', invoice_id = null where id = any($1::uuid[]) and invoice_id = $2 and status = 'invoiced'", [plan.release, id])).rowCount ?? 0;
     const lines: WriteLine[] = incoming.map((l) => ({ ...l, id: l.id && plan.keep.has(l.id) ? l.id : undefined, billingItemId: undefined, billingItemIds: l.id ? plan.keep.get(l.id) ?? [] : [] }));
     // The fee toggle: off is always allowed; on only while the firm has the fee on.
-    // An invoice with the fee included keeps it: its prices are final, the toggle does not apply to it (no double markup, no un-marking).
+    // An invoice with the fee included keeps it: its hours and prices are final, the toggle does not apply to it (no double markup, no un-marking).
     const included = inv.admin_fee_mode === "included";
     const feeApplies = included || d.adminFeeApplies === undefined ? Boolean(inv.admin_fee_applies) : d.adminFeeApplies && s.adminFee.enabled;
     // A due date the user changed is theirs: it is not recomputed when the invoice goes out.
@@ -592,7 +592,7 @@ invoicingRoutes.post("/invoices/:id/action", requirePermission("accounting.invoi
     }
     await pool.query("update invoices set status = 'void' where id = $1", [id]);
     // Voiding sends the work back to approval (À approuver): it is reviewed again before it can be billed.
-    await pool.query("update billing_items set status = 'pending', invoice_id = null, decided_at = null, decided_by = null where invoice_id = $1", [id]);
+    await pool.query("update billing_items set status = 'pending', invoice_id = null, decided_at = now(), decided_by = $2 where invoice_id = $1", [id, auth(c).user.id]);
   }
   await audit(`invoice.${action}`, { userId: auth(c).user.id, target: id });
   return c.json({ ok: true });

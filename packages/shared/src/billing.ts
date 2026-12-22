@@ -30,17 +30,17 @@ export function computeInvoice(lines: LineInput[], rates: TaxRates) {
 export const DEFAULT_RATES: TaxRates = { gst: 5, qst: 9.975 };
 
 // ---- Administration fee: a percentage of every other line, itself taxable ----
-/** `mode`: 'included' (default) = the percent is added to each unit price, no fee line; 'line' = a separate « Frais d'administration » line. */
+/** `mode`: 'included' (default) = the percent is added to the HOURS of time lines (rates stay as they are), no fee line; 'line' = a separate « Frais d'administration » line. */
 export type AdminFeeMode = "included" | "line";
 export interface AdminFeeSetting { enabled: boolean; percent: number; mode?: AdminFeeMode }
 export const DEFAULT_ADMIN_FEE: AdminFeeSetting = { enabled: true, percent: 5, mode: "included" };
 
-/** Unit price raised by `percent` (100 -> 105 at 5 %), rounded to the cent. Applied ONCE, when a line is created from base prices. */
-export const markupPrice = (unitPrice: number, percent: number): number => roundCents(unitPrice * (1 + percent / 100));
-/** Same for lines: unitPrice is raised; a hand-typed `amount` is raised too (rounded to the cent). */
-export function markupLines<T extends { unitPrice: number; amount?: number }>(lines: T[], percent: number): T[] {
+/** Hours raised by `percent` (10 h -> 10.5 h at 5 %), to 2 decimals like every quantity. Applied ONCE, when a line is created from the hours worked. */
+export const markupHours = (hours: number, percent: number): number => roundCents(hours * (1 + percent / 100));
+/** Same for lines: only time lines (unit 'h') change, and only their quantity (a hand-typed `amount` follows). Fixed prices, contracts and expenses are left alone. */
+export function markupLines<T extends { quantity: number; unit?: string; amount?: number }>(lines: T[], percent: number): T[] {
   if (!(percent > 0)) return lines;
-  return lines.map((l) => ({ ...l, unitPrice: markupPrice(l.unitPrice, percent), ...(l.amount !== undefined ? { amount: markupPrice(l.amount, percent) } : {}) }));
+  return lines.map((l) => (l.unit !== "h" ? l : { ...l, quantity: markupHours(l.quantity, percent), ...(l.amount !== undefined ? { amount: roundCents(l.amount * (1 + percent / 100)) } : {}) }));
 }
 
 /** « Frais d'administration (5 %) »: the percent is written the fr-CA way (2,5). */

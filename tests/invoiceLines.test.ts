@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { adminFeeAmount, markupLines, markupPrice, DEFAULT_ADMIN_FEE, adminFeeDescription, computeInvoice, computeWithAdminFee, DEFAULT_RATES } from "../packages/shared/src/billing.ts";
+import { adminFeeAmount, markupLines, markupHours, DEFAULT_ADMIN_FEE, adminFeeDescription, computeInvoice, computeWithAdminFee, DEFAULT_RATES } from "../packages/shared/src/billing.ts";
 import { buildInvoiceLines, hoursGap, lineAmount, planLineEdit, taskLineDescription, type ItemForLine } from "../apps/instance/src/lib/invoiceLines.ts";
 import { pickHourlyRate } from "../apps/instance/src/lib/hourlyRate.ts";
 
@@ -91,35 +91,31 @@ describe("editing or deleting a draft releases the work (lot B #12, #14)", () =>
 
 describe("administration fee included in the rates (default mode)", () => {
   it("defaults to the included mode", () => { expect(DEFAULT_ADMIN_FEE.mode).toBe("included"); });
-  it("raises a 100 $ line to 105 $, no fee line, taxes on 105", () => {
-    const lines = markupLines([{ quantity: 1, unitPrice: 100, taxable: true }], 5);
-    expect(lines[0]!.unitPrice).toBe(105);
+  it("adds the percent to the hours, not to the rate: 10 h at 100 $ -> 10.5 h at 100 $, no fee line, taxes on 1050", () => {
+    const lines = markupLines([{ quantity: 10, unitPrice: 100, taxable: true, unit: "h" }], 5);
+    expect(lines[0]).toMatchObject({ quantity: 10.5, unitPrice: 100 });
     const r = computeWithAdminFee(lines, DEFAULT_RATES, null);
     expect(r.feeLine).toBeNull();
     expect(r.lines).toHaveLength(1);
-    expect(r.subtotal).toBe(105);
-    expect(r.gst).toBe(5.25);
-    expect(r.qst).toBe(10.47); // 105 x 9.975 %
+    expect(r.subtotal).toBe(1050);
+    expect(r.gst).toBe(52.5);
   });
-  it("same total as the separate line, to the rounding", () => {
-    const base = [{ quantity: 2, unitPrice: 100, taxable: true }, { quantity: 1, unitPrice: 50, taxable: true }]; // (old mode taxed the fee even on non-taxable lines; included mode keeps a non-taxable line non-taxable)
-    const sep = computeWithAdminFee(base, DEFAULT_RATES, 5);
-    const inc = computeWithAdminFee(markupLines(base, 5), DEFAULT_RATES, null);
-    expect(inc.total).toBe(sep.total);
-    // odd rates can differ by a few cents: each unit price is rounded, then the amount
-    const odd = [{ quantity: 1.5, unitPrice: 97.33, taxable: true }];
-    expect(Math.abs(computeWithAdminFee(markupLines(odd, 5), DEFAULT_RATES, null).total - computeWithAdminFee(odd, DEFAULT_RATES, 5).total)).toBeLessThanOrEqual(0.05);
+  it("leaves lines that are not time alone (fixed price, contract, expense)", () => {
+    const src = [{ quantity: 1, unitPrice: 650, taxable: true, unit: "" }, { quantity: 2, unitPrice: 40, taxable: true }];
+    expect(markupLines(src, 5)).toEqual(src);
   });
-  it("an exempted invoice (no percent) keeps its price; rounding to the cent", () => {
-    expect(markupLines([{ unitPrice: 100 }], 0)[0]!.unitPrice).toBe(100);
-    expect(markupPrice(33.33, 5)).toBe(35);
-    expect(markupPrice(0.1, 5)).toBe(0.11);
+  it("hours are kept to 2 decimals; no percent changes nothing; a typed amount follows the hours", () => {
+    expect(markupHours(0.5, 5)).toBe(0.53);
+    expect(markupHours(0.17, 5)).toBe(0.18);
+    expect(markupHours(6.25, 5)).toBe(6.56);
+    expect(markupLines([{ quantity: 10, unit: "h" }], 0)[0]!.quantity).toBe(10);
+    expect(markupLines([{ quantity: 2, unit: "h", amount: 200 }], 5)[0]).toMatchObject({ quantity: 2.1, amount: 210 });
   });
-  it("is applied once by the caller: marking up never mutates its input and a final price is not re-marked by the compute", () => {
-    const src = [{ quantity: 1, unitPrice: 100, taxable: true }];
+  it("is applied once by the caller: the input is not mutated and the compute does not add hours again", () => {
+    const src = [{ quantity: 10, unitPrice: 100, taxable: true, unit: "h" }];
     const once = markupLines(src, 5);
-    expect(src[0]!.unitPrice).toBe(100);
-    expect(computeWithAdminFee(once, DEFAULT_RATES, null).lines[0]!.unitPrice).toBe(105); // recomputing a draft's lines: still 105
+    expect(src[0]!.quantity).toBe(10);
+    expect(computeWithAdminFee(once, DEFAULT_RATES, null).lines[0]!.quantity).toBe(10.5);
   });
 });
 
@@ -153,10 +149,10 @@ describe("grouped time lines (default)", () => {
   it("detailed mode is unchanged (one line per task)", () => {
     expect(buildInvoiceLines([t("a"), t("b", { taskId: "T2", taskTitle: "TPS" })], "detailed")).toHaveLength(2);
   });
-  it("included fee is applied once on the grouped unit price", () => {
+  it("included fee is applied once on the total hours of the grouped line", () => {
     const l = markupLines(g([t("a", { quantity: 1.5 }), t("b", { quantity: 2.75 }), t("c", { quantity: 2 })]), 5);
     expect(l).toHaveLength(1);
-    expect(l[0]!.unitPrice).toBe(105);
-    expect(computeInvoice(l, DEFAULT_RATES).subtotal).toBe(656.25);
+    expect(l[0]).toMatchObject({ quantity: 6.56, unitPrice: 100 }); // 6.25 h x 1.05, rounded on the total and not per entry
+    expect(computeInvoice(l, DEFAULT_RATES).subtotal).toBe(656);
   });
 });
