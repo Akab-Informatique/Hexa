@@ -4,7 +4,7 @@ import { ChevronRight, ExternalLink, FileText, Folder, FolderOpen, Plus, Trash2 
 import { Link } from "react-router-dom";
 import { api, sharedText } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
-import { fmtDate, money, useL, useLocale } from "../../lib/l";
+import { decimal, fmtDate, money, useL, useLocale } from "../../lib/l";
 import { Chip, Empty, errCode, errMsg, FormDialog, Stat, Tabs, type FieldDef } from "../../components/kit";
 import { Modal, PageHeader } from "../../components/ui";
 
@@ -13,7 +13,7 @@ interface Absence { id: string; userId: string; userName: string; kind: string; 
 interface LedgerRow { id: string; account: "bank" | "vacation" | "sick"; delta: number; kind: string; reason: string; weekStart: string | null; createdAt: string; byName: string | null }
 interface Ledger { balances: { bankCents: number; vacationCents: number; sickHundredths: number }; rows: LedgerRow[] }
 
-const hrs = (h100: number) => `${(h100 / 100).toFixed(2)} h`;
+const hrs = (h100: number, loc: string) => `${decimal(h100 / 100, loc)} h`;
 
 export default function HrPage() {
   const l = useL();
@@ -47,7 +47,7 @@ export default function HrPage() {
               <tr key={s.id} style={{ opacity: s.active ? 1 : 0.5 }}><td><div className="font-medium">{s.name}</div><div className="text-xs text-muted">{s.email}</div></td><td className="text-muted">{s.jobTitle || "—"}</td><td className="text-muted">{fmtDate(s.hireDate, loc)}</td>
                 {manage && <>
                   <td>{s.hourlyWage != null ? `${money(s.hourlyWage, loc)}/h` : <Chip tone="warn">{l("à inscrire", "to set")}</Chip>}</td>
-                  <td style={{ color: neg(s.bankCents) }}>{money((s.bankCents ?? 0) / 100, loc)}</td><td style={{ color: neg(s.vacationCents) }}>{money((s.vacationCents ?? 0) / 100, loc)}</td><td style={{ color: neg(s.sickHundredths) }}>{hrs(s.sickHundredths ?? 0)}</td>
+                  <td style={{ color: neg(s.bankCents) }}>{money((s.bankCents ?? 0) / 100, loc)}</td><td style={{ color: neg(s.vacationCents) }}>{money((s.vacationCents ?? 0) / 100, loc)}</td><td style={{ color: neg(s.sickHundredths) }}>{hrs(s.sickHundredths ?? 0, loc)}</td>
                   <td className="text-right"><button className="btn !py-1 text-xs" onClick={() => setFile(s)}><FolderOpen size={14} />{l("Dossier RH", "HR file")}</button></td></>}</tr>))}</tbody></table>
           <p className="p-3 text-xs text-muted">{l("Les comptes utilisateurs se gèrent dans Administration › Utilisateurs. Les banques suivent la feuille de temps; un employé ne voit jamais ces données.", "User accounts are managed in Administration › Users. The banks follow the timesheets; an employee never sees this data.")}</p>
         </div>
@@ -86,7 +86,7 @@ function HrFile({ staff, onClose, onChanged }: { staff: Staff; onClose: () => vo
   const [error, setError] = useState("");
   const [p, setP] = useState({ jobTitle: staff.jobTitle ?? "", hireDate: staff.hireDate ?? "", phone: staff.phone ?? "", emergencyContact: staff.emergencyContact ?? "", hourlyWage: staff.hourlyWage != null ? String(staff.hourlyWage) : "", overtimeHours: String(staff.overtimeHours ?? 40), notes: staff.notes ?? "" });
   const names = { bank: l("Banque d'heures ($)", "Hours bank ($)"), vacation: l("Banque de vacances ($)", "Vacation bank ($)"), sick: l("Maladie (heures)", "Sick time (hours)") };
-  const fmtDelta = (r: LedgerRow) => (r.account === "sick" ? `${r.delta > 0 ? "+" : ""}${hrs(r.delta)}` : `${r.delta > 0 ? "+" : ""}${money(r.delta / 100, loc)}`);
+  const fmtDelta = (r: LedgerRow) => (r.account === "sick" ? `${r.delta > 0 ? "+" : ""}${hrs(r.delta, loc)}` : `${r.delta > 0 ? "+" : ""}${money(r.delta / 100, loc)}`);
   const b = ledger.data?.balances;
 
   const saveProfile = async () => {
@@ -124,7 +124,7 @@ function HrFile({ staff, onClose, onChanged }: { staff: Staff; onClose: () => vo
           <div className="mb-4 grid gap-3 sm:grid-cols-3">
             <Stat label={names.bank} value={money((b?.bankCents ?? 0) / 100, loc)} tone={(b?.bankCents ?? 0) < 0 ? "danger" : undefined} />
             <Stat label={names.vacation} value={money((b?.vacationCents ?? 0) / 100, loc)} tone={(b?.vacationCents ?? 0) < 0 ? "danger" : undefined} />
-            <Stat label={names.sick} value={hrs(b?.sickHundredths ?? 0)} tone={(b?.sickHundredths ?? 0) < 0 ? "danger" : undefined} />
+            <Stat label={names.sick} value={hrs(b?.sickHundredths ?? 0, loc)} tone={(b?.sickHundredths ?? 0) < 0 ? "danger" : undefined} />
           </div>
           <div className="glass-flat mb-4 p-3">
             <div className="mb-2 text-sm font-medium">{l("Ajustement à la main", "Adjust by hand")}</div>
@@ -177,7 +177,7 @@ function HrDocs({ staff }: { staff: Staff }) {
     <>
       {!link.data ? (
         <div className="glass-flat p-5 text-sm">
-          <FolderOpen className="mb-2 text-brand" size={24} />
+          <FolderOpen className="mb-2 text-brand-text" size={24} />
           <p className="font-medium">{l("Aucun dossier associé.", "No folder linked.")}</p>
           <p className="mt-1 text-muted">{l("Associez le dossier SharePoint de cet employé : ses documents s'ouvriront ici.", "Link this employee's SharePoint folder: their documents will open here.")}</p>
           <button className="btn btn-primary mt-3" onClick={() => setPick(true)}><FolderOpen size={15} />{l("Choisir un dossier", "Choose a folder")}</button>
@@ -198,7 +198,7 @@ function HrDocs({ staff }: { staff: Staff }) {
             <div className="max-h-80 overflow-auto"><table className="grid"><thead><tr><th>{l("Nom", "Name")}</th><th>{l("Taille", "Size")}</th><th>{l("Modifié", "Modified")}</th></tr></thead>
               <tbody>{list.data.items.map((it) => (
                 <tr key={it.path}><td>{it.folder
-                  ? <button className="flex items-center gap-2 font-medium hover:underline" onClick={() => setSub(sub ? `${sub}/${it.name}` : it.name)}><Folder size={16} className="text-brand" />{it.name}</button>
+                  ? <button className="flex items-center gap-2 font-medium hover:underline" onClick={() => setSub(sub ? `${sub}/${it.name}` : it.name)}><Folder size={16} className="text-brand-text" />{it.name}</button>
                   : <a className="flex items-center gap-2 no-underline hover:underline" href={url(link.data!.driveId, it.path)}><FileText size={16} className="text-muted" />{it.name}</a>}</td>
                   <td className="text-muted">{it.folder ? "" : sizeOf(it.size)}</td><td className="text-muted">{fmtDate(it.modifiedAt, loc)}</td></tr>))}</tbody></table></div>))}
         </>)}
@@ -228,7 +228,7 @@ function FolderPicker({ onClose, onPick }: { onClose: () => void; onPick: (drive
       <div className="glass-flat mb-3 max-h-64 overflow-auto p-1">
         {q.error && <p className="p-3 text-sm text-danger">{l("Accès refusé.", "Access denied.")}</p>}
         {q.data && !q.data.items.some((i) => i.folder) && <Empty>{l("Aucun sous-dossier.", "No sub-folders.")}</Empty>}
-        <ul>{q.data?.items.filter((i) => i.folder).map((i) => <li key={i.path}><button className="flex w-full items-center gap-2 rounded px-3 py-2 text-left text-sm hover:bg-white/10" onClick={() => setPath(i.path)}><Folder size={16} className="text-brand" />{i.name}</button></li>)}</ul>
+        <ul>{q.data?.items.filter((i) => i.folder).map((i) => <li key={i.path}><button className="flex w-full items-center gap-2 rounded px-3 py-2 text-left text-sm hover:bg-white/10" onClick={() => setPath(i.path)}><Folder size={16} className="text-brand-text" />{i.name}</button></li>)}</ul>
       </div>
       {error && <p role="alert" className="mb-2 text-sm text-danger">{error}</p>}
       <div className="flex items-center justify-between gap-2">

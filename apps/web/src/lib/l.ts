@@ -21,6 +21,9 @@ export const money = (n: number | null | undefined, locale = "fr-CA") => {
 };
 
 /** Dates travel as YYYY-MM-DD; format without any timezone shift. */
+/** Display-only number and percentage in the reader's format (0,93 / 0.93 ; 9,975 % / 9.975%). */
+export const decimal = (n: number, locale = "fr-CA", digits = 2) => n.toLocaleString(locale, { minimumFractionDigits: digits, maximumFractionDigits: digits });
+export const percent = (n: number, locale = "fr-CA") => `${n.toLocaleString(locale, { maximumFractionDigits: 3 })}${locale.startsWith("fr") ? "\u00a0%" : "%"}`;
 export const fmtDate = (s: string | null | undefined, locale = "fr-CA") =>
   s ? new Date(`${s.slice(0, 10)}T12:00:00`).toLocaleDateString(locale, { year: "numeric", month: "short", day: "numeric" }) : "—";
 

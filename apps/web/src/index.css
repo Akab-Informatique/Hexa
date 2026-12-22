@@ -8,6 +8,10 @@
 :root {
   --brand: #7c3aed;
   --brand-2: #2563eb;
+  --brand-fill: #7c3aed;
+  --brand-2-fill: #2563eb;
+  --brand-text: #a87cf3;
+  --brand-2-text: #6f98f1;
   --bg: #040408;
   --fg: #ecebf5;
   --muted: #9b99b5;
@@ -24,6 +28,8 @@
 @theme inline {
   --color-brand: var(--brand);
   --color-brand-2: var(--brand-2);
+  --color-brand-text: var(--brand-text);
+  --color-brand-2-text: var(--brand-2-text);
   --color-fg: var(--fg);
   --color-muted: var(--muted);
   --color-danger: var(--danger);
@@ -100,11 +106,15 @@ body {
 .btn:disabled { opacity: .45; cursor: not-allowed; }
 .btn-primary {
   border-color: transparent; color: #fff;
-  background: linear-gradient(135deg, var(--brand), var(--brand-2));
+  background: linear-gradient(135deg, var(--brand-fill), var(--brand-2-fill));
   box-shadow: 0 10px 28px -10px var(--glow), inset 0 1px 0 rgb(255 255 255 / 0.3);
 }
-.btn-primary:hover { background: linear-gradient(135deg, var(--brand), var(--brand-2)); filter: brightness(1.12); }
+/* Hover darkens: brightening would drop white text below a readable contrast. */
+.btn-primary:hover { background: linear-gradient(135deg, var(--brand-fill), var(--brand-2-fill)); filter: brightness(0.9); }
 .btn-danger { color: var(--danger); }
+@media (min-width: 768px) { .btn { white-space: nowrap; } }
+/* A row of buttons wraps as a whole rather than breaking a label; utilities such as flex-nowrap still win. */
+@layer base { @media (min-width: 768px) { :where(div, span):has(> .btn):not(:has(> .input)) { flex-wrap: wrap; } } }
 
 .input {
   width: 100%; padding: 10px 12px; border-radius: 12px; font-size: 14px; color: var(--fg);
@@ -126,6 +136,7 @@ select.input option:checked { background: color-mix(in oklab, var(--brand) 45%, 
   select.input, select.input::picker(select) { appearance: base-select; }
   select.input { background-image: none; }
   select.input { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  select.input[size] { display: block; overflow-x: hidden; overflow-y: auto; } /* an open list: one option per line */
   select.input::picker-icon { content: ""; width: 12px; height: 12px; flex: none; background: var(--muted); -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / contain no-repeat; transition: rotate .2s; }
   select.input:open::picker-icon { rotate: 180deg; }
   select.input::picker(select) {
@@ -143,7 +154,7 @@ select.input option:checked { background: color-mix(in oklab, var(--brand) 45%, 
 }
 .label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
 
-.chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 99px; font-size: 12px; background: rgb(255 255 255 / 0.08); border: 1px solid var(--line); }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 99px; white-space: nowrap; max-width: 100%; font-size: 12px; background: rgb(255 255 255 / 0.08); border: 1px solid var(--line); }
 .chip-ok { color: var(--ok); } .chip-warn { color: var(--warn); } .chip-off { color: var(--muted); }
 
 .nav-item {
@@ -152,7 +163,7 @@ select.input option:checked { background: color-mix(in oklab, var(--brand) 45%, 
 }
 .nav-item:hover { background: rgb(255 255 255 / 0.07); color: var(--fg); }
 .nav-item.active {
-  color: #fff; background: linear-gradient(135deg, color-mix(in oklab, var(--brand) 55%, transparent), color-mix(in oklab, var(--brand-2) 40%, transparent));
+  color: #fff; background: linear-gradient(135deg, color-mix(in oklab, var(--brand-fill) 85%, transparent), color-mix(in oklab, var(--brand-2-fill) 70%, transparent));
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.25), 0 8px 22px -12px var(--glow);
 }
 
@@ -174,6 +185,9 @@ table.grid th { white-space: nowrap; } /* short column titles never break into a
 table.grid.nowrap td { white-space: nowrap; } /* number/date/amount lists: one line per row, the card scrolls sideways */
 table.grid td { padding: 11px 12px; border-bottom: 1px solid rgb(255 255 255 / 0.06); vertical-align: middle; }
 table.grid tr:hover td { background: rgb(255 255 255 / 0.03); }
+/* Wide lists that must fit a 1366 px screen. */
+table.grid.tight th, table.grid.tight td { padding-left: 6px; padding-right: 6px; }
+table.grid.sticky-first th:first-child, table.grid.sticky-first td:first-child { position: sticky; left: 0; z-index: 1; background: #0e0d16; white-space: nowrap; }
 
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: rgb(255 255 255 / 0.16); border-radius: 10px; border: 2px solid transparent; background-clip: padding-box; }
@@ -188,3 +202,7 @@ table.grid tr:hover td { background: rgb(255 255 255 / 0.03); }
   #print-area .grid th, #print-area .grid td { color: #111 !important; border-color: #ccc !important; }
   .canvas { display: none !important; }
 }
+
+/* The floating timer bar must never hide the last buttons of a page: leave room to scroll past it. */
+body:has(.timer-bar) main::after { content: ""; display: block; height: 88px; }
+@media (max-width: 640px) { body:has(.timer-bar) main::after { height: 136px; } }

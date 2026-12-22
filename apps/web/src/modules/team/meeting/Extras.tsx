@@ -62,7 +62,7 @@ export function Gauges() {
                 <div className="mt-1 text-[11px] text-muted">{it.sub}{level === "critical" ? ` · ${l("critique", "critical")}` : ""}</div>
               </Link>
               <div className="mt-3 flex flex-wrap gap-1.5">
-                {gg.byAssignee.map((a) => { const k = a.id ?? ""; const on = sel === k; return <button key={k || "none"} className="chip cursor-pointer" style={on ? { background: "var(--brand)", color: "#fff" } : undefined} onClick={() => setWho({ ...who, [it.key]: on ? null : k })}>{a.name || l("Non assignées", "Unassigned")} {a.count}</button>; })}
+                {gg.byAssignee.map((a) => { const k = a.id ?? ""; const on = sel === k; return <button key={k || "none"} className="chip cursor-pointer" style={on ? { background: "var(--brand-fill)", color: "#fff" } : undefined} onClick={() => setWho({ ...who, [it.key]: on ? null : k })}>{a.name || l("Non assignées", "Unassigned")} {a.count}</button>; })}
               </div>
             </div>);
         })}
@@ -93,7 +93,7 @@ export function Projects() {
   return (
     <section className="glass p-5">
       <div className="mb-3 flex items-center gap-2"><h2 className="mr-auto font-semibold">{l("Dossiers en cours", "Engagements in progress")}</h2>
-        <Tabs tabs={[{ key: "open", label: l("En cours", "Open") }, { key: "done", label: l("Terminés", "Done") }]} value={done ? "done" : "open"} onChange={(k) => setDone(k === "done")} />
+        <Tabs flush tabs={[{ key: "open", label: l("En cours", "Open") }, { key: "done", label: l("Terminés", "Done") }]} value={done ? "done" : "open"} onChange={(k) => setDone(k === "done")} />
         {edit && <button className="btn btn-primary" onClick={() => setDlg({})}><Plus size={15} />{l("Dossier", "Engagement")}</button>}</div>
       {error && <p role="alert" className="mb-2 text-sm text-danger">{error}</p>}
       {!q.data?.length ? <Empty>{l("Aucun dossier.", "No engagements.")}</Empty> : (
@@ -120,7 +120,7 @@ function ProjectWindow({ p, users, canEdit, canDelete, onClose, onChanged }: { p
   const toggle = async (id: string) => { const n = members.includes(id) ? members.filter((x) => x !== id) : [...members, id]; setMembers(n); await api(`/api/team/meeting/projects/${p.id}`, { method: "PATCH", body: { memberIds: n } }); await onChanged(); };
   return (
     <Modal title={p.name} onClose={onClose} wide>
-      <div className="mb-4"><span className="label">{l("Équipe", "Team")}</span><div className="flex flex-wrap gap-1.5">{users.map((u) => <button key={u.id} disabled={!canEdit} className="chip cursor-pointer" style={members.includes(u.id) ? { background: "var(--brand)", color: "#fff" } : undefined} onClick={() => void toggle(u.id)}>{u.name}</button>)}</div></div>
+      <div className="mb-4"><span className="label">{l("Équipe", "Team")}</span><div className="flex flex-wrap gap-1.5">{users.map((u) => <button key={u.id} disabled={!canEdit} className="chip cursor-pointer" style={members.includes(u.id) ? { background: "var(--brand-fill)", color: "#fff" } : undefined} onClick={() => void toggle(u.id)}>{u.name}</button>)}</div></div>
       <span className="label">{l("Notes", "Notes")}</span>
       {canEdit && <form className="mb-3 flex gap-2" onSubmit={async (e) => { e.preventDefault(); if (!text.trim()) return; await api(`/api/team/meeting/projects/${p.id}/notes`, { body: { body: text.trim() } }); setText(""); await qc.invalidateQueries({ queryKey: ["meeting-project-notes", p.id] }); await onChanged(); }}><input className="input" value={text} onChange={(e) => setText(e.target.value)} placeholder={l("Ajouter une note…", "Add a note…")} /><button className="btn btn-primary" aria-label="add"><Plus size={15} /></button></form>}
       <ul className="mb-4 max-h-60 space-y-2 overflow-auto text-sm">{notes.data?.map((n) => <li key={n.id}><span className="whitespace-pre-wrap">{n.body}</span> <span className="text-xs text-muted">· {n.userName} · {fmtDate(n.createdAt, loc)}</span></li>)}{!notes.data?.length && <li className="text-muted">—</li>}</ul>

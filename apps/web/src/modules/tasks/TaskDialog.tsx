@@ -242,8 +242,8 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
                 <span className={c.done ? "text-muted line-through" : ""}>{c.text}</span>
                 <span className="ml-auto inline-flex items-center gap-0.5">
                   {taskId && <TagPicker taskId={taskId} assignee={{ id: c.assigneeUserId ?? null, name: c.assigneeName ?? null }} disabled={!editable} onPick={(userId) => void act(() => api(`/api/tasks/checklist/${c.id}/assignee`, { method: "PUT", body: { userId } }))} />}
-                  {editable && <><button type="button" className="p-1 text-muted hover:text-[var(--brand)] disabled:opacity-30" disabled={ci === 0} onClick={() => moveItem(ci, ci - 1)} aria-label={l("Monter ce point", "Move point up")}><ArrowUp size={14} /></button>
-                  <button type="button" className="p-1 text-muted hover:text-[var(--brand)] disabled:opacity-30" disabled={ci === t.checklist.length - 1} onClick={() => moveItem(ci, ci + 1)} aria-label={l("Descendre ce point", "Move point down")}><ArrowDown size={14} /></button></>}
+                  {editable && <><button type="button" className="p-1 text-muted hover:text-brand-text disabled:opacity-30" disabled={ci === 0} onClick={() => moveItem(ci, ci - 1)} aria-label={l("Monter ce point", "Move point up")}><ArrowUp size={14} /></button>
+                  <button type="button" className="p-1 text-muted hover:text-brand-text disabled:opacity-30" disabled={ci === t.checklist.length - 1} onClick={() => moveItem(ci, ci + 1)} aria-label={l("Descendre ce point", "Move point down")}><ArrowDown size={14} /></button></>}
                 </span>
                 {editable && <button type="button" className="text-muted hover:text-danger" onClick={() => void act(() => api(`/api/tasks/checklist/${c.id}`, { method: "DELETE" }))} aria-label="delete"><Trash2 size={13} /></button>}
               </li>
@@ -271,13 +271,13 @@ export default function TaskDialog({ taskId, defaults, mail, onClose }: { taskId
         <div className="mb-4"><span className="label">{l("Assignée à", "Assigned to")}{resourceId && <span className="ml-2 text-xs font-normal text-muted">{l("Personne ressource du client", "Client resource person")}</span>}</span>
           <div className="flex flex-wrap gap-2">{users.data?.map((u) => {
             const on = selAssignees.includes(u.id);
-            return <button key={u.id} type="button" aria-pressed={on} disabled={!editable} className="chip cursor-pointer" onClick={() => setAssigneeIds(on ? selAssignees.filter((x) => x !== u.id) : [...selAssignees, u.id])} style={on ? { background: "linear-gradient(135deg, var(--brand), var(--brand-2))", color: "#fff", borderColor: "transparent" } : undefined}>{u.name}</button>;
+            return <button key={u.id} type="button" aria-pressed={on} disabled={!editable} className="chip cursor-pointer" onClick={() => setAssigneeIds(on ? selAssignees.filter((x) => x !== u.id) : [...selAssignees, u.id])} style={on ? { background: "linear-gradient(135deg, var(--brand-fill), var(--brand-2-fill))", color: "#fff", borderColor: "transparent" } : undefined}>{u.name}</button>;
           })}</div></div>
         {form.visibility === "selected" && (
           <div className="mb-4"><span className="label">{l("Personnes qui peuvent voir cette tâche", "People who can see this task")}</span>
             <div className="flex flex-wrap gap-2">{users.data?.map((u) => {
               const on = selViewers.includes(u.id);
-              return <button key={u.id} type="button" aria-pressed={on} className="chip cursor-pointer" onClick={() => setViewerIds(on ? selViewers.filter((x) => x !== u.id) : [...selViewers, u.id])} style={on ? { background: "linear-gradient(135deg, var(--brand), var(--brand-2))", color: "#fff", borderColor: "transparent" } : undefined}>{u.name}</button>;
+              return <button key={u.id} type="button" aria-pressed={on} className="chip cursor-pointer" onClick={() => setViewerIds(on ? selViewers.filter((x) => x !== u.id) : [...selViewers, u.id])} style={on ? { background: "linear-gradient(135deg, var(--brand-fill), var(--brand-2-fill))", color: "#fff", borderColor: "transparent" } : undefined}>{u.name}</button>;
             })}</div></div>
         )}
         <details className="mb-4"><summary className="cursor-pointer text-sm text-muted">{l("Récurrence", "Recurrence")}{form.recEvery ? ` · ${form.recEvery} ${form.recUnit}` : ""}</summary>

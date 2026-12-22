@@ -7,7 +7,7 @@ import { useAuth } from "../../lib/auth";
 import { fmtDate, useL, useLocale } from "../../lib/l";
 import { confirmDo, Empty, errMsg, Tabs } from "../../components/kit";
 import { Modal } from "../../components/ui";
-import { imageProblem, inTab, MAX_IMAGES, nextStatus, parseDetails, prefixLines, priorityTone, sortEvolutions, tabCounts, TONE_COLOR, type EvoStatus, type EvoTab } from "./logic";
+import { imageProblem, inTab, MAX_IMAGES, nextStatus, parseDetails, prefixLines, priorityTone, sortEvolutions, tabCounts, TONE_COLOR, TONE_TEXT, type EvoStatus, type EvoTab } from "./logic";
 
 interface Evo { id: string; title: string; details: string; priority: number; status: EvoStatus; sopId: string | null; sopTitle: string | null; createdAt: string; createdByName: string | null; commentCount: number; images: { id: string; name: string }[] }
 interface Comment { id: string; body: string; createdAt: string; userId: string | null; userName: string | null }
@@ -17,7 +17,7 @@ const b64 = (f: File) => new Promise<string>((res, rej) => { const r = new FileR
 const imgUrl = (id: string) => `/api/evolutions/images/${id}`;
 
 export function PriorityBadge({ p }: { p: number }) {
-  return <span className="inline-grid h-7 min-w-7 shrink-0 place-items-center rounded-full px-1.5 text-xs font-bold text-white" style={{ background: TONE_COLOR[priorityTone(p)] }} title={`Priorité ${p}`}>{p}</span>;
+  return <span className="inline-grid h-7 min-w-7 shrink-0 place-items-center rounded-full px-1.5 text-xs font-bold" style={{ background: TONE_COLOR[priorityTone(p)], color: TONE_TEXT[priorityTone(p)] }} title={`Priorité ${p}`}>{p}</span>;
 }
 
 function PrioritySelect({ value, onChange }: { value: number; onChange: (n: number) => void }) {
@@ -27,7 +27,7 @@ function PrioritySelect({ value, onChange }: { value: number; onChange: (n: numb
       <div className="flex flex-wrap gap-1" role="radiogroup" aria-label={l("Priorité", "Priority")}>
         {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => (
           <button key={n} type="button" role="radio" aria-checked={value === n} onClick={() => onChange(n)} className="h-8 w-8 rounded-lg text-sm font-semibold transition"
-            style={value === n ? { background: TONE_COLOR[priorityTone(n)], color: "#fff" } : { background: "rgb(255 255 255 / 0.08)", color: "var(--muted)" }}>{n}</button>
+            style={value === n ? { background: TONE_COLOR[priorityTone(n)], color: TONE_TEXT[priorityTone(n)] } : { background: "rgb(255 255 255 / 0.08)", color: "var(--muted)" }}>{n}</button>
         ))}
       </div>
       <p className="mt-1 text-xs text-muted">{l("1 peut attendre · 4-6 bientôt · 7-8 important · 9-10 maintenant", "1 can wait · 4-6 soon · 7-8 important · 9-10 now")}</p>

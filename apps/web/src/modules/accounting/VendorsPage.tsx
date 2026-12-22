@@ -52,7 +52,7 @@ export default function VendorsPage() {
     { name: "notes", label: ["Notes", "Notes"], type: "textarea", rows: 2 },
   ];
   const tile = (label: string, x: Tile | undefined, tone?: "warn" | "danger", go?: () => void) => (
-    <button className="text-left" onClick={go} disabled={!go}><Stat label={`${label} · ${x?.count ?? 0}`} value={money(x?.amount, loc)} tone={x?.count ? tone : undefined} /></button>
+    <button className="h-full min-w-0 text-left" onClick={go} disabled={!go}><Stat compact label={`${label} · ${x?.count ?? 0}`} value={money(x?.amount, loc)} tone={x?.count ? tone : undefined} /></button>
   );
   const goBills = (st: string, f = "", tt = "") => { setStatus(st); setFrom(f); setTo(tt); setTab("bills"); };
 
@@ -81,7 +81,7 @@ export default function VendorsPage() {
       {tab === "bills" && (
         <>
           <div className="mb-3 flex flex-wrap items-center gap-2">
-            <Tabs tabs={[{ key: "open", label: l("Ouvertes", "Open") }, { key: "overdue", label: l("En retard", "Late") }, { key: "scheduled", label: l("Planifiées", "Scheduled") }, { key: "paid", label: l("Payées", "Paid") }, { key: "all", label: l("Toutes", "All") }]} value={status} onChange={setStatus} />
+            <Tabs flush tabs={[{ key: "open", label: l("Ouvertes", "Open") }, { key: "overdue", label: l("En retard", "Late") }, { key: "scheduled", label: l("Planifiées", "Scheduled") }, { key: "paid", label: l("Payées", "Paid") }, { key: "all", label: l("Toutes", "All") }]} value={status} onChange={setStatus} />
             <div className="relative min-w-[200px] flex-1"><Search size={14} className="pointer-events-none absolute left-3 top-3 text-muted" /><input className="input !pl-8" placeholder={l("Fournisseur, numéro, notes…", "Vendor, number, notes…")} value={q} onChange={(e) => setQ(e.target.value)} /></div>
             <input className="input !w-auto" type="date" value={from} onChange={(e) => setFrom(e.target.value)} aria-label="from" title={l("Échéance à partir du", "Due from")} /><input className="input !w-auto" type="date" value={to} onChange={(e) => setTo(e.target.value)} aria-label="to" title={l("Échéance jusqu'au", "Due until")} />
             {(from || to) && <button className="btn" onClick={() => { setFrom(""); setTo(""); }}>{l("Effacer les dates", "Clear dates")}</button>}

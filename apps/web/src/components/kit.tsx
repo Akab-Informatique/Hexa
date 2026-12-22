@@ -92,7 +92,7 @@ export function FormFields({ fields, values, onChange, errors, onEdit }: { field
         else if (f.type === "segmented") input = (
           <div {...ip} tabIndex={-1} className="glass-flat inline-flex p-0.5 text-sm" role="radiogroup">{(f.options ?? []).map((o) => (
             <button type="button" key={o.value} role="radio" aria-checked={v === o.value} onClick={() => set(f.name, o.value)} className="rounded-[9px] px-3.5 py-1.5 font-medium transition"
-              style={v === o.value ? { background: "linear-gradient(135deg, var(--brand), var(--brand-2))", color: "#fff" } : { color: "var(--muted)" }}>{typeof o.label === "string" ? o.label : l(...o.label)}</button>))}</div>);
+              style={v === o.value ? { background: "linear-gradient(135deg, var(--brand-fill), var(--brand-2-fill))", color: "#fff" } : { color: "var(--muted)" }}>{typeof o.label === "string" ? o.label : l(...o.label)}</button>))}</div>);
         else if (f.type === "checkbox") input = <label className="flex items-center gap-2 py-2 text-sm"><input {...ip} type="checkbox" className="h-4 w-4 accent-[var(--brand)]" checked={Boolean(v)} onChange={(e) => set(f.name, e.target.checked)} />{label}</label>;
         else if (f.type === "select" || f.type === "client" || f.type === "user") {
           const opts = f.type === "client" ? (clients.data ?? []).map((c) => ({ value: c.id, label: c.name as string }))
@@ -151,12 +151,12 @@ export function FormDialog({ title, fields, initial, onSubmit, onClose, submitLa
 }
 
 // ---------- Small pieces ----------
-export function Tabs<T extends string>({ tabs, value, onChange }: { tabs: { key: T; label: string }[]; value: T; onChange: (k: T) => void }) {
+export function Tabs<T extends string>({ tabs, value, onChange, flush }: { tabs: { key: T; label: string }[]; value: T; onChange: (k: T) => void; flush?: boolean }) {
   return (
-    <div className="glass-flat mb-4 inline-flex flex-wrap p-0.5 text-sm" role="tablist">
+    <div className={`glass-flat ${flush ? "" : "mb-4 "}inline-flex flex-wrap p-0.5 text-sm`} role="tablist">
       {tabs.map((t) => (
         <button key={t.key} role="tab" aria-selected={value === t.key} onClick={() => onChange(t.key)} className="rounded-[9px] px-3.5 py-1.5 font-medium transition"
-          style={value === t.key ? { background: "linear-gradient(135deg, var(--brand), var(--brand-2))", color: "#fff" } : { color: "var(--muted)" }}>{t.label}</button>
+          style={value === t.key ? { background: "linear-gradient(135deg, var(--brand-fill), var(--brand-2-fill))", color: "#fff" } : { color: "var(--muted)" }}>{t.label}</button>
       ))}
     </div>
   );
@@ -169,11 +169,11 @@ export function Chip({ tone, children }: { tone?: "ok" | "warn" | "off" | "dange
   return <span className="chip" style={{ color }}>{children}</span>;
 }
 
-export function Stat({ label, value, tone }: { label: string; value: ReactNode; tone?: "warn" | "danger" }) {
+export function Stat({ label, value, tone, compact }: { label: string; value: ReactNode; tone?: "warn" | "danger"; compact?: boolean }) {
   return (
-    <div className="glass p-4">
-      <div className="text-xs text-muted">{label}</div>
-      <div className="mt-1 text-2xl font-semibold" style={{ color: tone === "danger" ? "var(--danger)" : tone === "warn" ? "var(--warn)" : undefined }}>{value}</div>
+    <div className={compact ? "glass h-full min-w-0 p-3" : "glass p-4"}>
+      <div className={compact ? "truncate text-xs text-muted" : "text-xs text-muted"} title={compact ? label : undefined}>{label}</div>
+      <div className={compact ? "mt-1 whitespace-nowrap text-base font-semibold tabular-nums 2xl:text-xl" : "mt-1 text-2xl font-semibold"} style={{ color: tone === "danger" ? "var(--danger)" : tone === "warn" ? "var(--warn)" : undefined }}>{value}</div>
     </div>
   );
 }

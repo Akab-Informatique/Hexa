@@ -65,7 +65,7 @@ export default function DashboardsPage() {
 
       <div className="mb-4 flex flex-wrap items-center gap-2" role="tablist">
         {list.data?.map((d) => (
-          <button key={d.id} role="tab" onClick={() => setSel(d.id)} aria-selected={d.id === dash.id} className="chip cursor-pointer text-sm" style={d.id === dash.id ? { background: "linear-gradient(135deg, var(--brand), var(--brand-2))", color: "#fff", borderColor: "transparent" } : undefined}>
+          <button key={d.id} role="tab" onClick={() => setSel(d.id)} aria-selected={d.id === dash.id} className="chip cursor-pointer text-sm" style={d.id === dash.id ? { background: "linear-gradient(135deg, var(--brand-fill), var(--brand-2-fill))", color: "#fff", borderColor: "transparent" } : undefined}>
             {d.isDefault && <Star size={11} fill="currentColor" />}{d.locked && <Lock size={11} />}{d.name}{d.builtin ? "" : d.visibility === "team" || d.members.length > 0 ? " ⇄" : ""}
           </button>))}
       </div>
@@ -94,7 +94,7 @@ export default function DashboardsPage() {
               <div className="absolute right-2 top-2 z-10 flex items-center gap-1 rounded-lg bg-black/60 p-1 backdrop-blur">
                 <GripVertical size={14} className="cursor-grab text-muted" />
                 {WIDGETS[w.type]?.filterable && <select className="input !w-auto !py-0.5 text-xs" aria-label={l("Type de tâche", "Task type")} value={w.taskType ?? ""} onChange={(e) => setLayout(widgets.map((x) => (x.id === w.id ? { ...x, taskType: (e.target.value || undefined) as Widget["taskType"] } : x)))}><option value="">{l("Tous types", "All types")}</option><option value="standard">{l("Standard", "Standard")}</option><option value="impot">{l("Impôt", "Tax")}</option></select>}
-                {SIZES.map((s) => <button key={s.n} className="btn !px-2 !py-0.5 text-xs" style={w.size === s.n ? { background: "var(--brand)", color: "#fff" } : undefined} onClick={() => setLayout(widgets.map((x) => (x.id === w.id ? { ...x, size: s.n } : x)))}>{s.label}</button>)}
+                {SIZES.map((s) => <button key={s.n} className="btn !px-2 !py-0.5 text-xs" style={w.size === s.n ? { background: "var(--brand-fill)", color: "#fff" } : undefined} onClick={() => setLayout(widgets.map((x) => (x.id === w.id ? { ...x, size: s.n } : x)))}>{s.label}</button>)}
                 <button className="btn btn-danger !p-1" onClick={() => setLayout(widgets.filter((x) => x.id !== w.id))} aria-label="remove"><X size={13} /></button>
               </div>)}
             {!editing && WIDGETS[w.type]?.filterable && w.taskType && <span className="chip absolute left-3 top-3 z-10 text-[11px]">{w.taskType === "impot" ? l("Impôt", "Tax") : l("Standard", "Standard")}</span>}

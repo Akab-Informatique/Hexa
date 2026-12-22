@@ -94,7 +94,7 @@ export default function MassMailingPage() {
         <div className="mb-4 flex flex-wrap items-center gap-2">
           <input ref={fileRef} type="file" className="hidden" accept=".pdf,.png,.jpg,.jpeg,.docx,.xlsx" onChange={(e) => { void pick(e.target.files?.[0]); e.target.value = ""; }} />
           <button className="btn" type="button" onClick={() => fileRef.current?.click()}><Paperclip size={15} />{l("Joindre un fichier", "Attach a file")}</button>
-          {file ? <span className="chip">{file.name} ({Math.round(file.size / 1024)} Ko)<button type="button" className="ml-2" aria-label={l("Retirer", "Remove")} onClick={() => setFile(null)}><X size={12} /></button></span> : <span className="text-xs text-muted">{l("PDF, PNG, JPG, DOCX ou XLSX, 5 Mo maximum", "PDF, PNG, JPG, DOCX or XLSX, 5 MB max")}</span>}
+          {file ? <span className="chip !whitespace-normal break-all">{file.name} ({Math.round(file.size / 1024)} Ko)<button type="button" className="ml-2" aria-label={l("Retirer", "Remove")} onClick={() => setFile(null)}><X size={12} /></button></span> : <span className="text-xs text-muted">{l("PDF, PNG, JPG, DOCX ou XLSX, 5 Mo maximum", "PDF, PNG, JPG, DOCX or XLSX, 5 MB max")}</span>}
         </div>
         <div className="mb-2 text-sm font-medium">{l("Destinataires (clients actifs seulement)", "Recipients (active clients only)")}</div>
         <div className="mb-4 flex flex-wrap gap-x-6 gap-y-2 text-sm">

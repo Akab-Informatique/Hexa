@@ -1,3 +1,4 @@
+import { brandText } from "../../lib/contrast";
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -21,7 +22,8 @@ export interface ClientClass { key: string; labelFr: string; labelEn: string; co
 export function ClassChip({ fr, en, color }: { fr: string | null; en: string | null; color: string | null }) {
   const l = useL();
   if (!fr) return null;
-  return <span className="chip" style={{ borderColor: color ?? undefined, color: color ?? undefined }}>{l(fr, en ?? fr)}</span>;
+  const c = color ? brandText(color) : undefined; // a dark class colour stays readable on the dark page
+  return <span className="chip" style={{ borderColor: c, color: c }}>{l(fr, en ?? fr)}</span>;
 }
 
 /** Small chip: Particulier is highlighted, Entreprise is the plain default. */

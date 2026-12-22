@@ -97,7 +97,7 @@ export default function AppShell() {
           </NavLink>
         )}
         <div className="flex items-center gap-2 px-1">
-          <div className="grid h-8 w-8 place-items-center rounded-full text-xs font-semibold text-white" style={{ background: "linear-gradient(135deg, var(--brand), var(--brand-2))" }}>
+          <div className="grid h-8 w-8 place-items-center rounded-full text-xs font-semibold text-white" style={{ background: "linear-gradient(135deg, var(--brand-fill), var(--brand-2-fill))" }}>
             {(me.user?.name ?? "?").slice(0, 1).toUpperCase()}
           </div>
           <div className="min-w-0 flex-1">
@@ -121,7 +121,7 @@ export default function AppShell() {
           <div className="h-full p-3">{sidebar}</div>
         </div>
       )}
-      <main className="relative z-10 min-w-0 flex-1 overflow-auto">
+      <main className="relative z-10 min-w-0 flex-1 overflow-auto [scrollbar-gutter:stable]">
         <div className="sticky top-0 z-20 flex items-center gap-3 p-3 lg:hidden backdrop-blur-md" style={{ background: "rgb(0 0 0 / .55)" }}>
           <button className="btn !p-2" onClick={() => setDrawer((d) => !d)} aria-label="Menu">{drawer ? <X size={18} /> : <Menu size={18} />}</button>
           <BrandMark name={brand.appName} logoUrl={brand.logoUrl} size={28} />

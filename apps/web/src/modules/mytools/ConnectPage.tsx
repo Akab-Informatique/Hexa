@@ -42,7 +42,7 @@ export default function ConnectPage({ kind }: { kind: "calendar" | "mail" }) {
   const back = sp.get("error");
   if (!s) return null;
 
-  const gate = (content: ReactNode) => <div className="glass grid place-items-center gap-3 p-12 text-center"><Icon size={36} className="text-brand" />{content}</div>;
+  const gate = (content: ReactNode) => <div className="glass grid place-items-center gap-3 p-12 text-center"><Icon size={36} className="text-brand-text" />{content}</div>;
   let body: ReactNode;
   if (!s.configured) body = gate(<>
     <h2 className="text-lg font-semibold">{l("Microsoft 365 n'est pas encore configuré", "Microsoft 365 is not configured yet")}</h2>
@@ -92,7 +92,7 @@ function CalendarView() {
               <li key={e.id} className="glass-flat p-2">
                 <div className="flex items-center justify-between gap-2"><b className="truncate">{e.isPrivate || !e.subject ? l("Occupé", "Busy") : e.subject}</b>{e.webLink && <a href={e.webLink} target="_blank" rel="noopener noreferrer" aria-label="open in Outlook"><ExternalLink size={12} /></a>}</div>
                 <div className="text-xs text-muted">{e.allDay ? l("Toute la journée", "All day") : `${e.start.slice(11, 16)}–${e.end.slice(11, 16)}`}{e.location ? ` · ${e.location}` : ""}</div>
-                {e.showAs === "free" && <div className="text-[10px] text-muted">{l("Disponible", "Free")}</div>}
+                {e.showAs === "free" && <div className="text-[11px] text-muted">{l("Disponible", "Free")}</div>}
               </li>))}</ul>}
           </section>))}
       </div>

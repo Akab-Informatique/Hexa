@@ -23,12 +23,8 @@ export default function InvoicesPage() {
   const [sp, setSp] = useSearchParams();
   const view = sp.get("view") === "credit" || sp.get("creditOpen") ? "credit" : "invoices";
   const setView = (v: string) => { const n = new URLSearchParams(sp); if (v === "credit") n.set("view", "credit"); else n.delete("view"); setSp(n, { replace: true }); };
-  return (
-    <>
-      <Tabs tabs={[{ key: "invoices", label: l("Factures", "Invoices") }, { key: "credit", label: l("Notes de crédit", "Credit notes") }]} value={view} onChange={setView} />
-      {view === "credit" ? <><PageHeader title={l("Notes de crédit", "Credit notes")} subtitle={l("Crédits accordés aux clients", "Credits granted to customers")} /><CreditNotesPanel /></> : <InvoicesList />}
-    </>
-  );
+  const tabs = <Tabs tabs={[{ key: "invoices", label: l("Factures", "Invoices") }, { key: "credit", label: l("Notes de crédit", "Credit notes") }]} value={view} onChange={setView} />;
+  return view === "credit" ? <><PageHeader title={l("Notes de crédit", "Credit notes")} subtitle={l("Crédits accordés aux clients", "Credits granted to customers")} />{tabs}<CreditNotesPanel /></> : <InvoicesList tabs={tabs} />;
 }
 
 type Tone = "blue" | "red" | "green" | "amber" | "grey";
@@ -46,10 +42,10 @@ function StatusPill({ view }: { view: string }) {
 
 /** One icon button with a tooltip. */
 function Act({ label, onClick, danger, disabled, children }: { label: string; onClick: () => void; danger?: boolean; disabled?: boolean; children: React.ReactNode }) {
-  return <button type="button" className={`btn !p-1.5 ${danger ? "btn-danger" : ""}`} title={label} aria-label={label} disabled={disabled} onClick={(e) => { e.stopPropagation(); onClick(); }}>{children}</button>;
+  return <button type="button" className={`btn !rounded-lg !p-1 ${danger ? "btn-danger" : ""}`} title={label} aria-label={label} disabled={disabled} onClick={(e) => { e.stopPropagation(); onClick(); }}>{children}</button>;
 }
 
-function InvoicesList() {
+function InvoicesList({ tabs }: { tabs: React.ReactNode }) {
   const l = useL();
   const loc = useLocale();
   const { can } = useAuth();
@@ -94,12 +90,13 @@ function InvoicesList() {
     setErr("");
     void api(`/api/accounting/invoices/${i.id}/action`, { body: { action: "void" } }).then(async () => { await refresh(); await qc.invalidateQueries({ queryKey: ["billing-items"] }); await qc.invalidateQueries({ queryKey: ["billing-summary"] }); }).catch((e) => setErr(errMsg(e)));
   };
-  const card = (label: string, value: string, tone?: Tone, sub?: string) => <div className="glass min-w-0 p-4"><div className="text-xs text-muted">{label}</div><div className="mt-1 truncate whitespace-nowrap text-base font-semibold sm:text-xl 2xl:text-2xl" style={{ ...mono, fontFamily: "ui-monospace, monospace", color: tone ? TONE[tone] : undefined }}>{value}</div>{sub && <div className="mt-0.5 text-xs text-muted">{sub}</div>}</div>;
+  const card = (label: string, value: string, tone?: Tone, sub?: string) => <div className="glass min-w-0 p-4"><div className="text-xs text-muted">{label}</div><div className="mt-1 truncate whitespace-nowrap text-base font-semibold sm:text-xl 2xl:text-2xl" style={{ ...mono, color: tone ? TONE[tone] : undefined }}>{value}</div>{sub && <div className="mt-0.5 text-xs text-muted">{sub}</div>}</div>;
 
   return (
     <>
       <PageHeader title={l("Factures", "Invoices")} subtitle={l("Toutes les factures aux clients", "All customer invoices")}
         actions={<div className="flex flex-wrap gap-2">{manage && <button className="btn" onClick={() => setSettings(true)}>{l("Paramètres de facturation", "Billing settings")}</button>}{manage && <button className="btn" onClick={() => setReminders(true)}><BellRing size={15} />{l("Rappels automatiques", "Automatic reminders")}</button>}{client && <button className="btn" onClick={() => setStatementFor(client)}>{l("Relevé de compte", "Account statement")}</button>}{can("accounting.invoices.edit", "accounting.invoices.manage") && <button className="btn btn-primary" onClick={() => setOpen("new")}><Plus size={16} />{l("Nouvelle facture", "New invoice")}</button>}</div>} />
+      <div>{tabs}</div>
       <div className="mb-4 grid grid-cols-2 gap-3 xl:grid-cols-4">
         {card(l(`${sm?.count ?? 0} facture(s)`, `${sm?.count ?? 0} invoice(s)`), money(sm?.amount, loc), undefined, l("Total du filtre", "Filter total"))}
         {card(l("Encaissé", "Collected"), money(sm?.collected, loc), "green")}
@@ -110,31 +107,34 @@ function InvoicesList() {
         {statuses.map(([v, t]) => <button key={v} role="tab" aria-selected={status === v} className={`btn !py-1 text-xs ${status === v ? "btn-primary" : ""}`} onClick={() => set({ istatus: v === "all" ? null : v })}>{t}</button>)}
       </div>
       <Toolbar>
-        <QbSyncButton sync={qbSync} ids={rows.filter((i) => i.status !== "draft" && i.status !== "void").map((i) => i.id)} />
-        <div className="relative min-w-[200px] flex-1"><Search size={15} className="pointer-events-none absolute left-3 top-3 text-muted" /><input className="input !pl-9" placeholder={l("Client, # facture ou bon de commande…", "Client, invoice # or PO number…")} value={q} onChange={(e) => set({ iq: e.target.value })} /></div>
-        <select className="input !w-auto" value={client} onChange={(e) => set({ iclient: e.target.value })} aria-label="client"><option value="">{l("Tous les clients", "All clients")}</option>{clients.data?.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
-        <input className="input !w-auto" type="date" value={from} onChange={(e) => set({ ifrom: e.target.value })} aria-label="from" title={l("Émise à partir du", "Issued from")} /><input className="input !w-auto" type="date" value={to} onChange={(e) => set({ ito: e.target.value })} aria-label="to" title={l("Émise jusqu'au", "Issued to")} />
+        <div className="relative min-w-[260px] flex-1"><Search size={15} className="pointer-events-none absolute left-3 top-3 text-muted" /><input className="input !pl-9" placeholder={l("Client, # facture ou bon de commande…", "Client, invoice # or PO number…")} value={q} onChange={(e) => set({ iq: e.target.value })} /></div>
+        <select className="input !w-auto max-w-[240px]" value={client} onChange={(e) => set({ iclient: e.target.value })} aria-label="client"><option value="">{l("Tous les clients", "All clients")}</option>{clients.data?.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
         <select className="input !w-auto" value={emailed} onChange={(e) => set({ iemailed: e.target.value })} aria-label="emailed"><option value="">{l("Courriel : tous", "Emailed: any")}</option><option value="yes">{l("Envoyées par courriel", "Emailed")}</option><option value="no">{l("Pas envoyées", "Not emailed")}</option></select>
+        {/* Second row below 1536 px: dates and sync; one single row on wider screens. */}
+        <div className="flex flex-wrap items-center gap-2 max-2xl:basis-full">
+          <input className="input !w-auto" type="date" value={from} onChange={(e) => set({ ifrom: e.target.value })} aria-label="from" title={l("Émise à partir du", "Issued from")} /><input className="input !w-auto" type="date" value={to} onChange={(e) => set({ ito: e.target.value })} aria-label="to" title={l("Émise jusqu'au", "Issued to")} />
+          <QbSyncButton sync={qbSync} ids={rows.filter((i) => i.status !== "draft" && i.status !== "void").map((i) => i.id)} />
+        </div>
       </Toolbar>
       {err && <p role="alert" className="mb-3 text-sm text-danger">{err}</p>}
       <div className="glass overflow-x-auto p-2">
         {rows.length === 0 ? <Empty>{l("Aucune facture pour ce filtre.", "No invoices for this filter.")}</Empty> : (
-          <table className="grid nowrap"><thead><tr>{th("number", l("Numéro", "Number"))}{th("client", l("Client", "Client"))}{th("issued", l("Émise", "Issued"))}{th("due", l("Échéance", "Due"))}{th("total", "Total", true)}{th("balance", l("Solde", "Balance"), true)}<th>{l("Statut", "Status")}</th><th title={l("Courriel", "Email")}>{l("Courriel", "Email")}</th><th title="QuickBooks">QB</th><th>{l("Actions", "Actions")}</th></tr></thead>
+          <table className="grid nowrap tight"><thead><tr>{th("number", l("Numéro", "Number"))}{th("client", l("Client", "Client"))}{th("issued", l("Émise", "Issued"))}{th("due", l("Échéance", "Due"))}{th("total", "Total", true)}{th("balance", l("Solde", "Balance"), true)}<th>{l("Statut", "Status")}</th><th title={l("Courriel", "Email")}><Mail size={14} aria-label={l("Courriel", "Email")} /></th><th title="QuickBooks">QB</th><th>{l("Actions", "Actions")}</th></tr></thead>
             <tbody>{rows.map((i) => {
               const live = i.status !== "draft" && i.status !== "void";
               const late = live && i.view === "overdue" && i.balance > 0;
               return (
                 <tr key={i.id} className="cursor-pointer" onClick={() => setOpen(i.id)}>
-                  <td><span className="font-medium" style={{ fontFamily: "ui-monospace, monospace" }}>{i.number}</span>{i.poNumber && <div className="text-xs text-muted">PO {i.poNumber}</div>}</td>
-                  <td><span className="inline-block max-w-[200px] truncate align-middle" title={i.clientName}>{i.clientName}</span></td>
+                  <td><span className="font-medium tabular-nums">{i.number}</span>{i.poNumber && <div className="text-xs text-muted">PO {i.poNumber}</div>}</td>
+                  <td><span className="line-clamp-2 min-w-[140px] max-w-[190px] break-words leading-tight 2xl:max-w-[320px]" title={i.clientName}>{i.clientName}</span></td>
                   <td className="text-muted">{shortDay(i.issueDate, loc)}</td>
-                  <td style={{ color: late ? "var(--danger)" : undefined }}>{shortDay(i.dueDate, loc)}{late && <div className="text-xs">{l(`${daysLate(i.dueDate)} jour(s) de retard`, `${daysLate(i.dueDate)} day(s) late`)}</div>}</td>
-                  <td className="text-right" style={{ ...mono, fontFamily: "ui-monospace, monospace" }}>{money(i.total, loc)}</td>
-                  <td className="text-right" style={{ ...mono, fontFamily: "ui-monospace, monospace", color: i.balance > 0 && live ? undefined : "var(--muted)" }}>{live ? money(i.balance, loc) : "—"}</td>
+                  <td style={{ color: late ? "var(--danger)" : undefined }}>{shortDay(i.dueDate, loc)}{late && <div className="text-xs" title={l(`${daysLate(i.dueDate)} jour(s) de retard`, `${daysLate(i.dueDate)} day(s) late`)}>{l(`${daysLate(i.dueDate)} j de retard`, `${daysLate(i.dueDate)} d late`)}</div>}</td>
+                  <td className="text-right" style={mono}>{money(i.total, loc)}</td>
+                  <td className="text-right" style={{ ...mono, color: i.balance > 0 && live ? undefined : "var(--muted)" }}>{live ? money(i.balance, loc) : "—"}</td>
                   <td><StatusPill view={i.view} /></td>
                   <td title={i.emailedAt ? l("Envoyée par courriel", "Emailed") : l("Jamais envoyée par courriel", "Never emailed")}><Mail size={15} color={i.emailedAt ? "var(--ok)" : "var(--muted)"} className={i.emailedAt ? "" : "opacity-40"} /></td>
                   <td onClick={(e) => e.stopPropagation()}>{live ? <QbBadge row={i} sync={qbSync} compact /> : <span className="text-muted">—</span>}</td>
-                  <td onClick={(e) => e.stopPropagation()}><div className="flex flex-nowrap gap-1">
+                  <td onClick={(e) => e.stopPropagation()}><div className="flex flex-nowrap gap-0.5">
                     {manage && live && i.balance > 0 && <Act label={l("Enregistrer un paiement", "Record a payment")} onClick={() => setOpen(i.id)}><Wallet size={13} /></Act>}
                     {manage && live && <Act label={l("Renvoyer le courriel", "Resend the email")} onClick={() => setOpen(i.id)}><Send size={13} /></Act>}
                     {manage && late && <Act label={l("Relance de paiement", "Payment reminder")} onClick={() => setOpen(i.id)}><BellRing size={13} /></Act>}

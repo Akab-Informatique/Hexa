@@ -4,6 +4,8 @@ export type PriorityTone = "red" | "orange" | "yellow" | "grey";
 /** 9-10 red, 7-8 orange, 4-6 yellow, 1-3 grey. */
 export const priorityTone = (p: number): PriorityTone => (p >= 9 ? "red" : p >= 7 ? "orange" : p >= 4 ? "yellow" : "grey");
 export const TONE_COLOR: Record<PriorityTone, string> = { red: "#dc2626", orange: "#ea580c", yellow: "#ca8a04", grey: "#6b7280" };
+/** Readable label colour on each tone: white is too weak on orange and amber. */
+export const TONE_TEXT: Record<PriorityTone, string> = { red: "#fff", orange: "#1a1208", yellow: "#1a1208", grey: "#fff" };
 
 /** Most urgent first, then oldest first. Does not mutate. */
 export function sortEvolutions<T extends { priority: number; createdAt: string }>(rows: T[]): T[] {

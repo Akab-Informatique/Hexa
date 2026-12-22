@@ -83,9 +83,9 @@ export default function ClientDetail() {
     <>
       <Link to="/clients" className="mb-3 inline-flex items-center gap-1 text-sm text-muted no-underline hover:text-white"><ArrowLeft size={14} />{l("Clients", "Clients")}</Link>
       <PageHeader title={c.name} subtitle={c.legalName || undefined}
-        actions={<div className="flex items-center gap-2"><TypeChip t={c.clientType} /><ClassChip fr={c.classLabelFr} en={c.classLabelEn} color={c.classColor} /><Chip tone={statusTone(c.status)}>● {c.status}</Chip>{can("clients.edit") && <button className="btn" onClick={() => setDialog({ kind: "client" })}><Pencil size={15} />{l("Modifier", "Edit")}</button>}</div>} />
-      <div className="flex flex-wrap items-start gap-2">
-        <Tabs tabs={ordered.map((k) => ({ key: k, label: labels[k] }))} value={active} onChange={setTab} />
+        actions={<div className="flex items-center gap-2"><TypeChip t={c.clientType} /><ClassChip fr={c.classLabelFr} en={c.classLabelEn} color={c.classColor} /><Chip tone={statusTone(c.status)}>● {c.status === "active" ? l("Actif", "Active") : c.status === "prospect" ? "Prospect" : l("Inactif", "Inactive")}</Chip>{can("clients.edit") && <button className="btn" onClick={() => setDialog({ kind: "client" })}><Pencil size={15} />{l("Modifier", "Edit")}</button>}</div>} />
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <Tabs flush tabs={ordered.map((k) => ({ key: k, label: labels[k] }))} value={active} onChange={setTab} />
         {can("clients.layout.manage") && <button className="btn !py-1.5 text-xs" onClick={() => setDialog({ kind: "order" })}>{l("Ordre des onglets", "Tab order")}</button>}
       </div>
       {c.resource && (() => {

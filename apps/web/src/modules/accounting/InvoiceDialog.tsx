@@ -6,7 +6,7 @@ import { computeWithAdminFee } from "@hexa/shared/billing";
 import { api } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { useBranding } from "../../lib/theme";
-import { fmtDate, money, todayISO, useL, useLocale } from "../../lib/l";
+import { fmtDate, money, percent, todayISO, useL, useLocale } from "../../lib/l";
 import { Chip, errCode, errMsg, useClients, useFieldErrors } from "../../components/kit";
 import { requiredMessage } from "@hexa/shared/errors";
 import { Modal } from "../../components/ui";
@@ -159,7 +159,7 @@ export function InvoiceDialog({ id, onClose, onChanged, onStatement }: { id: str
           <table className="w-full border-collapse text-xs"><thead><tr className="border-b-2 border-neutral-800 text-left"><th className="py-1.5">{l("Description", "Description")}</th><th className="text-right">{l("Qté", "Qty")}</th><th className="text-right">{l("Taux", "Rate")}</th><th className="text-right">{l("Montant", "Amount")}</th></tr></thead>
             <tbody>{d.lines.map((r, i) => <tr key={i} className="border-b border-neutral-200"><td className="py-1.5">{r.description}{r.note && <div className="whitespace-pre-line text-neutral-500">{r.note}</div>}{r.workedHours != null && <div className="print:hidden"><WorkedGap worked={r.workedHours} billed={Number(r.quantity) || 0} light /></div>}{r.taskId && <div className="print:hidden"><TaskLink id={r.taskId} title={r.taskTitle} onOpen={setTask} /></div>}{r.contractName && <div className="text-neutral-500">{r.contractName}</div>}</td><td className="text-right">{r.quantity}{r.unit === "h" ? " h" : ""}</td><td className="text-right">{money(r.unitPrice, loc)}</td><td className="text-right">{money(r.amount, loc)}</td></tr>)}</tbody></table>
           <div className="ml-auto mt-3 w-64 space-y-1 text-xs">
-            <div className="flex justify-between"><span>{l("Sous-total", "Subtotal")}</span><span>{money(d.subtotal, loc)}</span></div><div className="flex justify-between"><span>TPS/GST ({d.rates.gst}%)</span><span>{money(d.gst, loc)}</span></div><div className="flex justify-between"><span>TVQ/QST ({d.rates.qst}%)</span><span>{money(d.qst, loc)}</span></div>
+            <div className="flex justify-between"><span>{l("Sous-total", "Subtotal")}</span><span>{money(d.subtotal, loc)}</span></div><div className="flex justify-between"><span>TPS/GST ({percent(d.rates.gst, loc)})</span><span>{money(d.gst, loc)}</span></div><div className="flex justify-between"><span>TVQ/QST ({percent(d.rates.qst, loc)})</span><span>{money(d.qst, loc)}</span></div>
             <div className="flex justify-between border-t border-neutral-800 pt-1 text-sm font-bold"><span>Total</span><span>{money(d.total, loc)}</span></div>
             {d.paid > 0 && <div className="flex justify-between"><span>{l("Payé", "Paid")}</span><span>−{money(d.paid, loc)}</span></div>}
             {d.paid > 0 && <div className="flex justify-between font-bold"><span>{l("Solde dû", "Balance due")}</span><span>{money(d.balance, loc)}</span></div>}
@@ -194,7 +194,7 @@ export function InvoiceDialog({ id, onClose, onChanged, onStatement }: { id: str
           <div className="ml-auto mt-4 w-full max-w-xs space-y-1 text-sm">
             <div className="flex justify-between"><span className="text-muted">{l("Sous-total", "Subtotal")}</span><span>{money(calc.subtotal, loc)}</span></div>
             <div className="flex justify-between"><span className="text-muted">TPS/GST ({rates.gst}%)</span><span>{money(calc.gst, loc)}</span></div>
-            <div className="flex justify-between"><span className="text-muted">TVQ/QST ({rates.qst}%)</span><span>{money(calc.qst, loc)}</span></div>
+            <div className="flex justify-between"><span className="text-muted">TVQ/QST ({percent(rates.qst, loc)})</span><span>{money(calc.qst, loc)}</span></div>
             <div className="flex justify-between border-t border-white/15 pt-1 text-base font-semibold"><span>Total</span><span>{money(calc.total, loc)}</span></div>
           </div>
           <label className="mb-4 mt-4 block"><span className="label">Notes</span><textarea className="input" rows={2} value={notes ?? d?.notes ?? ""} onChange={(e) => setNotes(e.target.value)} /></label>
@@ -238,7 +238,7 @@ export function InvoiceDialog({ id, onClose, onChanged, onStatement }: { id: str
           {draft && !sheet && <button className="btn" onClick={() => void save()}>{l("Enregistrer", "Save")}</button>}
           {d && manage && d.status === "draft" && <button className="btn btn-primary" onClick={() => setPreview(true)}>{l("Envoyer (finaliser)", "Send (finalize)")}</button>}</div>
       </div>
-      {d?.firmPayTaskId && <p className="mt-3 text-xs text-muted">{l("Tâche de paiement créée", "Payment task created")} → <Link className="text-[var(--brand)] underline" to={`/tasks?open=${d.firmPayTaskId}`} onClick={onClose}>{l("Ouvrir la tâche", "Open the task")}</Link></p>}
+      {d?.firmPayTaskId && <p className="mt-3 text-xs text-muted">{l("Tâche de paiement créée", "Payment task created")} → <Link className="text-brand-text underline" to={`/tasks?open=${d.firmPayTaskId}`} onClick={onClose}>{l("Ouvrir la tâche", "Open the task")}</Link></p>}
       {d?.quickbooksTaxMismatch && <p className="mt-3 text-xs text-warn" role="alert">⚠ {l("Taxes différentes dans QuickBooks", "Tax differs in QuickBooks")}{d.quickbooksTaxTotal != null ? ` (${Number(d.quickbooksTaxTotal).toFixed(2)} $)` : ""}</p>}
       {d?.quickbooksError && <p className="mt-3 text-xs text-warn">QuickBooks : {qbErrorText(d.quickbooksError, l)}</p>}
       {credit && d && <CreditNoteDialog id={null} prefill={{ clientId: d.clientId, invoiceId: d.id, lines: d.lines.map((r) => ({ description: r.description, quantity: r.quantity, unitPrice: r.unitPrice, taxable: r.taxable })) }} onClose={() => setCredit(false)} onChanged={async () => { await refreshAll(); }} />}

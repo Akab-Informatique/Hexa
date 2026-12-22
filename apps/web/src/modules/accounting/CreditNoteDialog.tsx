@@ -5,7 +5,7 @@ import { Download, Plus, Send, Trash2 } from "lucide-react";
 import { computeInvoice } from "@hexa/shared/billing";
 import { api, ApiError, sharedText } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
-import { fmtDate, money, todayISO, useL, useLocale } from "../../lib/l";
+import { fmtDate, money, percent, todayISO, useL, useLocale } from "../../lib/l";
 import { Chip, useClients } from "../../components/kit";
 import { Modal } from "../../components/ui";
 import { PdfFrame, creditPdfUrl } from "./PdfPreview";
@@ -245,7 +245,7 @@ function Totals({ calc, rates }: { calc: { subtotal: number; gst: number; qst: n
     <div className="ml-auto mt-4 w-full max-w-xs space-y-1 text-sm">
       <div className="flex justify-between"><span className="text-muted">{l("Sous-total", "Subtotal")}</span><span>{money(calc.subtotal, loc)}</span></div>
       <div className="flex justify-between"><span className="text-muted">TPS/GST ({rates.gst}%)</span><span>{money(calc.gst, loc)}</span></div>
-      <div className="flex justify-between"><span className="text-muted">TVQ/QST ({rates.qst}%)</span><span>{money(calc.qst, loc)}</span></div>
+      <div className="flex justify-between"><span className="text-muted">TVQ/QST ({percent(rates.qst, loc)})</span><span>{money(calc.qst, loc)}</span></div>
       <div className="flex justify-between border-t border-white/15 pt-1 text-base font-semibold"><span>Total</span><span>{money(calc.total, loc)}</span></div>
     </div>
   );

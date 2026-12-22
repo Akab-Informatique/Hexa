@@ -65,7 +65,7 @@ function GroupPicker({ groups, value, onChange, disabled }: { groups: GroupRow[]
         const on = value.includes(g.id);
         return (
           <button key={g.id} type="button" disabled={disabled} aria-pressed={on} onClick={() => onChange(on ? value.filter((x) => x !== g.id) : [...value, g.id])}
-            className="chip cursor-pointer transition" style={on ? { background: "linear-gradient(135deg, var(--brand), var(--brand-2))", color: "#fff", borderColor: "transparent" } : undefined}>
+            className="chip cursor-pointer transition" style={on ? { background: "linear-gradient(135deg, var(--brand-fill), var(--brand-2-fill))", color: "#fff", borderColor: "transparent" } : undefined}>
             {g.name}
           </button>
         );

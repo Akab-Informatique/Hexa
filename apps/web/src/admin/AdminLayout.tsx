@@ -57,7 +57,7 @@ export default function AdminLayout() {
                 <div className="mb-1 px-3 text-[11px] font-medium uppercase tracking-wider text-muted">{t(g.key)}</div>
                 {items.map((i) => (
                   <NavLink key={i.to} to={i.to} className={({ isActive }) => `nav-item ${isActive ? "active" : ""}`}>
-                    <i.icon size={16} /> <span>{t(i.key)}</span>{i.to === "/admin/updates" && badge.data?.updateAvailable && <span className="ml-auto inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold" style={{ background: "var(--warn)", color: "#000" }} title={badge.data.target ?? ""}>{badge.data.target}</span>}
+                    <i.icon size={16} /> <span>{t(i.key)}</span>{i.to === "/admin/updates" && badge.data?.updateAvailable && <span className="ml-auto inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold" style={{ background: "var(--warn)", color: "#000" }} title={badge.data.target ?? ""}>{badge.data.target}</span>}
                   </NavLink>
                 ))}
               </div>

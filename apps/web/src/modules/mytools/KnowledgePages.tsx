@@ -81,7 +81,7 @@ export function ProceduresPage() {
       {view && detail.data && (
         <Modal title={detail.data.title} onClose={() => setView(null)} wide>
           <p className="mb-4 text-sm text-muted">{detail.data.description}</p>
-          <ol className="mb-5 space-y-3">{detail.data.steps?.map((s, i) => <li key={i} className="glass-flat flex gap-3 p-3"><span className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-sm font-semibold text-white" style={{ background: "linear-gradient(135deg, var(--brand), var(--brand-2))" }}>{i + 1}</span><div><div className="font-medium">{s.title}</div><div className="mt-1 whitespace-pre-wrap text-sm text-muted">{s.body}</div></div></li>)}</ol>
+          <ol className="mb-5 space-y-3">{detail.data.steps?.map((s, i) => <li key={i} className="glass-flat flex gap-3 p-3"><span className="grid h-7 w-7 shrink-0 place-items-center rounded-full text-sm font-semibold text-white" style={{ background: "linear-gradient(135deg, var(--brand-fill), var(--brand-2-fill))" }}>{i + 1}</span><div><div className="font-medium">{s.title}</div><div className="mt-1 whitespace-pre-wrap text-sm text-muted">{s.body}</div></div></li>)}</ol>
           <div className="flex justify-between"><button className="btn" onClick={() => window.print()}>{l("Imprimer", "Print")}</button>{mine(detail.data) && canEdit && <button className="btn" onClick={() => { setEdit({ id: detail.data!.id }); setView(null); }}><Pencil size={14} />{l("Modifier", "Edit")}</button>}</div>
         </Modal>)}
       {edit && (edit.id ? detail.data : true) && <ProcedureEditor existing={edit.id ? detail.data : undefined} onClose={() => setEdit(null)} onSaved={refresh} />}

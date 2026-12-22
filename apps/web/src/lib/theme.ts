@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { isSafeIconUrl } from "@hexa/shared";
 import { api } from "./api";
+import { brandFill, brandText } from "./contrast";
 
 export interface Branding {
   appName: string;
@@ -19,6 +20,11 @@ export function applyBranding(b: Branding) {
   const root = document.documentElement;
   root.style.setProperty("--brand", b.primaryColor);
   root.style.setProperty("--brand-2", b.accentColor);
+  // Readable variants: fills that carry white text, and brand-coloured text on the dark canvas.
+  root.style.setProperty("--brand-fill", brandFill(b.primaryColor, DEFAULT.primaryColor));
+  root.style.setProperty("--brand-2-fill", brandFill(b.accentColor, DEFAULT.accentColor));
+  root.style.setProperty("--brand-text", brandText(b.primaryColor, DEFAULT.primaryColor));
+  root.style.setProperty("--brand-2-text", brandText(b.accentColor, DEFAULT.accentColor));
   document.title = b.appName;
   setTabIcon(b.faviconUrl, b.logoUrl);
 }

@@ -40,7 +40,7 @@ export function PeopleStep({ a, choices, states, setEmployee, setService, verifi
           <>
             {prefilled.map(card)}
             <label className="glass flex items-start gap-3 p-4 text-sm"><input type="checkbox" className="mt-0.5 h-5 w-5 shrink-0 accent-[var(--brand)]" checked={verified} onChange={(e) => onVerified(e.target.checked)} />
-              <span>{l(`J'ai vérifié ces ${prefilled.length} correspondances d'employés`, `I have checked these ${prefilled.length} employee matches`)}</span></label>
+              <span>{prefilled.length === 1 ? l("J'ai vérifié cette correspondance d'employé", "I have checked this employee match") : l(`J'ai vérifié ces ${prefilled.length} correspondances d'employés`, `I have checked these ${prefilled.length} employee matches`)}</span></label>
           </>
         )}
         {others.length > 0 && <>

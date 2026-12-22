@@ -59,7 +59,7 @@ export function ClientsStep({ a, choices, states, setClient, setRow, verified, o
           {/* All shown, never paged: the checkbox below vouches for every one of them. */}
           {visible(prefilled).map(card)}
           <label className="glass flex items-start gap-3 p-4 text-sm"><input type="checkbox" className="mt-0.5 h-5 w-5 shrink-0 accent-[var(--brand)]" checked={verified} disabled={!verified && visible(prefilled).length < prefilled.length} onChange={(e) => onVerified(e.target.checked)} />
-            <span>{l(`J'ai vérifié ces ${prefilled.length} correspondances`, `I have checked these ${prefilled.length} matches`)}{visible(prefilled).length < prefilled.length && <span className="block text-xs text-warn">{l("Retirez la recherche et le filtre pour les voir toutes avant de cocher.", "Clear the search and the filter to see them all before ticking.")}</span>}</span></label>
+            <span>{prefilled.length === 1 ? l("J'ai vérifié cette correspondance", "I have checked this match") : l(`J'ai vérifié ces ${prefilled.length} correspondances`, `I have checked these ${prefilled.length} matches`)}{visible(prefilled).length < prefilled.length && <span className="block text-xs text-warn">{l("Retirez la recherche et le filtre pour les voir toutes avant de cocher.", "Clear the search and the filter to see them all before ticking.")}</span>}</span></label>
         </section>
       )}
 

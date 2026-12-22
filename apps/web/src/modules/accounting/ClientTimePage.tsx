@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp, ArrowLeft, Download } from "lucide-react";
 import { api } from "../../lib/api";
-import { useL } from "../../lib/l";
+import { decimal, useL, useLocale } from "../../lib/l";
 import { Empty } from "../../components/kit";
 import { PageHeader } from "../../components/ui";
 
@@ -20,11 +20,12 @@ const range = (p: string, today: string): [string, string] => {
   if (p === "month") return [`${y}-${String(m).padStart(2, "0")}-01`, iso(new Date(y, m, 0))];
   return [`${y}-01-01`, `${y}-12-31`];
 };
-const h = (n: number) => n.toFixed(2);
 
 /** Time per client (admins): total, billable, invoiced (billable hours on a sent or paid invoice) and not invoiced hours over a period. Click a client for its tasks. */
 export default function ClientTimePage() {
   const l = useL();
+  const loc = useLocale();
+  const h = (n: number) => decimal(n, loc);
   const today = iso(new Date());
   const [preset, setPreset] = useState("week");
   const [[from, to], setRange] = useState<[string, string]>(range("week", today));
@@ -55,7 +56,7 @@ export default function ClientTimePage() {
       </div>
       {q.isError && <p role="alert" className="text-sm text-danger">{l("Rapport indisponible (période invalide, 400 jours maximum, ou droit manquant).", "Report unavailable (invalid period, 400 days maximum, or missing right).")}</p>}
       {q.data && (sorted.length === 0 ? <Empty>{l("Aucun temps sur cette période.", "No time in this period.")}</Empty> : (<>
-        <table className="grid hidden w-full sm:table">
+        <div className="glass hidden overflow-x-auto p-2 sm:block"><table className="grid">
           <thead><tr>
             <th><button className="font-semibold" onClick={() => !client && toggle("clientName")}>{client ? l("Tâche", "Task") : "Client"} {arrow("clientName")}</button></th>
             {cols.map(([k, t]) => <th key={k} className="text-right"><button className="font-semibold" onClick={() => !client && toggle(k)}>{t} {arrow(k)}</button></th>)}
@@ -64,7 +65,7 @@ export default function ClientTimePage() {
             <td>{"clientId" in r ? <button className="text-left underline-offset-2 hover:underline" onClick={(e) => { e.stopPropagation(); setClient({ id: r.clientId, name: r.clientName }); }}>{label(r)}</button> : <>{label(r)} {r.taskType === "impot" && <span className="text-xs opacity-60">{l("Impôt", "Tax")}</span>}</>}</td>
             {cols.map(([k]) => <td key={k} className="text-right">{h(r[k])}</td>)}</tr>)}</tbody>
           {T && <tfoot><tr className="font-semibold"><td>Total</td>{cols.map(([k]) => <td key={k} className="text-right">{h(T[k])}</td>)}</tr></tfoot>}
-        </table>
+        </table></div>
         <div className="space-y-2 sm:hidden">
           {sorted.map((r) => <button key={"clientId" in r ? r.clientId : (r.taskId ?? "none")} className="glass-flat block w-full p-3 text-left" disabled={!("clientId" in r)} onClick={() => "clientId" in r && setClient({ id: r.clientId, name: r.clientName })}>
             <div className="break-words font-semibold">{label(r)}</div>

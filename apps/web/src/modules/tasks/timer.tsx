@@ -34,7 +34,7 @@ function BillableChoice({ value, onChange, hasClient }: { value: boolean; onChan
   const opt = (v: boolean, label: string) => {
     const on = (hasClient ? value : false) === v;
     return <button type="button" aria-pressed={on} disabled={v && !hasClient} onClick={() => onChange(v)} className="btn flex-1 justify-center !py-1.5 text-sm disabled:opacity-40"
-      style={on ? { background: "linear-gradient(135deg, var(--brand), var(--brand-2))", color: "#fff", borderColor: "transparent" } : undefined}>{label}</button>;
+      style={on ? { background: "linear-gradient(135deg, var(--brand-fill), var(--brand-2-fill))", color: "#fff", borderColor: "transparent" } : undefined}>{label}</button>;
   };
   return (
     <div className="mb-3"><span className="label">{l("Facturation", "Billing")}</span>
@@ -279,7 +279,7 @@ export function TimerBar() {
   const doStop = async () => { setError(""); try { const r = await stop(); setLog(r); setNotice(r === null); } catch (e) { setError(errMsg(e)); } };
   return (
     <>
-      <div className="fixed bottom-4 right-4 z-30 flex max-w-[calc(100vw-2rem)] flex-wrap items-center gap-3 rounded-2xl border border-white/15 p-3 shadow-2xl" style={{ background: "color-mix(in oklab, #0b0a14 82%, var(--brand))", backdropFilter: "blur(14px)" }} role="status">
+      <div className="timer-bar fixed bottom-4 right-4 z-30 flex max-w-[calc(100vw-2rem)] flex-wrap items-center gap-3 rounded-2xl border border-white/15 p-3 shadow-2xl" style={{ background: "color-mix(in oklab, #0b0a14 82%, var(--brand))", backdropFilter: "blur(14px)" }} role="status">
         {run && (
           <>
             <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${run.pausedAt ? "" : "animate-pulse"}`} style={run.pausedAt ? { background: "var(--warn)" } : { background: "var(--ok)", boxShadow: "0 0 10px var(--ok)" }} />
